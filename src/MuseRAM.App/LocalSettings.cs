@@ -52,6 +52,16 @@ public sealed class LocalSettings
     public int LongIdleOptimizationMinutes { get; set; } = LongIdleOptimizationPolicy.DefaultMinutes;
     public bool StartWithWindows { get; set; }
     public bool LightTheme { get; set; } = true;
+    public bool SidebarCollapsed { get; set; } = true;
+    /// <summary>Width the user dragged the expanded sidebar to; null means the default.</summary>
+    public double? SidebarWidth { get; set; }
+    /// <summary>Size the user last left the main window at; null means the default size.</summary>
+    public double? WindowWidth { get; set; }
+    public double? WindowHeight { get; set; }
+    /// <summary>Left-clicking the tray icon opens the main window instead of the quick panel.</summary>
+    public bool TrayClickOpensMainWindow { get; set; }
+    /// <summary>Colour family name (see <see cref="ThemeFamily"/>); unknown values read as blue.</summary>
+    public string ColorTheme { get; set; } = nameof(ThemeFamily.Blue);
     public bool FollowSystemTheme { get; set; }
     public bool ShowMemoryUsageInTrayIcon { get; set; }
     public bool EnhancedSafety { get; set; }
@@ -161,6 +171,12 @@ public sealed class LocalSettings
         LongIdleOptimizationMinutes = LongIdleOptimizationMinutes,
         StartWithWindows = StartWithWindows,
         LightTheme = LightTheme,
+        SidebarCollapsed = SidebarCollapsed,
+        SidebarWidth = SidebarWidth,
+        WindowWidth = WindowWidth,
+        WindowHeight = WindowHeight,
+        TrayClickOpensMainWindow = TrayClickOpensMainWindow,
+        ColorTheme = ColorTheme,
         FollowSystemTheme = FollowSystemTheme,
         ShowMemoryUsageInTrayIcon = ShowMemoryUsageInTrayIcon,
         EnhancedSafety = EnhancedSafety,

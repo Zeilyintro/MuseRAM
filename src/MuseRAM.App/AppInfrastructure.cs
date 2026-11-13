@@ -3263,6 +3263,27 @@ public static class WindowThemeService
         _ = DwmFlush();
     }
 
+    /// <summary>
+    /// Windows 11: paints the native caption in the app's own colours so the title bar blends
+    /// into the page while staying a real system title bar (snap, dock and minimize animations).
+    /// Older Windows versions ignore the attributes.
+    /// </summary>
+    public static void ApplyCaptionColors(Window window, System.Windows.Media.Color caption, System.Windows.Media.Color text)
+    {
+        var handle = new WindowInteropHelper(window).Handle;
+        if (handle == IntPtr.Zero) return;
+        var captionRef = ColorRef(caption);
+        var textRef = ColorRef(text);
+        _ = DwmSetWindowAttribute(handle, DwmwaCaptionColor, ref captionRef, sizeof(int));
+        _ = DwmSetWindowAttribute(handle, DwmwaTextColor, ref textRef, sizeof(int));
+    }
+
+    private const int DwmwaCaptionColor = 35;
+    private const int DwmwaTextColor = 36;
+
+    /// <summary>COLORREF layout: 0x00BBGGRR. Exposed for tests.</summary>
+    public static int ColorRef(System.Windows.Media.Color color) => color.R | (color.G << 8) | (color.B << 16);
+
     public static bool TrySetCloaked(Window window, bool cloaked)
     {
         var handle = new WindowInteropHelper(window).EnsureHandle();

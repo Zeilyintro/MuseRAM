@@ -11,7 +11,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void BenefitLearningMigrationLogUsesTheCurrentSchemaVersion()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
 
         Assert.Contains("BenefitLearningStore.CurrentSchemaVersion", code);
         Assert.DoesNotContain("Migrated benefit-learning.json to schema version 5.", code);
@@ -37,7 +37,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void HistoryAndRefreshUseDistinctOpenRingIcons()
     {
-        var layout = File.ReadAllText(FixturePath());
+        var layout = LayoutText();
         var resources = File.ReadAllText(IconResourcesFixturePath());
 
         Assert.Contains("x:Key=\"IconHistory\"", resources);
@@ -54,8 +54,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void PopupTriggersConsumeTheClickFollowingPressToClose()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("_suppressedPopupTriggerClicks.Add(button);", code);
         Assert.Contains("e.Handled = true;", code);
@@ -73,17 +73,22 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("return comboBox.IsDropDownOpen;", code);
         Assert.Contains("_openApplicationRulePopups.Any(popup => IsInsidePopup(source, popup))", code);
         Assert.Contains("popup.IsOpen && popup.Child is DependencyObject content && IsDescendantOf(source, content)", code);
-        Assert.Equal(6, CountOccurrences(layout, "PreviewMouseLeftButtonDown=\"ManagedPopupTrigger_OnPreviewMouseLeftButtonDown\""));
-        Assert.Equal(7, CountOccurrences(layout, "StaysOpen=\"True\""));
+        Assert.Equal(8, CountOccurrences(layout, "PreviewMouseLeftButtonDown=\"ManagedPopupTrigger_OnPreviewMouseLeftButtonDown\""));
+        Assert.Equal(9, CountOccurrences(layout, "StaysOpen=\"True\""));
+        Assert.DoesNotContain("StaysOpen=\"False\"", layout);
         Assert.True(CountOccurrences(code, "ConsumeSuppressedPopupTriggerClick(sender)") >= 6);
         Assert.Contains("var suppressHistoryButtonClick = false;", code);
         Assert.Contains("suppressHistoryButtonClick = true;", code);
         Assert.Contains("if (suppressHistoryButtonClick)", code);
-        Assert.Contains("? PopupAnimation.Slide", code);
+        Assert.Contains("? PopupAnimation.Fade", code);
+        Assert.DoesNotContain("PopupAnimation.Slide", code);
         Assert.Contains("x:Key=\"FadePopupStyle\"", layout);
         Assert.Contains("x:Name=\"SchedulePopup\" Style=\"{StaticResource FadePopupStyle}\"", layout);
         Assert.Contains("x:Name=\"CandidateModePopup\" Style=\"{StaticResource FadePopupStyle}\"", layout);
-        Assert.Equal(7, CountOccurrences(layout, "Style=\"{StaticResource FadePopupStyle}\""));
+        Assert.Contains("x:Name=\"StrategyOptionsPopup\" Style=\"{StaticResource FadePopupStyle}\"", layout);
+        Assert.Contains("IsInsidePopup(source, StrategyOptionsPopup)", code);
+        Assert.Contains("IsInsideComboBoxDropDown(source, OverviewStableStateSuppressionModeBox)", code);
+        Assert.Equal(9, CountOccurrences(layout, "Style=\"{StaticResource FadePopupStyle}\""));
     }
 
     [Fact]
@@ -114,16 +119,16 @@ public sealed class MainWindowLayoutContractTests
 
         Assert.Equal(
             "{StaticResource IconListChecks}",
-            (string?)applicationRules.Element(Presentation + "Path")?.Attribute("Data"));
+            (string?)applicationRules.Descendants(Presentation + "Path").FirstOrDefault()?.Attribute("Data"));
         Assert.Equal(
             "{StaticResource IconSettings}",
-            (string?)settings.Element(Presentation + "Path")?.Attribute("Data"));
+            (string?)settings.Descendants(Presentation + "Path").FirstOrDefault()?.Attribute("Data"));
     }
 
     [Fact]
     public void ProgrammaticSelectionVisualsKeepDynamicThemeReferences()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var method = MethodBody(code, "private void ApplyPopupSelectionVisual", "private void MainWindow_OnDeactivated");
 
         Assert.Contains("SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, \"AccentSoftBrush\")", method);
@@ -135,7 +140,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectionIsAlwaysGroupedAndScopeIsManagedPerApplication()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
         Assert.Contains("<ScrollViewer x:Name=\"ProtectedGroupsScrollViewer\"", text);
         Assert.Contains("<ItemsControl x:Name=\"ProtectedGroupsList\"", text);
@@ -153,7 +158,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectedGroupRefreshPreservesPixelScrollAndSkipsIdenticalContent()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
 
         Assert.Contains("ProtectedGroupsEqual(", code);
         Assert.Contains("_state.ProtectedApplications, orderedGroups", code);
@@ -164,8 +169,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectedGroupRefreshDoesNotReplaceRowsWhileRuleMenuIsOpen()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
         var refresh = MethodBody(
             code,
             "private void RefreshProtectedList()",
@@ -180,8 +185,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectedGroupsShowApplicationRuleStateAndDiagnostics()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
         var pageStart = layout.IndexOf("<Grid x:Name=\"ProtectionPage\"", StringComparison.Ordinal);
         var pageEnd = layout.IndexOf("<Grid x:Name=\"HistoryPage\"", pageStart, StringComparison.Ordinal);
         Assert.True(pageStart >= 0 && pageEnd > pageStart);
@@ -199,8 +204,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectionRemovalIsRowScopedAndConfirmed()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("x:Key=\"RowDeleteButtonStyle\"", layout);
         Assert.Contains("Click=\"RemoveProtectedGroup_OnClick\"", layout);
@@ -218,7 +223,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectedExecutablesExpandToReadOnlyPidRows()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
         var start = text.IndexOf("<Grid x:Name=\"ProtectionPage\"", StringComparison.Ordinal);
         var end = text.IndexOf("<Grid x:Name=\"HistoryPage\"", start, StringComparison.Ordinal);
@@ -257,17 +262,18 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void SafetyTogglesAnimateBetweenStates()
     {
+        // Two-way settings use the Off | On segmented control; its pill slides in code (ToggleSegments).
         var style = FindKeyedStyle(LoadDocument(), "SafetyToggleStyle").ToString();
 
-        Assert.Contains("ThicknessAnimation", style);
-        Assert.Contains("Duration=\"0:0:0.16\"", style);
-        Assert.Contains("QuadraticEase", style);
+        Assert.Contains("<local:ToggleSegments x:Name=\"Segments\"", style);
+        Assert.Contains("IsOn=\"{Binding IsChecked, RelativeSource={RelativeSource TemplatedParent}}\"", style);
+        Assert.Contains("DefaultOffLabel=\"{DynamicResource ToggleOff}\" DefaultOnLabel=\"{DynamicResource ToggleOn}\"", style);
     }
 
     [Fact]
     public void CustomPageOnlyEditsCopiedProfilesAndExposesSimpleAndAdvancedControls()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
         Assert.Contains("x:Name=\"CustomPage\"", text);
         Assert.Contains("x:Name=\"CopyProfileButton\"", text);
@@ -300,8 +306,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void CustomProfilesExposeProfileSpecificVisibleWindowWait()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("x:Name=\"VisibleWindowIdleDelaySlider\"", layout);
         Assert.Contains("<StackPanel Grid.Row=\"1\" Grid.Column=\"2\" Margin=\"0,12,0,0\">", layout);
@@ -315,8 +321,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void CustomProfilesExposeActivityThresholdsAndIndependentBackgroundPolicy()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("x:Name=\"ActiveCpuThresholdSlider\"", layout);
         Assert.Contains("x:Name=\"ActiveIoThresholdSlider\"", layout);
@@ -334,9 +340,10 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void WindowUsesBuiltInUiFontsAndDisplayTextRendering()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
-        Assert.Contains("FontFamily=\"Segoe UI, Microsoft YaHei UI\"", text);
+        Assert.Contains("FontFamily=\"{DynamicResource UiFontFamily}\"", text);
+        Assert.Contains("<FontFamily x:Key=\"UiFontFamily\">Segoe UI, Microsoft YaHei UI</FontFamily>", text);
         Assert.Contains("TextOptions.TextFormattingMode=\"Display\"", text);
         Assert.Contains("TextOptions.TextRenderingMode=\"ClearType\"", text);
         Assert.DoesNotContain("Cascadia Mono", text);
@@ -346,7 +353,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void TooltipsSupportBothStringsAndExistingTextBlockContent()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
         Assert.Contains("DataTemplate DataType=\"{x:Type sys:String}\"", text);
         Assert.Contains("<ToolTip><TextBlock Text=\"{DynamicResource EnhancedSafetyDescription}\"", text);
@@ -356,9 +363,10 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void DataGridAndNavigationColorsUseThemeResources()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
-        Assert.Contains("Property=\"AlternatingRowBackground\" Value=\"{DynamicResource SurfaceBrush}\"", text);
+        Assert.Contains("Property=\"AlternatingRowBackground\" Value=\"Transparent\"", text);
+        Assert.Contains("local:RoundedClip.IsEnabled=\"True\"", text);
         Assert.Contains("Property=\"AlternationCount\" Value=\"1\"", text);
         Assert.Contains("Background=\"{DynamicResource NavigationBrush}\"", text);
         Assert.DoesNotContain("AlternatingRowBackground=\"#0D1014\"", text);
@@ -367,46 +375,50 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ThemeUsesNeutralSurfaceTokensAndARestrictedBrandAccent()
     {
-        var text = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var text = LayoutText();
+        var code = CodeText();
+        var palette = File.ReadAllText(Path.Combine(Path.GetDirectoryName(CodeFixturePath())!, "ThemePalette.cs"));
 
         Assert.Contains("x:Key=\"SurfaceBrush\" Color=\"#111113\"", text);
         Assert.Contains("x:Key=\"BorderBrush\" Color=\"#27272A\"", text);
         Assert.Contains("x:Key=\"AccentBrush\" Color=\"#7C9CEB\"", text);
-        Assert.Contains("SetBrush(\"AccentBrush\", light ? \"#4169B1\" : \"#7C9CEB\")", code);
-        Assert.Contains("SetBrush(\"SuccessBrush\"", code);
-        Assert.Contains("SetBrush(\"WarningBrush\"", code);
-        Assert.Contains("SetBrush(\"UltimateBrush\"", code);
+        Assert.Contains("foreach (var (key, color) in ThemePalette.For(ThemePalette.Parse(_settings.ColorTheme), light)) SetBrush(key, color, crossfade);", code);
+        Assert.Contains("[\"AccentBrush\"] = \"#4169B1\"", palette);
+        Assert.Contains("[\"AccentBrush\"] = \"#7C9CEB\"", palette);
+        foreach (var key in new[] { "SuccessBrush", "WarningBrush", "UltimateBrush", "DangerBrush" })
+            Assert.Equal(2, CountOccurrences(palette, $"[\"{key}\"] ="));
+        // Families also tint the neutrals (slate for blue, stone for orange) on top of the zinc base.
+        Assert.True(CountOccurrences(palette, "[\"SecondaryHoverBrush\"] =") >= 2);
     }
 
     [Fact]
     public void InteractionMotionHonorsTheWindowsClientAnimationPreference()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
         Assert.Equal(System.Windows.SystemParameters.ClientAreaAnimation, MotionPolicy.Current.IsEnabled);
         Assert.Contains("MotionPolicy.Current", text);
-        Assert.Contains("Duration=\"0:0:0.14\"", text);
         Assert.Contains("Duration=\"0:0:0.12\"", text);
+        Assert.Contains("MotionPolicy.Current.IsEnabled", CodeText());
     }
 
     [Fact]
     public void CandidatePanelExplainsThatOptimizationOnlyTrimsWorkingSet()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
         Assert.Contains("{DynamicResource CandidateDescription}", text);
         Assert.Contains("{Binding CandidateSorting}", text);
-        Assert.Contains("Binding=\"{Binding IdleStatus}\"", text);
+        Assert.Contains("Text=\"{Binding IdleStatus}\"", text);
         Assert.Contains("Text=\"{DynamicResource IdleStatusColumn}\"", text);
-        Assert.Contains("CreateCandidateRow(candidate, protection, protectionContext, now)", File.ReadAllText(CodeFixturePath()));
+        Assert.Contains("CreateCandidateRow(candidate, protection, protectionContext, now)", CodeText());
         Assert.DoesNotContain("Click=\"Preview_OnClick\"", text);
     }
 
     [Fact]
     public void RunningApplicationsShowOneIdleStatusColumnAfterWorkingSet()
     {
-        var layout = File.ReadAllText(FixturePath());
+        var layout = LayoutText();
         var pageStart = layout.IndexOf("<Grid x:Name=\"ProcessesPage\"", StringComparison.Ordinal);
         Assert.True(pageStart >= 0);
 
@@ -418,14 +430,14 @@ public sealed class MainWindowLayoutContractTests
             "Binding=\"{Binding Memory}\"",
             StringComparison.Ordinal);
         var idleStatusColumn = processesPage.IndexOf(
-            "Binding=\"{Binding IdleStatus}\"",
+            "Text=\"{Binding IdleStatus}\"",
             StringComparison.Ordinal);
 
         Assert.True(workingSetColumn >= 0);
         Assert.True(idleStatusColumn > workingSetColumn);
         Assert.Contains("x:Name=\"ProcessesGrid\"", processesPage);
         Assert.Contains("IsReadOnly=\"True\"", processesPage);
-        foreach (var key in new[] { "Application", "Pid", "CandidateMemory", "IdleStatusColumn", "ProtectionAndRetention", "Path" })
+        foreach (var key in new[] { "Application", "Pid", "CandidateMemory", "ProcessActivityColumn", "ProcessRetentionColumn", "Path" })
             Assert.Contains($"Text=\"{{DynamicResource {key}}}\"", processesPage);
         Assert.DoesNotContain("Binding=\"{Binding IdleScore}\"", processesPage);
         Assert.DoesNotContain("Text=\"{DynamicResource IdleScoreColumn}\"", processesPage);
@@ -433,7 +445,7 @@ public sealed class MainWindowLayoutContractTests
         Assert.Equal(1, processesPage.Split(
             "HeaderStyle=\"{StaticResource CandidateCenterHeaderStyle}\" ElementStyle=\"{StaticResource CandidateCenterCellTextStyle}\"",
             StringSplitOptions.None).Length - 1);
-        Assert.Contains("DataGridTemplateColumn Width=\"110\"", processesPage);
+        Assert.Contains("DataGridTemplateColumn Width=\"130\"", processesPage);
         Assert.Contains("ContentTemplate=\"{StaticResource RetentionStatusIconTemplate}\"", processesPage);
         Assert.Contains("Text=\"{Binding Protection}\" Style=\"{StaticResource ProcessRetentionCellTextStyle}\"", processesPage);
         Assert.Contains("IconShieldPartial", processesPage);
@@ -443,12 +455,12 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void DeepReleaseIsSeparatedFromBenefitLearningControl()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
         Assert.Contains("x:Name=\"DeepReleaseButton\" Grid.Column=\"0\" Style=\"{StaticResource DeepReleaseButtonStyle}\"", text);
-        Assert.Contains("x:Name=\"GlobalReclaimButton\" Grid.Column=\"0\" Tag=\"Left\" Style=\"{StaticResource PrimaryActionSplitButtonStyle}\"", text);
+        Assert.Contains("x:Name=\"GlobalReclaimButton\" Grid.Column=\"0\" Tag=\"Left\" Style=\"{StaticResource SecondaryActionSplitButtonStyle}\"", text);
         Assert.Contains("x:Name=\"GlobalReclaimSchedulePopup\" Style=\"{StaticResource FadePopupStyle}\"", text);
-        Assert.Contains("<Grid Grid.Row=\"3\" Margin=\"0,12,0,0\">", text);
+        Assert.Contains("<Grid Grid.Row=\"3\" Margin=\"0,10,0,0\">", text);
         Assert.Contains("HorizontalAlignment=\"Stretch\"", text);
         Assert.Contains("x:Name=\"SettingsBenefitLearningStatus\"", text);
         Assert.DoesNotContain("<StackPanel VerticalAlignment=\"Center\"><TextBlock Text=\"{DynamicResource IntelligentCandidateSelection}\" FontWeight=\"SemiBold\"/><TextBlock Text=\"{Binding BenefitLearningStatus}\"", text);
@@ -457,7 +469,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void GlobalReclaimScheduleDoesNotResetItsAnchorWhenFocusSavesAnUnchangedValue()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
 
         Assert.Contains("var valueChanged = isInterval", code);
         Assert.Contains("if (!valueChanged)", code);
@@ -525,14 +537,14 @@ public sealed class MainWindowLayoutContractTests
             Assert.Equal("StableSuppressionDraftSlider_OnValueChanged", (string?)slider.Attribute("ValueChanged"));
         });
         Assert.Contains(overview.Descendants(Presentation + "RowDefinition"), element =>
-            (string?)element.Attribute("Height") == "1.15*");
+            (string?)element.Attribute("Height") == "Auto");
     }
 
     [Fact]
     public void StableWorkingSetUnlimitedStateUsesExplicitTextAndPreservesUnlimitedValue()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
         var load = MethodBody(
             code,
             "private void LoadCustomStableSuppressionEditor",
@@ -556,7 +568,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void StableObservationUsesIndependentSeverePressureDetectionWithoutUltimateBypass()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var refresh = MethodBody(
             code,
             "private async Task<bool> RefreshSnapshotAsync",
@@ -572,7 +584,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void DeepReleaseRevalidatesInsideTheSharedBusyWindow()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var deepRelease = code.IndexOf("private async void DeepRelease_OnClick", StringComparison.Ordinal);
         var setBusy = code.IndexOf("SetBusyState(true);", deepRelease, StringComparison.Ordinal);
         var waitForFreshSnapshot = code.IndexOf(
@@ -607,7 +619,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void DeepReleaseUsesOneEnhancedSafetySnapshot()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var handler = MethodBody(code, "private async void DeepRelease_OnClick", "private IReadOnlyList<DeepReleaseCandidate>? ShowDeepReleaseDialog");
         var execution = MethodBody(code, "private async Task CloseApplicationsAsync", "private static Process? TryOpenSafeDeepReleaseProcess");
 
@@ -623,18 +635,22 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void OverviewTopRowHasEnoughHeightForOptimizationControls()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
-        Assert.Contains("<RowDefinition Height=\"1.15*\"/><RowDefinition Height=\"16\"/><RowDefinition Height=\"0.85*\"/>", text);
+        Assert.Contains("<RowDefinition Height=\"Auto\"/><RowDefinition Height=\"16\"/><RowDefinition Height=\"*\"/>", text);
         Assert.Contains("x:Name=\"ScheduleMenuButton\" Grid.Column=\"2\" Tag=\"Right\" Style=\"{StaticResource PrimaryActionSplitButtonStyle}\" Padding=\"0\"", text);
         Assert.Contains("x:Name=\"OptimizeNowButton\" Tag=\"Left\" Style=\"{StaticResource PrimaryActionSplitButtonStyle}\"", text);
         Assert.Contains("x:Key=\"PopupTriggerButtonStyle\"", text);
         Assert.Contains("x:Key=\"PrimaryPopupTriggerButtonStyle\"", text);
         Assert.Contains("x:Key=\"PrimarySplitButtonStyle\"", text);
         Assert.Contains("x:Key=\"PrimaryActionSplitButtonStyle\"", text);
-        Assert.Contains("Text=\"{DynamicResource SafeCandidates}\" FontSize=\"17\" FontWeight=\"SemiBold\" VerticalAlignment=\"Center\" ToolTip=\"{DynamicResource CandidateDescription}\"", text);
+        // Candidate header is a tab row (all / ready / paused) carrying the description as its tooltip.
+        Assert.Contains("ToolTip=\"{DynamicResource CandidateDescription}\"", text);
+        Assert.Contains("x:Name=\"CandidateAllTabButton\"", text);
+        Assert.Contains("x:Name=\"CandidatePausedTabButton\"", text);
         Assert.DoesNotContain("Grid.Row=\"2\" Grid.ColumnSpan=\"3\" Text=\"{DynamicResource CandidateDescription}\"", text);
-        Assert.Contains("ItemsSource=\"{Binding Candidates}\" MaxHeight=\"280\"", text);
+        // The candidate table fills its card on tall windows instead of stopping at a fixed height.
+        Assert.DoesNotContain("ItemsSource=\"{Binding Candidates}\" MaxHeight=", text);
         Assert.Contains("DataGridTemplateColumn Width=\"1.55*\" MinWidth=\"120\" HeaderStyle=\"{StaticResource CandidateLeftHeaderStyle}\"", text);
         Assert.Contains("Binding=\"{Binding AutoOptimizationStatus}\" Width=\"1.5*\" MinWidth=\"120\"", text);
         Assert.Contains("x:Name=\"OverviewStableSuppressionRow\" Margin=\"0,8,0,0\" Background=\"Transparent\" BorderThickness=\"0\" Padding=\"0\" Height=\"38\"", text);
@@ -643,7 +659,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void AutomaticOptimizationOnlyEntersBusyStateAfterFindingWork()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var method = MethodBody(
             code,
             "private async Task RunOptimizationAsync(",
@@ -665,7 +681,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectionSuggestionsUseAHeaderLevelTextOnlyShimmer()
     {
-        var layout = File.ReadAllText(FixturePath());
+        var layout = LayoutText();
         var overviewStart = layout.IndexOf("<Grid x:Name=\"OverviewPage\"", StringComparison.Ordinal);
         var settingsStart = layout.IndexOf("<Grid x:Name=\"SettingsPage\"", StringComparison.Ordinal);
         Assert.True(overviewStart >= 0 && settingsStart > overviewStart);
@@ -687,8 +703,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void OverviewExposesApplicationReboundDetailsWithoutAddingAnotherVerticalRow()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("x:Name=\"ReboundDetailsButton\"", layout);
         Assert.Contains("Text=\"{Binding ReboundSummary}\"", layout);
@@ -707,7 +723,7 @@ public sealed class MainWindowLayoutContractTests
     public void HistoryAnalysisHostsPersistentReboundNavigationAndReadOnlyDetails()
     {
         var document = LoadDocument();
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var history = FindNamedElement(document, "HistoryPage");
         var navigation = MethodBody(code, "private void Nav_OnClick", "private void SelectNavigation");
         var click = MethodBody(code, "private void ReboundDetails_OnClick", "private string ReboundStateText");
@@ -779,7 +795,7 @@ public sealed class MainWindowLayoutContractTests
     public void TrayMemoryUsageIconIsOptionalAndReusesTheExistingMemoryRefresh()
     {
         var document = LoadDocument();
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var toggle = FindNamedElement(document, "TrayMemoryUsageIconCheckBox");
         var refresh = MethodBody(code, "private void RefreshMemoryMetrics", "private void UpdateMemoryMetricsIfDue");
         var handler = MethodBody(
@@ -800,7 +816,7 @@ public sealed class MainWindowLayoutContractTests
     public void BenefitLearningUsesComparableHorizontalBarsWithoutClaimingATimeSeries()
     {
         var document = LoadDocument();
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var panel = FindNamedElement(document, "BenefitLearningPanel");
         var rows = panel.Descendants(Presentation + "ItemsControl").Single(element =>
             (string?)element.Attribute("ItemsSource") == "{Binding BenefitLearningRows}");
@@ -828,7 +844,7 @@ public sealed class MainWindowLayoutContractTests
         Assert.Equal("{Binding StableAnchorSummaryHelp}", (string?)stableLimit.Attribute("ToolTip"));
         Assert.Same(anchorSummary, stableAnchor.Parent);
         Assert.Equal(
-            ["{Binding StableAnchor}", "\uE72E", "{Binding StableTrendGlyph}", " · ", "{Binding StableUpperLimit}"],
+            ["{Binding StableAnchor}", "{Binding StableTrendGlyph}", " · ", "{Binding StableUpperLimit}"],
             anchorSummary.Elements(Presentation + "TextBlock")
                 .Select(element => (string?)element.Attribute("Text")));
         Assert.Equal("Hidden", (string?)summaryScroller.Attribute("HorizontalScrollBarVisibility"));
@@ -907,7 +923,7 @@ public sealed class MainWindowLayoutContractTests
     public void StableAnchorEditorKeepsTheRangeOnSliderEndsAndMovesOneValueLabelWithTheThumb()
     {
         var document = LoadDocument();
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var popup = FindNamedElement(document, "StableAnchorPopup");
         var slider = FindNamedElement(popup, "StableAnchorSlider");
         var valueLabel = FindNamedElement(popup, "StableAnchorValueLabel");
@@ -943,7 +959,7 @@ public sealed class MainWindowLayoutContractTests
     public void AdaptiveAnchorEditorCanResetOnlyItsStableLearningScope()
     {
         var document = LoadDocument();
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var popup = FindNamedElement(document, "StableAnchorPopup");
         var resetButton = FindNamedElement(popup, "StableAnchorResetButton");
         var handler = MethodBody(
@@ -965,7 +981,7 @@ public sealed class MainWindowLayoutContractTests
     public void StableAnchorEntryIsDiscoverableBesideTheNameAndEnabledAfterEnoughSamples()
     {
         var document = LoadDocument();
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var cell = FindNamedElement(document, "StableAnchorApplicationCell");
         var button = FindNamedElement(cell, "StableAnchorSettingsButton");
         var style = FindKeyedStyle(document, "StableAnchorSettingsButtonStyle");
@@ -997,7 +1013,7 @@ public sealed class MainWindowLayoutContractTests
     public void StableAnchorSettingsButtonClosesItsPopupWithoutReopening()
     {
         var document = LoadDocument();
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var popup = FindNamedElement(document, "StableAnchorPopup");
 
         Assert.Contains("private bool TryClosePopupFromTrigger", code);
@@ -1013,7 +1029,7 @@ public sealed class MainWindowLayoutContractTests
     public void OnlyLongStableAnchorSummaryAutoScrollsWhenClippedAndHovered()
     {
         var document = LoadDocument();
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var workingSetSummary = FindNamedElement(document, "PostOptimizationWorkingSetSummary");
         var scroller = FindNamedElement(document, "StableAnchorSummaryScroller");
         var handler = MethodBody(
@@ -1074,7 +1090,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ThemedMessagesUseOnlyTheNativeCaptionCloseButton()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var message = MethodBody(
             code,
             "private MessageBoxResult ShowThemedMessage",
@@ -1090,7 +1106,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void BenefitLearningStatusCountsOnlyFamiliesWithValidObservationSamples()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var status = MethodBody(
             code,
             "private void UpdateBenefitLearningStatus",
@@ -1106,7 +1122,7 @@ public sealed class MainWindowLayoutContractTests
     public void LegacyBenefitLearningCleanupIsSeparateFromClearingValidLearning()
     {
         var document = LoadDocument();
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var cleanup = MethodBody(
             code,
             "private void ClearLegacyBenefitLearning_OnClick",
@@ -1119,13 +1135,13 @@ public sealed class MainWindowLayoutContractTests
         var clearButton = FindNamedElement(document, "ClearBenefitLearningButton");
         var actions = legacyButton.Parent;
 
+        // Both clearing actions sit together in the "more" menu of the learning row.
         Assert.NotNull(actions);
         Assert.Same(actions, clearButton.Parent);
-        Assert.Equal(Presentation + "StackPanel", actions!.Name);
-        Assert.Equal("Horizontal", (string?)actions.Attribute("Orientation"));
+        Assert.Equal(Presentation + "ContextMenu", actions!.Name);
+        Assert.Equal(Presentation + "MenuItem", legacyButton.Name);
         Assert.Equal("Collapsed", (string?)legacyButton.Attribute("Visibility"));
-        Assert.Contains(legacyButton.Descendants(Presentation + "TextBlock"), element =>
-            (string?)element.Attribute("Text") == "{DynamicResource ClearLegacyBenefitLearning}");
+        Assert.Equal("{DynamicResource ClearLegacyBenefitLearning}", (string?)legacyButton.Attribute("Header"));
         Assert.Contains("ClearLegacyBenefitLearningButton.Visibility = legacyRecordCount > 0", status);
         Assert.Contains("? Visibility.Visible", status);
         Assert.Contains(": Visibility.Collapsed", status);
@@ -1141,7 +1157,7 @@ public sealed class MainWindowLayoutContractTests
         var state = File.ReadAllText(Path.Combine(
             Path.GetDirectoryName(CodeFixturePath())!,
             "AppState.cs"));
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var handler = MethodBody(
             code,
             "private void ClearApplicationBenefitLearning_OnClick",
@@ -1203,8 +1219,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void StableSuppressionPausesWithLearningWithoutReplacingTheSelection()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
         var synchronization = MethodBody(
             code,
             "private void SynchronizeStableStateSuppressionControls",
@@ -1221,7 +1237,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ModalDialogsSupportKeyboardDismissal()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var ultimate = MethodBody(code, "private bool ShowUltimateRiskDialog", "private void RefreshProfileSelectors");
         var close = MethodBody(code, "private ClosePromptResult? ShowCloseBehaviorDialog", "private void HideToTray");
 
@@ -1235,7 +1251,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void SettingsExposeSystemThemeFollowing()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
         Assert.Contains("x:Name=\"FollowSystemThemeCheckBox\"", text);
         Assert.Contains("x:Name=\"ThemeButton\"", text);
@@ -1250,7 +1266,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ThemeToggleShowsCurrentThemeAndDescribesTheClickAction()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var applyTheme = MethodBody(code, "private void ApplyTheme(bool light)", "private bool IsLightThemeActive");
 
         Assert.Contains("var themeIcon = light ? \"\\uE706\" : \"\\uE708\";", applyTheme);
@@ -1267,29 +1283,35 @@ public sealed class MainWindowLayoutContractTests
     }
 
     [Fact]
-    public void MainWindowUsesNativeTitleBarForDockCompatibility()
+    public void MainWindowDrawsItsTitleBarButKeepsTheNativeCaptionStyle()
     {
         var document = LoadDocument();
         var text = document.ToString();
+        var titleBar = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "MainWindow.TitleBar.cs"));
 
+        // The native caption style stays (snap, dock and minimize animations); WindowChrome only
+        // removes the drawn caption, and one constant switches back to the system title bar.
         Assert.Equal("SingleBorderWindow", (string?)document.Root!.Attribute("WindowStyle"));
-        Assert.DoesNotContain("shell:WindowChrome.WindowChrome", text);
-        var rootGrid = document.Root.Element(Presentation + "Grid")!;
-        Assert.Equal("0", (string?)rootGrid.Element(Presentation + "Grid.RowDefinitions")?
-            .Elements(Presentation + "RowDefinition").First().Attribute("Height"));
-        var titleBar = rootGrid.Elements(Presentation + "Border").Single(element =>
-            (string?)element.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml")) == "TitleBar");
-        Assert.Equal("Collapsed", (string?)titleBar.Attribute("Visibility"));
+        Assert.DoesNotContain("x:Name=\"TitleBar\"", text);
+        Assert.Contains("public const bool Enabled = true;", titleBar);
+        Assert.Contains("WindowChrome.SetWindowChrome(this", titleBar);
+        Assert.Contains("UseAeroCaptionButtons = false", titleBar);
+        Assert.Contains("WindowRoot.Margin = inset;", titleBar);
+        Assert.Contains("InitializeCustomTitleBar();", CodeText());
+        var captionButtons = FindNamedElement(document, "CaptionButtons");
+        Assert.Equal("Collapsed", (string?)captionButtons.Attribute("Visibility"));
+        foreach (var name in new[] { "SidebarToggleButton", "QuickThemeButton" })
+            Assert.Equal("True", (string?)FindNamedElement(document, name).Attribute(XName.Get("WindowChrome.IsHitTestVisibleInChrome", "clr-namespace:System.Windows.Shell;assembly=PresentationFramework")));
     }
 
     [Fact]
     public void NativeWindowUsesThemeColoredCompositionBackground()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var sourceInitialized = MethodBody(
             code,
             "private void MainWindow_OnSourceInitialized",
-            "private void ApplyFinalWindowMode");
+            "private WindowBounds CurrentWorkingArea");
         var restore = MethodBody(code, "private void RestoreFromTray", "internal void RestoreFromExternalActivation");
         var applyTheme = MethodBody(code, "private void ApplyTheme(bool light)", "private bool IsLightThemeActive");
 
@@ -1303,7 +1325,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void NativeWindowDoesNotEraseTheClientAreaBeforeWpfRenders()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var hook = MethodBody(
             code,
             "private IntPtr WindowAnimationMessageHook",
@@ -1330,8 +1352,9 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains(checkBoxStyle.Elements(Presentation + "Setter"), setter =>
             (string?)setter.Attribute("Property") == "Background" &&
             (string?)setter.Attribute("Value") == "{DynamicResource SurfaceRaisedBrush}");
+        // Template backgrounds go through Smooth.Background so state changes fade.
         Assert.Contains(checkBoxStyle.Descendants(Presentation + "Border"), border =>
-            (string?)border.Attribute("Background") == "{TemplateBinding Background}" &&
+            border.Attributes().Any(attribute => attribute.Name.LocalName == "Smooth.Background" && attribute.Value == "{TemplateBinding Background}") &&
             (string?)border.Attribute("BorderBrush") == "{TemplateBinding BorderBrush}");
         Assert.Contains(checkBoxStyle.Descendants(Presentation + "Path"), path =>
             (string?)path.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml")) == "CheckMark");
@@ -1350,7 +1373,7 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("{Binding MemoryChange}", trendText);
         Assert.Contains("{Binding CumulativeTrim}", trendText);
         Assert.Contains("{Binding CumulativeNetGain}", trendText);
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var attributionGuard = code.IndexOf(
             "if (!OptimizationResultAttributionPolicy.CanAttributeSystemMemoryChange(succeeded))",
             StringComparison.Ordinal);
@@ -1372,10 +1395,11 @@ public sealed class MainWindowLayoutContractTests
         var document = LoadDocument();
         var style = FindKeyedStyle(document, "SafetyToggleStyle");
 
-        Assert.Contains(style.Descendants(Presentation + "Setter"), setter =>
-            (string?)setter.Attribute("Property") == "Width" && (string?)setter.Attribute("Value") == "44");
+        Assert.DoesNotContain(style.Descendants(Presentation + "Setter"), setter =>
+            (string?)setter.Attribute("Property") == "Width");
+        // Auto optimization is one chip-shaped toggle (state on the right), not two small segments.
         Assert.Equal(2, document.Descendants(Presentation + "CheckBox").Count(element =>
-            (string?)element.Attribute("Style") == "{StaticResource SafetyToggleStyle}" &&
+            (string?)element.Attribute("Style") == "{StaticResource AutoChipStyle}" &&
             new[] { "AutoToggle", "CompactAutoToggle" }.Contains(
                 (string?)element.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml")))));
     }
@@ -1411,7 +1435,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void RuntimeProgressToggleLoadsThePersistedSetting()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
 
         Assert.Contains(
             "RuntimeProgressPersistenceCheckBox.IsChecked = _settings.RuntimeProgressPersistenceEnabled;",
@@ -1421,12 +1445,47 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void SettingsUsesCompactToggleRowsAndThemedLongIdleSlider()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
+        var document = LoadDocument();
+        var settings = FindNamedElement(document, "SettingsPage");
+        var sections = FindNamedElement(settings, "SettingsSections");
 
-        Assert.Contains("x:Key=\"SettingToggleRowStyle\"", text);
         Assert.Contains("x:Name=\"LongIdleMinutesSlider\" Style=\"{StaticResource EditorSliderStyle}\"", text);
-        Assert.Contains("Margin=\"0,8,0,0\" Style=\"{StaticResource SettingToggleRowStyle}\"", text);
-        Assert.Contains("x:Name=\"SettingsPage\" Visibility=\"Collapsed\">\n            <ScrollViewer VerticalScrollBarVisibility=\"Auto\" HorizontalScrollBarVisibility=\"Disabled\">", text);
+        Assert.Contains("x:Name=\"SettingsPage\" Visibility=\"Collapsed\">\n            <ScrollViewer x:Name=\"SettingsScroll\" VerticalScrollBarVisibility=\"Auto\" HorizontalScrollBarVisibility=\"Disabled\">", text);
+        // Five grouped sections: a title column on the left, a card of rows on the right.
+        Assert.Equal(5, sections.Elements(Presentation + "Grid").Count(grid =>
+            (string?)grid.Attribute("Style") == "{StaticResource SettingsSectionStyle}"));
+        foreach (var key in new[] { "SettingsGroupGeneral", "OptimizationStrategy", "SettingsGroupAppearance", "SettingsGroupUpdates", "SettingsGroupData" })
+        {
+            Assert.Contains(settings.Descendants(Presentation + "TextBlock"), block =>
+                (string?)block.Attribute("Text") == "{DynamicResource " + key + "}" &&
+                (string?)block.Attribute("Style") == "{StaticResource SettingsSectionTitleStyle}");
+        }
+        var group = FindKeyedStyle(document, "SettingsGroupCardStyle").ToString();
+        Assert.Contains("Value=\"{StaticResource CardRadius}\"", group);
+        Assert.Contains("Property=\"BorderThickness\" Value=\"0,0,0,1\"", FindKeyedStyle(document, "SettingRowStyle").ToString());
+        Assert.Contains("Property=\"BorderThickness\" Value=\"0\"", FindKeyedStyle(document, "SettingLastRowStyle").ToString());
+    }
+
+    [Fact]
+    public void ImportantSettingsUseSwitchesAndMinorOnesUseCheckboxCards()
+    {
+        var document = LoadDocument();
+        var settings = FindNamedElement(document, "SettingsPage");
+
+        foreach (var name in new[] { "StartupCheckBox", "EnhancedSafetyCheckBox", "IntelligentCandidateSelectionCheckBox", "LongIdleOptimizationCheckBox" })
+            Assert.Equal("{StaticResource SafetyToggleStyle}", (string?)FindNamedElement(settings, name).Attribute("Style"));
+        foreach (var name in new[] { "FollowSystemThemeCheckBox", "TrayMemoryUsageIconCheckBox", "RuntimeProgressPersistenceCheckBox", "DiagnosticDataCollectionCheckBox" })
+            Assert.Equal("{StaticResource CheckboxCardStyle}", (string?)FindNamedElement(settings, name).Attribute("Style"));
+        foreach (var name in new[] { "ShowBuiltInProfilesCheckBox", "ShowBuiltInStableSuppressionProfilesCheckBox", "IgnorePressureCheckBox", "AllowForegroundCheckBox", "AllowIndependentBackgroundProcessTrimCheckBox" })
+            Assert.Equal("{StaticResource CheckboxCardStyle}", (string?)FindNamedElement(document, name).Attribute("Style"));
+
+        var card = FindKeyedStyle(document, "CheckboxCardStyle").ToString();
+        Assert.Contains("Property=\"IsChecked\" Value=\"True\"", card);
+        Assert.Contains("Value=\"{DynamicResource AccentSoftBrush}\"", card);
+        Assert.Contains("Property=\"FocusVisualStyle\" Value=\"{x:Null}\"", card);
+        // The startup switch can be left in an indeterminate state after a failed rollback.
+        Assert.Contains("TrayClickOpensMainWindowCheckBox", document.ToString());
     }
 
     [Fact]
@@ -1441,13 +1500,13 @@ public sealed class MainWindowLayoutContractTests
             (string?)trigger.Attribute("Property") == "IsKeyboardFocused");
         Assert.Contains(style.Elements(Presentation + "Setter"), setter =>
             (string?)setter.Attribute("Property") == "Height" && (string?)setter.Attribute("Value") == "48");
-        Assert.Contains("x:Name=\"ThumbVisual\"", text);
-        Assert.Contains("DropShadowEffect BlurRadius=\"6\" ShadowDepth=\"0\" Opacity=\"0.24\"", text);
-        Assert.Contains("HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\"", text);
+        // The visible slider is drawn by SliderVisual; the real thumb is invisible and only handles input.
+        Assert.Contains("<local:SliderVisual x:Name=\"ThumbVisual\" IsHitTestVisible=\"False\"", text);
+        Assert.Contains("FillBrush=\"{DynamicResource AccentBrush}\"", text);
+        Assert.Contains("IsDragging=\"{Binding (local:SliderPointer.IsDragging), RelativeSource={RelativeSource TemplatedParent}}\"", text);
+        Assert.Contains("Property=\"local:SliderPointer.IsEnabled\" Value=\"True\"", text);
+        Assert.Contains("<Thumb x:Name=\"HitThumb\" Width=\"24\" Height=\"24\">", text);
         Assert.DoesNotContain("ThumbScale", text);
-        Assert.Contains("Property=\"IsDragging\" Value=\"True\"", text);
-        Assert.True(style.Descendants(Presentation + "Border").Count(border =>
-            (string?)border.Attribute("Height") == "4" && (string?)border.Attribute("CornerRadius") == "2") >= 2);
         Assert.Contains("Text=\"{Binding Minimum, RelativeSource={RelativeSource TemplatedParent}, StringFormat={}{0:0}}\"", text);
         Assert.Contains("Text=\"{Binding Maximum, RelativeSource={RelativeSource TemplatedParent}, StringFormat={}{0:0}}\"", text);
     }
@@ -1458,9 +1517,9 @@ public sealed class MainWindowLayoutContractTests
         var document = LoadDocument();
         var style = FindKeyedStyle(document, "TitleBarButtonStyle");
         var titleButtons = document.Descendants(Presentation + "Button")
-            .Where(element => (string?)element.Attribute("Style") == "{StaticResource TitleBarButtonStyle}")
+            .Where(element => ((string?)element.Attribute("Style"))?.EndsWith("TitleBarButtonStyle}", StringComparison.Ordinal) == true)
             .ToArray();
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
 
         Assert.Contains(style.Descendants(Presentation + "Condition"), condition =>
             ((string?)condition.Attribute("Binding"))?.Contains("IsKeyboardFocused", StringComparison.Ordinal) == true &&
@@ -1527,7 +1586,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void PageCommandsUseConsistentIconButtonStyles()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
         Assert.Contains("x:Key=\"CommandButtonStyle\"", text);
         Assert.Contains("x:Key=\"ToolbarButtonStyle\"", text);
@@ -1551,7 +1610,11 @@ public sealed class MainWindowLayoutContractTests
         Assert.Equal("{TemplateBinding Padding}", (string?)presenter.Attribute("Margin"));
         Assert.Equal("Button", (string?)FindKeyedStyle(document, "DestructiveActionButtonStyle").Attribute("TargetType"));
 
-        var destructiveNames = new[] { "DeleteProfileButton", "ClearBenefitLearningButton", "ClearDiagnosticDataButton" };
+        // Removing a custom profile is a quiet trash icon; clearing data lives in "more" menus.
+        Assert.Equal("{StaticResource DangerIconButtonStyle}", (string?)FindNamedElement(document, "DeleteProfileButton").Attribute("Style"));
+        Assert.Equal("{StaticResource DangerMenuItemStyle}", (string?)FindNamedElement(document, "ClearBenefitLearningButton").Attribute("Style"));
+        Assert.Equal("{StaticResource DangerMenuItemStyle}", (string?)FindNamedElement(document, "ClearDiagnosticDataButton").Attribute("Style"));
+        var destructiveNames = Array.Empty<string>();
         var destructiveButtons = document.Descendants(Presentation + "Button")
             .Where(button => destructiveNames.Contains(
                 (string?)button.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml"))))
@@ -1560,7 +1623,7 @@ public sealed class MainWindowLayoutContractTests
         Assert.All(destructiveButtons, button =>
             Assert.Equal("{StaticResource DestructiveActionButtonStyle}", (string?)button.Attribute("Style")));
 
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         Assert.DoesNotContain("Content = T(\"Cancel\"), Width =", code);
         Assert.Contains("Content = T(\"Cancel\"), MinWidth =", code);
     }
@@ -1568,7 +1631,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void DangerButtonHoverKeepsActionTextAndStableSuppressionSelectorIsNotClipped()
     {
-        var layout = File.ReadAllText(FixturePath());
+        var layout = LayoutText();
         var dangerStyle = FindKeyedStyle(LoadDocument(), "DangerButtonStyle").ToString();
 
         Assert.True(CountOccurrences(
@@ -1584,7 +1647,7 @@ public sealed class MainWindowLayoutContractTests
 
         Assert.True(CountOccurrences(
             primaryStyle,
-            "Property=\"Foreground\" Value=\"{DynamicResource ActionTextBrush}\"") >= 3);
+            "Property=\"Foreground\" Value=\"{DynamicResource PrimaryActionTextBrush}\"") >= 3);
     }
 
     [Fact]
@@ -1602,11 +1665,11 @@ public sealed class MainWindowLayoutContractTests
             "OverviewStableSuppressionRow");
 
         Assert.Equal("Stretch", (string?)deepRelease.Attribute("HorizontalAlignment"));
-        Assert.Equal("30", (string?)deepRelease.Attribute("Height"));
+        Assert.Equal("36", (string?)deepRelease.Attribute("Height"));
         Assert.Null((string?)deepRelease.Attribute("MinWidth"));
         Assert.Equal("10,0", (string?)deepRelease.Attribute("Padding"));
         Assert.Equal("Stretch", (string?)globalReclaim.Attribute("HorizontalAlignment"));
-        Assert.Equal("30", (string?)globalReclaim.Attribute("Height"));
+        Assert.Equal("36", (string?)globalReclaim.Attribute("Height"));
         var globalReclaimMenu = document.Descendants(Presentation + "Button").Single(element =>
             (string?)element.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml")) ==
             "GlobalReclaimScheduleMenuButton");
@@ -1632,7 +1695,7 @@ public sealed class MainWindowLayoutContractTests
             element.Attribute(XName.Get("Key", "http://schemas.microsoft.com/winfx/2006/xaml")) is null);
         var text = style.ToString();
 
-        Assert.Contains("CornerRadius=\"4\"", text);
+        Assert.Contains("CornerRadius=\"6\"", text);
         Assert.Contains("Property=\"IsHighlighted\" Value=\"True\"", text);
         Assert.Contains("Property=\"IsSelected\" Value=\"True\"", text);
     }
@@ -1640,8 +1703,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void OverviewShowsRetainedSessionUptimeBesideLastUpdate()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
         var state = new AppState { SessionUptime = "12 min" };
         var toggle = MethodBody(
             code,
@@ -1679,7 +1742,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void CandidateRowsExposeThemedActionsAndScrollBarsUseMuseTemplate()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
         Assert.Contains("x:Key=\"NonSelectableDataGridRowStyle\"", text);
         Assert.Contains("x:Name=\"CandidatesGrid\"", text);
@@ -1738,8 +1801,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void OptimizationKeepsTheWindowResponsiveAndReportsProgress()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
         var optimization = MethodBody(code, "private async Task RunOptimizationAsync", "private void ShowNoCandidatesDialog");
         var busyState = MethodBody(code, "private void SetBusyState", "private void StartResponsivenessMonitoring");
 
@@ -1767,8 +1830,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void CandidateRowsExposeAutomaticBackoffState()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("Binding=\"{Binding AutoOptimizationStatus}\"", layout);
         Assert.Contains("FormatBackoffStatus(candidate.Family, now)", code);
@@ -1792,14 +1855,14 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void CandidateRowsShowContinuousIdleStatus()
     {
-        var layout = File.ReadAllText(FixturePath());
+        var layout = LayoutText();
 
         Assert.Contains("Text=\"{DynamicResource Application}\"", layout);
         Assert.Contains("Text=\"{DynamicResource CandidateMemory}\"", layout);
         Assert.Contains("ToolTip=\"{DynamicResource CandidateMemoryHelp}\"", layout);
-        Assert.Contains("\"CandidateMemoryFormat\"", File.ReadAllText(CodeFixturePath()));
+        Assert.Contains("\"CandidateMemoryFormat\"", CodeText());
         Assert.Contains("Text=\"{DynamicResource IdleStatusColumn}\"", layout);
-        Assert.Contains("Binding=\"{Binding IdleStatus}\"", layout);
+        Assert.Contains("Text=\"{Binding IdleStatus}\"", layout);
         Assert.Contains("Text=\"{DynamicResource CandidateBenefitLearning}\"", layout);
         Assert.Contains("Binding=\"{Binding Ranking}\"", layout);
     }
@@ -1807,7 +1870,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void CandidateHeadersAndCellsUseMatchingColumnAlignment()
     {
-        var layout = File.ReadAllText(FixturePath());
+        var layout = LayoutText();
         var candidateStart = layout.IndexOf("ItemsSource=\"{Binding Candidates}\"", StringComparison.Ordinal);
         var candidateEnd = layout.IndexOf("</DataGrid>", candidateStart, StringComparison.Ordinal);
         Assert.True(candidateStart >= 0 && candidateEnd > candidateStart);
@@ -1845,8 +1908,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void MainWindowUsesStableNativeStyleWithoutRuntimeRewrites()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("SourceInitialized=\"MainWindow_OnSourceInitialized\"", layout);
         Assert.Contains("private void MainWindow_OnSourceInitialized", code);
@@ -1859,8 +1922,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void IgnoredPressureThresholdUsesTextInsteadOfMaximumSliderValue()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("x:Name=\"TriggerPercentValueRun\"", layout);
         Assert.Contains("T(\"TriggerThresholdIgnored\")", code);
@@ -1870,7 +1933,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void CandidatePreviewUsesAutomaticProfileRulesWithoutMemoryPressureFiltering()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
 
         Assert.Contains("ResolveOptimizationSettings(manual: false)", code);
         Assert.Contains("IgnoreMemoryPressureThreshold = true", code);
@@ -1883,8 +1946,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void CandidateHeaderExposesASeparateCompactDisplayLimitMenu()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("x:Name=\"CandidateDisplayMenuButton\"", layout);
         Assert.Contains("x:Name=\"CandidateDisplayPopup\"", layout);
@@ -1901,8 +1964,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void CandidateModeMenuIsCompactAndClearlyMarksTheSelection()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         var popupStart = layout.IndexOf("x:Name=\"CandidateModePopup\"", StringComparison.Ordinal);
         var popupEnd = layout.IndexOf("</Popup>", popupStart, StringComparison.Ordinal);
@@ -1912,7 +1975,7 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("ApplyPopupSelectionVisual(QuickCandidateModeButton", code);
         Assert.Contains("button.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, \"AccentSoftBrush\")", code);
         Assert.DoesNotContain("button.BorderBrush = (MediaBrush)FindResource(\"AccentBrush\")", code);
-        Assert.Contains("x:Name=\"StandardCandidateModeCheck\" FontFamily=\"{StaticResource IconFontFamily}\" Text=\"&#xE73E;\" HorizontalAlignment=\"Left\"", layout[popupStart..popupEnd]);
+        Assert.Contains("Data=\"{StaticResource IconCheck}\" x:Name=\"StandardCandidateModeCheck\" Margin=\"6,0,0,0\" HorizontalAlignment=\"Left\"", layout[popupStart..popupEnd]);
         Assert.Contains("Text=\"{DynamicResource StandardCandidateMode}\" HorizontalAlignment=\"Center\"", layout[popupStart..popupEnd]);
         Assert.Contains("Text=\"{DynamicResource QuickCandidateMode}\" HorizontalAlignment=\"Center\"", layout[popupStart..popupEnd]);
     }
@@ -1920,8 +1983,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void OptimizeSplitButtonExposesManualStyleScheduledIntervals()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("x:Name=\"ScheduledOptimizationCheckBox\"", layout);
         Assert.Contains("x:Name=\"ScheduledOptimizationIntervalBox\"", layout);
@@ -1945,7 +2008,7 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("ConsumeSuppressedPopupTriggerClick(sender)", code);
         Assert.Contains("<Style x:Key=\"AnimatedPopupStyle\" TargetType=\"Popup\">", layout);
         Assert.Contains("<Style TargetType=\"Popup\" BasedOn=\"{StaticResource AnimatedPopupStyle}\" />", layout);
-        Assert.Contains("<Setter Property=\"PopupAnimation\" Value=\"Slide\" />", layout);
+        Assert.DoesNotContain("<Setter Property=\"PopupAnimation\" Value=\"Slide\" />", layout);
         Assert.Contains("<Setter Property=\"PopupAnimation\" Value=\"None\" />", layout);
         Assert.Contains("scheduled: true,\n                        snapshotAlreadyRefreshed: true", code);
         Assert.Contains("RunOptimizationAsync(manual: false, snapshotAlreadyRefreshed: true)", code);
@@ -1966,7 +2029,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ApplicationRuleDialogDisablesIntervalForSingleExecution()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var dialog = MethodBody(
             code,
             "private ApplicationOptimizationRule? ShowApplicationOptimizationRuleDialog",
@@ -1984,7 +2047,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectionGroupRuleSnapshotsProtectedExecutablesAsOneCombinedTarget()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var group = MethodBody(
             code,
             "private async void SetApplicationRule_OnClick",
@@ -2005,7 +2068,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ApplicationRuleSaveRejectsTargetsAlreadyInsideAFixedGroup()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var configure = MethodBody(
             code,
             "private async Task ConfigureApplicationRuleAsync",
@@ -2029,8 +2092,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectionRuleMenusUseLeftClickThemedPopups()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
         var start = layout.IndexOf("<Grid x:Name=\"ProtectionPage\"", StringComparison.Ordinal);
         var end = layout.IndexOf("<Grid x:Name=\"HistoryPage\"", start, StringComparison.Ordinal);
         Assert.True(start >= 0 && end > start);
@@ -2062,13 +2125,13 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("Math.Max(element.ActualHeight, cachedHeight)", expansionMotion);
         Assert.Contains("MotionDuration(currentHeight)", expansionMotion);
         Assert.Contains("TimeSpan.FromMilliseconds(340)", expansionMotion);
-        Assert.Contains("<Setter Property=\"PopupAnimation\" Value=\"Slide\" />", layout);
+        Assert.DoesNotContain("<Setter Property=\"PopupAnimation\" Value=\"Slide\" />", layout);
     }
 
     [Fact]
     public void ApplicationRuleDialogStartsOptInAndGroupsRelatedControls()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var dialog = MethodBody(
             code,
             "private ApplicationOptimizationRule? ShowApplicationOptimizationRuleDialog",
@@ -2101,8 +2164,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ApplicationRulesCanStartFromMultipleRunningApplications()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("x:Name=\"NewRunningApplicationRuleButton\"", layout);
         Assert.Contains("Click=\"NewRunningApplicationRule_OnClick\"", layout);
@@ -2128,8 +2191,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void TransientListSelectionsClearWhenClickingElsewhere()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("PreviewMouseLeftButtonDown=\"MainWindow_OnPreviewMouseLeftButtonDown\"", layout);
         Assert.Contains("x:Name=\"HistoryList\"", layout);
@@ -2141,7 +2204,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ApplicationContextMenuCommandsUseTheTargetCapturedWhenTheMenuOpened()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var update = MethodBody(
             code,
             "private void UpdateApplicationContextMenu",
@@ -2175,18 +2238,22 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProgrammaticBorderlessDialogsReceiveOneThemeFrame()
     {
-        var code = File.ReadAllText(CodeFixturePath());
-        var theme = MethodBody(code, "private void ApplyDialogTheme", "private async Task CloseApplicationsAsync");
+        var code = CodeText();
+        var theme = MethodBody(code, "private void ApplyDialogTheme", "private void CopyThemeResources");
+        var chrome = File.ReadAllText(Path.Combine(Path.GetDirectoryName(CodeFixturePath())!, "DialogChrome.cs"));
 
-        Assert.Contains("dialog.Content is UIElement content", theme);
-        Assert.Contains("content is not Border", theme);
-        Assert.Contains("BorderBrush = (MediaBrush)FindResource(\"BorderBrush\")", theme);
-        Assert.Contains("BorderThickness = new Thickness(1)", theme);
-        Assert.Contains("WindowThemeService.EnableNativeWindowAnimations(dialog)", theme);
-        var detach = theme.IndexOf("dialog.Content = null", StringComparison.Ordinal);
-        var attachChild = theme.IndexOf("frame.Child = content", StringComparison.Ordinal);
-        var attachFrame = theme.IndexOf("dialog.Content = frame", StringComparison.Ordinal);
-        Assert.True(detach >= 0 && attachChild > detach && attachFrame > attachChild);
+        Assert.Contains("DialogChrome.Apply(dialog)", theme);
+        Assert.Contains("dialog.AllowsTransparency = true", chrome);
+        Assert.Contains("CornerRadius = new CornerRadius(12)", chrome);
+        Assert.Contains("new DropShadowEffect", chrome);
+        Assert.Contains("Text = dialog.Title", chrome);
+        Assert.Contains("dialog.DragMove()", chrome);
+        Assert.Contains("MotionPolicy.Current.IsEnabled", chrome);
+        Assert.DoesNotContain("EnableNativeWindowAnimations", chrome);
+        var detach = chrome.IndexOf("dialog.Content = null", StringComparison.Ordinal);
+        var attachBody = chrome.IndexOf("layout.Children.Add(body)", StringComparison.Ordinal);
+        var attachCard = chrome.IndexOf("dialog.Content = card", StringComparison.Ordinal);
+        Assert.True(detach >= 0 && attachBody > detach && attachCard > attachBody);
     }
 
     [Fact]
@@ -2202,9 +2269,12 @@ public sealed class MainWindowLayoutContractTests
         Assert.DoesNotContain("ShowBalloonTip", code);
         Assert.Contains("private MessageBoxResult ShowThemedMessage", code);
         Assert.Contains("StartupThemedDialog.Show", app);
-        Assert.Contains("WindowStyle = WindowStyle.None", startupDialog);
-        Assert.Contains("WindowThemeService.EnableNativeWindowAnimations(dialog)", startupDialog);
-        Assert.Contains("AllowsTransparency = false", startupDialog);
+        Assert.Contains("DialogChrome.Apply(dialog)", startupDialog);
+        Assert.Contains("ThemePalette.For(family, light)", startupDialog);
+        // Windows notifications are only the fallback for toasts while the window is hidden.
+        var toast = File.ReadAllText(Path.Combine(Path.GetDirectoryName(CodeFixturePath())!, "MainWindow.Toast.cs"));
+        Assert.Equal(1, CountOccurrences(toast, "ShowBalloonTip"));
+        Assert.Contains("private void ShowSystemNotification", toast);
         Assert.Contains("new System.Windows.Controls.ContextMenu", code);
         Assert.Contains("Style = (Style)FindResource(\"ThemedContextMenuStyle\")", code);
         Assert.DoesNotContain("ShowTrayNotice", code);
@@ -2223,7 +2293,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void TrayMenuUsesMousePointPlacementAndCurrentThemeResources()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var constructor = MethodBody(
             code,
             "public MainWindow()",
@@ -2254,8 +2324,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void AutomaticOptimizationExposesStandardAndQuickCandidateModes()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("x:Name=\"CandidateModeMenuButton\"", layout);
         Assert.Contains("x:Name=\"CandidateModePopup\"", layout);
@@ -2275,19 +2345,22 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void SettingsExposeLongIdleTestStrategyAndIndependentTrigger()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("x:Name=\"LongIdleOptimizationCheckBox\"", layout);
         Assert.Contains("x:Name=\"LongIdleMinutesSlider\" Style=\"{StaticResource EditorSliderStyle}\" Minimum=\"30\" Maximum=\"360\"", layout);
         Assert.Contains("LongIdleMinutesPanel.Visibility = requested ? Visibility.Visible : Visibility.Collapsed", code);
-        Assert.Contains("Binding=\"{Binding IdleStatus}\"", layout);
+        Assert.Contains("Text=\"{Binding IdleStatus}\"", layout);
         Assert.Contains("Text=\"{DynamicResource IdleStatusColumn}\"", layout);
         Assert.Contains("Text=\"{DynamicResource LongIdleOptimizationHelp}\"", layout);
         Assert.Contains("ToolTip=\"{DynamicResource LongIdleMinutesHelp}\"", layout);
-        var appearancePanel = layout.IndexOf("Text=\"{DynamicResource AppearanceMaintenance}\"", StringComparison.Ordinal);
+        var generalSection = layout.IndexOf("Text=\"{DynamicResource SettingsGroupGeneral}\"", StringComparison.Ordinal);
         var languageBox = layout.IndexOf("x:Name=\"LanguageBox\"", StringComparison.Ordinal);
-        Assert.True(appearancePanel >= 0 && languageBox > appearancePanel);
+        Assert.True(generalSection >= 0 && languageBox > generalSection);
+        // The slider handler treats a null value label as "still loading", so the label must come later.
+        Assert.True(layout.IndexOf("x:Name=\"LongIdleMinutesText\"", StringComparison.Ordinal) >
+            layout.IndexOf("x:Name=\"LongIdleMinutesSlider\"", StringComparison.Ordinal));
         Assert.Contains("OptimizationTriggerKind.LongIdle", code);
         Assert.Contains("CandidatePlanCalibrationPolicy.ApplyLongIdleFilter(", code);
         Assert.Contains("IgnoreMemoryPressureThreshold = longIdle || settings.IgnoreMemoryPressureThreshold", code);
@@ -2302,13 +2375,14 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectionControlsExplainScopeAndShowRunningProcessCount()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("ToolTip=\"{DynamicResource AddRunningHelp}\"", layout);
         Assert.Contains("ToolTip=\"{DynamicResource AddExeHelp}\"", layout);
-        Assert.Contains("FontSize=\"14\" Margin=\"0,0,6,0\" Text=\"&#xE710;\"", layout);
-        Assert.Contains("FontSize=\"14\" Margin=\"0,0,6,0\" Text=\"&#xE8E5;\"", layout);
+        // Line icons, not font glyphs.
+        Assert.Contains("Data=\"{StaticResource IconPlus}\"", layout);
+        Assert.Contains("Data=\"{StaticResource IconFile}\"", layout);
         Assert.Contains("ToolTip=\"{DynamicResource ProtectedStateHelp}\"", layout);
         Assert.Contains("Text=\"{Binding ProtectedInstanceCount, Mode=OneWay}\"", layout);
         Assert.Contains("Text=\"{Binding InstanceCount, Mode=OneWay}\"", layout);
@@ -2326,8 +2400,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void RunningApplicationContextMenuPerformsOneApplicationManualOptimization()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
         var optimization = MethodBody(code, "private async Task RunOptimizationAsync", "private void ShowNoCandidatesDialog");
 
         Assert.Contains("x:Name=\"ProcessesContextMenu\"", layout);
@@ -2351,7 +2425,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void UnattendedOptimizationPassesStartTheAutomaticSafetyWindowOnEveryExitPath()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var noRunGuard = code.IndexOf("if (!plan.ShouldRun)", StringComparison.Ordinal);
         var startWindow = code.IndexOf(
             "AutomaticOptimizationSafetyWindow.ShouldStart(manual, scheduled)",
@@ -2376,7 +2450,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ManualNoCandidatePromptUsesMuseBorderlessDialog()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var optimization = MethodBody(code, "private async Task RunOptimizationAsync", "private void ShowNoCandidatesDialog");
         var noRunStart = optimization.IndexOf("if (!plan.ShouldRun)", StringComparison.Ordinal);
         var noRunEnd = optimization.IndexOf("startAutomaticSafetyWindow", noRunStart, StringComparison.Ordinal);
@@ -2396,8 +2470,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProfilePressureOverrideShowsTheEffectiveStateAndIsReadOnlyWhenBuiltIn()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("x:Name=\"IgnoreMemoryPressureThresholdCheckBox\"", layout);
         Assert.Contains("ActiveProfileIgnoresMemoryPressureThreshold", code);
@@ -2406,11 +2480,17 @@ public sealed class MainWindowLayoutContractTests
     }
 
     [Fact]
-    public void OptimizationCenterShowsLearningAndPressureOverrideSideBySide()
+    public void OptimizationCenterKeepsLearningAndPressureOverrideInStrategyOptions()
     {
-        var layout = File.ReadAllText(FixturePath());
+        var layout = LayoutText();
+        var popupStart = layout.IndexOf("x:Name=\"StrategyOptionsPopup\"", StringComparison.Ordinal);
+        var popupEnd = layout.IndexOf("</Popup>", popupStart, StringComparison.Ordinal);
+        var popup = layout[popupStart..popupEnd];
 
-        Assert.Contains("<Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width=\"12\"/><ColumnDefinition/></Grid.ColumnDefinitions>", layout);
+        Assert.Contains("x:Name=\"OverviewBenefitLearningCheckBox\"", popup);
+        Assert.Contains("x:Name=\"IgnoreMemoryPressureThresholdCheckBox\"", popup);
+        Assert.Contains("x:Name=\"OverviewStableSuppressionRow\"", popup);
+        Assert.Contains("x:Name=\"StrategyOptionsSummaryText\"", layout);
         Assert.Contains("x:Name=\"OverviewBenefitLearningCheckBox\"", layout);
         Assert.Contains("x:Name=\"IgnoreMemoryPressureThresholdCheckBox\"", layout);
         Assert.Contains("{DynamicResource IgnoreMemoryPressureShort}", layout);
@@ -2420,7 +2500,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void CandidateRefreshDoesNotResetTheWholeCollection()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
 
         Assert.Contains("SynchronizeCollection(_state.Candidates", code);
         Assert.DoesNotContain("ReplaceCollection(_state.Candidates", code);
@@ -2430,7 +2510,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProcessRefreshDoesNotResetTheWholeCollection()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var method = MethodBody(
             code,
             "private void UpdateProcessRows()",
@@ -2475,8 +2555,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void RetentionStatusIconsDistinguishStableHoldingFromReview()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("ProcessRetentionIndicator.SessionStableState => RetentionStatusIcon.SessionStable", code);
         Assert.Contains("ProcessRetentionIndicator.LongTermStableState => RetentionStatusIcon.Stable", code);
@@ -2500,9 +2580,9 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void RetentionStatusIconsKeepPartialProtectionBesideTheNameAndDistinguishObservations()
     {
-        var layout = File.ReadAllText(FixturePath());
+        var layout = LayoutText();
         var resources = File.ReadAllText(IconResourcesFixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
 
         Assert.Contains("IconShieldPartial", resources);
         Assert.Contains("HasPartialProtectionBadge", layout);
@@ -2526,7 +2606,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void CandidatePauseUsesSharedLifecycleResolverAndFormatter()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var method = MethodBody(
             code,
             "private (string Status, string? Detail, RetentionStatusIcon Icon) FormatCandidatePause(",
@@ -2570,7 +2650,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void MemoryDisplayUsesTechnicalAndWholeFamilyWorkingSetsWithoutChangingDecisions()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var candidate = MethodBody(
             code,
             "private ProcessRow CreateCandidateRow(",
@@ -2590,7 +2670,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void TrimHistoryIsBoundToProcessIdentityAndPrunedDuringRefresh()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var refresh = MethodBody(
             code,
             "private async Task<bool> RefreshSnapshotAsync",
@@ -2626,7 +2706,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectedGroupRefreshReplacesOnlyChangedContent()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var method = MethodBody(
             code,
             "private void RefreshProtectedList()",
@@ -2643,8 +2723,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectionPageSupportsOneTimeFamilyAndExecutableOptimization()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
         var optimization = MethodBody(
             code,
             "private async Task RunOptimizationAsync",
@@ -2663,8 +2743,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectionSuggestionsShimmerUntilOpeningAndAreMarkedViewedFirst()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
         var click = MethodBody(
             code,
             "private async void ProtectionSuggestions_OnClick",
@@ -2699,25 +2779,26 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void SettingsShowsVersionSummaryAtTheBottomOfTheLeftColumn()
     {
-        var layout = File.ReadAllText(FixturePath());
+        var layout = LayoutText();
         var settingsStart = layout.IndexOf("<Grid x:Name=\"SettingsPage\"", StringComparison.Ordinal);
         Assert.True(settingsStart >= 0);
 
         var settings = layout[settingsStart..];
-        Assert.Contains("<Grid Grid.Row=\"2\" Margin=\"14,18,14,8\">", settings);
+        Assert.Contains("x:Name=\"SettingsAboutPanel\"", settings);
         Assert.Contains("x:Name=\"CurrentVersionText\"", settings);
         Assert.Contains("x:Name=\"LatestVersionText\"", settings);
-        Assert.Contains("Text=\"{DynamicResource Tagline}\" Style=\"{StaticResource CaptionStyle}\"", settings);
-        Assert.Contains("Grid.Column=\"1\" Grid.RowSpan=\"2\"", settings);
-        Assert.Contains("Width=\"120\" HorizontalAlignment=\"Right\" VerticalAlignment=\"Center\"", settings);
-        Assert.Contains("(_availableUpdate?.Version ?? AppVersion.Current).ToString()", File.ReadAllText(CodeFixturePath()));
-        Assert.Contains("CurrentVersionText.Text = TF(\"CurrentVersion\", AppVersion.Current);", File.ReadAllText(CodeFixturePath()));
+        Assert.Contains("Text=\"{DynamicResource Tagline}\" Style=\"{StaticResource SettingTitleStyle}\"", settings);
+        Assert.Contains("Text=\"{DynamicResource StarInvite}\" Style=\"{StaticResource SettingDescriptionStyle}\"", settings);
+        Assert.Contains("Text=\"{DynamicResource StarOnGitHub}\"", settings);
+        Assert.Contains("Width=\"Auto\" MinWidth=\"120\" HorizontalAlignment=\"Right\" VerticalAlignment=\"Center\"", settings);
+        Assert.Contains("(_availableUpdate?.Version ?? AppVersion.Current).ToString()", CodeText());
+        Assert.Contains("CurrentVersionText.Text = TF(\"CurrentVersion\", AppVersion.Current);", CodeText());
     }
 
     [Fact]
     public void ProtectedGroupRefreshKeepsMainExecutablePidsAndExpansionState()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var method = MethodBody(
             code,
             "private void RefreshProtectedList()",
@@ -2734,7 +2815,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectedGroupReadOnlyRunBindingsAreOneWay()
     {
-        var layout = File.ReadAllText(FixturePath());
+        var layout = LayoutText();
 
         Assert.Equal(2, CountOccurrences(layout, "<Run Text=\"{Binding Name, Mode=OneWay}\""));
         Assert.Equal(2, CountOccurrences(layout, "<Run Text=\"{Binding InstanceCount, Mode=OneWay}\""));
@@ -2745,7 +2826,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ActivityObservationKeepsUnprotectedPartsOfPartiallyProtectedApplications()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
 
         Assert.Contains("observableFamilies", code);
         Assert.Contains("activityProtection.FilterUnprotectedProcesses", code);
@@ -2771,9 +2852,10 @@ public sealed class MainWindowLayoutContractTests
         var text = document.ToString();
 
         Assert.Contains("OverviewProfileBox", names);
-        Assert.Contains("ProfileBox", names);
+        // Settings no longer repeats the profile picker; the overview selector and tray panel cover it.
+        Assert.DoesNotContain("ProfileBox", names);
         Assert.Contains("CompactProfileBox", names);
-        Assert.Equal(3, CountOccurrences(text, "SelectionChanged=\"ProfileBox_OnSelectionChanged\""));
+        Assert.Equal(2, CountOccurrences(text, "SelectionChanged=\"ProfileBox_OnSelectionChanged\""));
         Assert.Contains("{DynamicResource LiteBrush}", text);
         Assert.Contains("{DynamicResource TurboBrush}", text);
         Assert.Contains("{DynamicResource UltimateBrush}", text);
@@ -2781,54 +2863,31 @@ public sealed class MainWindowLayoutContractTests
     }
 
     [Fact]
-    public void CompactModeUsesDenseCenteredLayout()
+    public void TrayPanelKeepsTheEverydayControls()
     {
-        var text = File.ReadAllText(FixturePath());
+        var document = LoadDocument();
+        var panel = document.Descendants().Single(element => (string?)element.Attribute(Xaml + "Name") == "CompactShell");
+        var names = panel.Descendants().Select(element => (string?)element.Attribute(Xaml + "Name")).Where(name => name is not null).ToArray();
 
-        Assert.Contains("x:Name=\"CompactShell\" Visibility=\"Collapsed\" Margin=\"10\" Padding=\"14\"", text);
-        Assert.Contains("<ColumnDefinition Width=\"104\"/>", text);
-        Assert.Contains("<ColumnDefinition Width=\"148\"/>", text);
-        Assert.Contains("<RowDefinition Height=\"22\"/><RowDefinition Height=\"34\"/>", text);
-        Assert.Contains("TextTrimming=\"CharacterEllipsis\" VerticalAlignment=\"Center\" TextAlignment=\"Center\"", text);
-        Assert.Contains("x:Name=\"CompactProfileBox\"", text);
-        Assert.Contains("Width=\"148\" Height=\"32\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\"", text);
-        Assert.Contains("x:Name=\"DropDownToggle\"", text);
-        Assert.Contains("Height=\"Auto\"", text);
-        Assert.Contains("VerticalAlignment=\"Stretch\"", text);
+        Assert.Equal("340", (string?)panel.Attribute("Width"));
+        Assert.Contains("CompactProfileSelector", names);
+        Assert.Contains("CompactProfileBox", names);
+        Assert.Contains("CompactAutoToggle", names);
+        Assert.Contains("CompactOptimizeNowButton", names);
+        Assert.Contains("CompactThemeButton", names);
+        Assert.Contains(panel.Descendants(), element => (string?)element.Attribute("Click") == "TrayPanelOpenMainWindow_OnClick");
     }
 
-    [Fact]
-    public void CompactModeUsesFixedBoundsAndKeepsNativeMinimizeAvailable()
-    {
-        var text = File.ReadAllText(CodeFixturePath());
-
-        Assert.Contains("ResizeMode = ResizeMode.CanMinimize", text);
-        Assert.Contains("MaximizeRestoreButton.Visibility = Visibility.Collapsed", text);
-        Assert.Contains("MinWidth = 540", text);
-        Assert.Contains("MaxWidth = 540", text);
-        Assert.Contains("MinHeight = 266", text);
-        Assert.Contains("MaxHeight = 266", text);
-        Assert.Contains("ResizeMode = ResizeMode.CanResize", text);
-        Assert.Contains("MaximizeRestoreButton.Visibility = Visibility.Visible", text);
-        Assert.Contains("WindowBoundsPolicy.CenterAndClamp(currentBounds, 540, 266, workingArea)", text);
-        Assert.Contains("WindowBoundsPolicy.CenterAndClamp(currentBounds, 1240, 800, workingArea)", text);
-        Assert.Contains("Forms.Screen.FromHandle(handle).WorkingArea", text);
-    }
 
     [Fact]
     public void ModeSwitchButtonsExposeTargetModeAndDedicatedStates()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
-        Assert.Contains("x:Key=\"ModeToggleButtonStyle\"", layout);
-        Assert.Contains("ToolTip=\"{DynamicResource SwitchToCompactMode}\"", layout);
-        Assert.Contains("AutomationProperties.Name=\"{DynamicResource SwitchToCompactMode}\"", layout);
-        Assert.Contains("ToolTip=\"{DynamicResource SwitchToFullConsole}\"", layout);
-        Assert.Contains("AutomationProperties.Name=\"{DynamicResource SwitchToFullConsole}\"", layout);
-        Assert.Contains("Data=\"{StaticResource IconShrink}\"", layout);
+        Assert.DoesNotContain("SwitchToCompactMode", layout);
+        Assert.Contains("ToolTip=\"{DynamicResource TrayOpen}\"", layout);
         Assert.Contains("Data=\"{StaticResource IconExpand}\"", layout);
-        Assert.Contains("x:Key=\"IconShrink\"", File.ReadAllText(IconResourcesFixturePath()));
         Assert.Contains("x:Key=\"IconExpand\"", File.ReadAllText(IconResourcesFixturePath()));
         Assert.Contains("NavigationHoverBrush", layout);
         Assert.Contains("NavigationPressedBrush", layout);
@@ -2841,8 +2900,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void CustomProfileCopySupportsSavedCustomSourcesAndDraftChoice()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("AutomationProperties.Name=\"{DynamicResource CopyProfile}\"", layout);
         Assert.Contains("if (_customProfileDraftDirty)", code);
@@ -2855,7 +2914,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void CustomNavigationResetsCatalogsAndEditorScrollToLite()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var navigation = MethodBody(code, "private void Nav_OnClick", "private void ResetCustomPageEntryState");
         var reset = MethodBody(code, "private void ResetCustomPageEntryState", "private void SelectNavigation");
 
@@ -2870,7 +2929,7 @@ public sealed class MainWindowLayoutContractTests
     public void StableSuppressionEditorAlwaysLoadsAndEditableLabelsUseBodyColor()
     {
         var document = LoadDocument();
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var loadSettings = MethodBody(code, "private void LoadSettingsIntoControls", "private async Task<bool> RefreshSnapshotAsync");
         var stableTab = MethodBody(code, "private void CustomStableSuppressionTab_OnClick", "private void ShowCustomConfigurationSection");
         var editable = MethodBody(code, "private void SetStableSuppressionEditorEditable", "private void CopyStableSuppressionProfile_OnClick");
@@ -2895,30 +2954,31 @@ public sealed class MainWindowLayoutContractTests
     }
 
     [Fact]
-    public void WindowModeSwitchAppliesAcceptedBoundsWithoutRejectedAnimation()
+    public void TrayPanelReplacesTheCompactWindowMode()
     {
-        var text = File.ReadAllText(CodeFixturePath());
-        var method = MethodBody(
-            text,
-            "private void CompactMode_OnClick",
-            "private WindowBounds CurrentWorkingArea");
+        var code = CodeText();
+        var flyout = File.ReadAllText(Path.Combine(Path.GetDirectoryName(CodeFixturePath())!, "TrayFlyout.cs"));
 
-        Assert.Contains("FullShell.Visibility = compact ? Visibility.Collapsed : Visibility.Visible", method);
-        Assert.Contains("CompactShell.Visibility = compact ? Visibility.Visible : Visibility.Collapsed", method);
-        Assert.DoesNotContain("_windowModeTransitioning", method);
-        Assert.DoesNotContain("AnimateWindowModeTransitionAsync", method);
-        Assert.DoesNotContain("Storyboard.SetTargetProperty", method);
+        Assert.DoesNotContain("CompactMode_OnClick", code);
+        Assert.DoesNotContain("_compactMode", code);
+        Assert.Contains("InitializeTrayFlyout();", code);
+        Assert.Contains("_trayFlyout = new TrayFlyout(CompactShell)", code);
+        Assert.Contains("ToggleTrayFlyout();", code);
+        Assert.Contains("_trayFlyout?.Close();", code);
+        Assert.Contains("Deactivated += (_, _) => HidePanel();", flyout);
+        Assert.Contains("ShowInTaskbar = false", flyout);
+        Assert.Contains("Topmost = true", flyout);
     }
 
     [Fact]
     public void CurrentMemoryCardUsesARealPercentageBoundProgressBar()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
         Assert.Contains("x:Key=\"MemoryBarStyle\"", text);
         Assert.Contains("Value=\"{Binding MemoryLoadPercent}\"", text);
         Assert.Contains("Text=\"{Binding PhysicalMemorySummary}\"", text);
-        Assert.Contains("Text=\"{Binding AvailableMemory}\" FontSize=\"15\" Foreground=\"{DynamicResource TextBrush}\" FontWeight=\"SemiBold\"", text);
+        Assert.Contains("<Run Text=\"{Binding AvailableMemory, Mode=OneWay}\" Foreground=\"{DynamicResource TextBrush}\" FontWeight=\"SemiBold\" />", text);
         Assert.Contains("{DynamicResource VirtualMemoryCommit}", text);
         Assert.Contains("Value=\"{Binding CommitLoadPercent}\"", text);
         Assert.Contains("Text=\"{Binding CommittedMemorySummary}\"", text);
@@ -2929,9 +2989,11 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void MemoryGaugeUsesOneDrawingElementInsteadOfRebuildingCanvasChildren()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
-        Assert.Contains("local:MemoryGauge", text);
+        Assert.Contains("local:MemoryRadialChart x:Name=\"MemoryRadial\"", text);
+        Assert.Contains("UsedBytes=\"{Binding UsedPhysicalBytes}\"", text);
+        Assert.Contains("ProcessableBytes=\"{Binding ProcessableBytes}\"", text);
         Assert.Contains("Value=\"{Binding MemoryLoadPercent}\"", text);
         Assert.DoesNotContain("x:Name=\"GaugeCanvas\"", text);
         Assert.DoesNotContain("GaugeCanvas_OnSizeChanged", text);
@@ -2940,7 +3002,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void SettingsExposeCloseBehaviorAndCandidateSafetyControls()
     {
-        var text = File.ReadAllText(FixturePath());
+        var text = LayoutText();
 
         Assert.Contains("x:Name=\"CloseBehaviorBox\"", text);
         Assert.Contains("x:Name=\"EnhancedSafetyCheckBox\"", text);
@@ -2966,7 +3028,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void DiagnosticCollectionGatesCalibrationWorkAndDefaultsToExplicitControl()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var refresh = MethodBody(
             code,
             "private async Task<bool> RefreshSnapshotAsync",
@@ -3009,7 +3071,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void TrimExecutionReceivesBothForegroundPermissionAndEnhancedSafety()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
 
         Assert.Contains("enhancedSafety: settings.EnhancedSafety", code);
         Assert.Contains("allowForegroundProcessTrim: settings.AllowForegroundProcessTrim", code);
@@ -3018,7 +3080,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void OptimizationUsesOneSettingsSnapshotAndGuardsProtectionChangesWithoutFreezingThePage()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var optimization = MethodBody(code, "private async Task RunOptimizationAsync", "private void ShowNoCandidatesDialog");
 
         Assert.Contains("!await RefreshSnapshotAsync(waitForCurrentRefresh: true)", optimization);
@@ -3038,7 +3100,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void UpdateCheckDoesNotAcquireOptimizationBusyState()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var update = MethodBody(code, "private async Task CheckForUpdatesAsync", "private async Task HandleAvailableUpdateAsync");
         var install = MethodBody(code, "private async Task HandleAvailableUpdateAsync", "private UpdateDialogChoice ShowUpdateDialog");
         var dialog = MethodBody(code, "private UpdateDialogChoice ShowUpdateDialog", "private void ShowUpdateStatusDialog");
@@ -3060,7 +3122,8 @@ public sealed class MainWindowLayoutContractTests
         Assert.DoesNotContain("_startHidden || !IsVisible", update);
         Assert.Contains("RefreshOverviewAttention();", update[finallyBlock..]);
         Assert.Contains("asset.ReleaseNotes", dialog);
-        Assert.Contains("if (!manual) return;", update);
+        Assert.Contains("if (!manual)", update);
+        Assert.Contains("ShowToast(TF(\"UpdateAvailableVersionFormat\", asset.Version)", update);
         Assert.DoesNotContain("_automaticUpdatePromptShown", update);
         Assert.Contains("UpdateConfiguration.FeedResponseTimeout", update);
         Assert.Contains("_automaticUpdateRetryScheduled", update);
@@ -3072,7 +3135,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void OverviewAndSettingsBenefitLearningTogglesShareOneSetting()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
 
         Assert.Contains("private void SetBenefitLearning(bool enabled)", code);
         Assert.Contains("IntelligentCandidateSelectionCheckBox.IsChecked = enabled", code);
@@ -3085,8 +3148,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void CustomProfileRiskOverridesAreLimitedToUltimateDerivedProfiles()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
 
         Assert.Contains("{DynamicResource CustomProfileIgnoreMemoryPressureHelp}", layout);
         Assert.Contains("baseProfile == OptimizationProfile.Ultimate", code);
@@ -3101,7 +3164,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void UltimateDerivedCustomProfilesUseTheUltimateRiskPrompt()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var profileHandler = MethodBody(code, "private void ProfileBox_OnSelectionChanged", "private bool ShowUltimateRiskDialog");
 
         Assert.Contains("var selectedBaseProfile = choice.BuiltInProfile ?? _settings.CustomProfiles", profileHandler);
@@ -3113,7 +3176,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectionChangesRecheckBusyAfterDialogsBeforePersisting()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var addFile = MethodBody(code, "private void AddProtected_OnClick", "private async void AddRunningProtected_OnClick");
         var addRunning = MethodBody(code, "private async void AddRunningProtected_OnClick", "private IReadOnlyList<RunningProtectionSelection>? ShowRunningProtectionDialog");
         var removeGroup = MethodBody(code, "private void RemoveProtectedGroup_OnClick", "private bool ConfirmProtectionRemoval");
@@ -3131,7 +3194,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void RunningProtectionManagementDistinguishesCancelFromConfirmedEmptyProtection()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var caller = MethodBody(code, "private async void AddRunningProtected_OnClick", "private IReadOnlyList<RunningProtectionSelection>? ShowRunningProtectionDialog");
         var dialog = MethodBody(code, "private IReadOnlyList<RunningProtectionSelection>? ShowRunningProtectionDialog", "private void RemoveProtectedGroup_OnClick");
 
@@ -3145,7 +3208,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void MainWindowUsesApplicationProtectionRulesWithoutWritingLegacyFieldsDirectly()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
 
         Assert.Contains("private ProtectionRules CurrentProtectionRules() => _settings.CreateProtectionRules();", code);
         Assert.Contains("ApplicationProtectionSettings.ProtectSelectedExecutables", code);
@@ -3160,8 +3223,8 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProcessContextMenuCanProtectTheSelectedApplicationFamily()
     {
-        var layout = File.ReadAllText(FixturePath());
-        var code = File.ReadAllText(CodeFixturePath());
+        var layout = LayoutText();
+        var code = CodeText();
         var handler = MethodBody(
             code,
             "private void ProtectSelectedApplication_OnClick",
@@ -3178,7 +3241,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void SettingsSuccessSideEffectsRunOnlyAfterTransactionalPersistence()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
 
         var profileHandler = MethodBody(code, "private void ProfileBox_OnSelectionChanged", "private bool ShowUltimateRiskDialog");
         var profileCommit = profileHandler.IndexOf("TryUpdateSettings", StringComparison.Ordinal);
@@ -3207,7 +3270,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void IndirectActiveProfileChangesResetTheScheduledOptimizationAnchor()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var delete = MethodBody(code, "private void DeleteProfile_OnClick", "private void ShowBuiltInProfilesCheckBox_OnChanged");
         var visibility = MethodBody(code, "private void ShowBuiltInProfilesCheckBox_OnChanged", "private void AdvancedProfileModeCheckBox_OnChanged");
         var save = MethodBody(code, "private void SaveCustomProfile_OnClick", "private static bool TryReadNumber");
@@ -3221,7 +3284,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void DeletingCustomProfilesSelectsThePreviousCatalogEntry()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var deleteProfile = MethodBody(
             code,
             "private void DeleteProfile_OnClick",
@@ -3240,7 +3303,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void StartupRegistrationIsSynchronizedOnlyAfterSettingsLoadSafely()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var constructor = MethodBody(code, "public MainWindow()", "private async void MainWindow_OnLoaded");
         var loadedHandler = MethodBody(code, "private async void MainWindow_OnLoaded", "private void LoadSettingsIntoControls");
         var startupHandler = MethodBody(code, "private void StartupCheckBox_OnChanged", "private void CloseBehaviorBox_OnSelectionChanged");
@@ -3262,7 +3325,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void BackgroundStartupDoesNotShowTheMainWindow()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var app = File.ReadAllText(AppFixturePath());
         var constructor = MethodBody(code, "public MainWindow()", "private async void MainWindow_OnLoaded");
         var initialization = MethodBody(code, "private async Task InitializeCoreAsync", "private void LoadSettingsIntoControls");
@@ -3292,7 +3355,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void RestoringFromTrayDoesNotRewriteNativeWindowStyle()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var restore = MethodBody(
             code,
             "private void RestoreFromTray",
@@ -3308,7 +3371,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void RestoringFromTrayRevealsOnlyAfterTheFirstComposedFrame()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var hide = MethodBody(code, "private void HideToTray()", "private void RestoreFromTray");
         var restore = MethodBody(code, "private void RestoreFromTray", "internal void RestoreFromExternalActivation");
         var reveal = MethodBody(
@@ -3338,7 +3401,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void EnergyStarXPromptIsRemoved()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
 
         Assert.DoesNotContain("EnergyStarX", code, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(
@@ -3352,7 +3415,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void LargeMemoryOpportunityPlanningIsLoggingOnly()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var run = MethodBody(code, "private async Task RunOptimizationAsync", "private void ShowNoCandidatesDialog");
         var shadow = MethodBody(
             code,
@@ -3381,7 +3444,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void ProtectionGroupShowsTotalWorkingSetWithoutExpansion()
     {
-        var layout = File.ReadAllText(FixturePath());
+        var layout = LayoutText();
         var start = layout.IndexOf("x:Name=\"ProtectionPage\"", StringComparison.Ordinal);
         var end = layout.IndexOf("x:Name=\"HistoryPage\"", start, StringComparison.Ordinal);
         var protection = layout[start..end];
@@ -3425,9 +3488,9 @@ public sealed class MainWindowLayoutContractTests
         var buttonStyle = FindKeyedStyle(document, "ButtonStyle").ToString();
         var comboStyle = FindKeyedStyle(document, "ThemedComboBoxStyle").ToString();
 
-        Assert.Contains("NavigationHoverBrush", buttonStyle);
+        Assert.Contains("SecondaryHoverBrush", buttonStyle);
         Assert.DoesNotContain("Property=\"BorderBrush\" Value=\"{DynamicResource AccentBrush}\"", buttonStyle);
-        Assert.Contains("Property=\"Background\" Value=\"{DynamicResource NavigationHoverBrush}\"", comboStyle);
+        Assert.Contains("Property=\"local:Smooth.Background\" Value=\"{DynamicResource SecondaryHoverBrush}\"", comboStyle);
     }
 
     [Fact]
@@ -3455,25 +3518,21 @@ public sealed class MainWindowLayoutContractTests
     public void CollapsedComboBoxesIgnoreWheelSelectionAndPreservePageScrolling()
     {
         var comboStyle = FindKeyedStyle(LoadDocument(), "ThemedComboBoxStyle");
-        var eventSetter = comboStyle.Elements(Presentation + "EventSetter").Single();
-        var code = File.ReadAllText(CodeFixturePath());
-        var handler = MethodBody(
-            code,
-            "private void ComboBox_OnPreviewMouseWheel",
-            "private static bool IsDescendantOf");
+        var behavior = File.ReadAllText(Path.Combine(Path.GetDirectoryName(CodeFixturePath())!, "ComboBoxWheel.cs"));
 
-        Assert.Equal("PreviewMouseWheel", (string?)eventSetter.Attribute("Event"));
-        Assert.Equal("ComboBox_OnPreviewMouseWheel", (string?)eventSetter.Attribute("Handler"));
-        Assert.Contains("comboBox.IsDropDownOpen", handler);
-        Assert.Contains("e.Handled = true", handler);
-        Assert.Contains("parent.RaiseEvent", handler);
-        Assert.Contains("Mouse.MouseWheelEvent", handler);
+        Assert.Contains(comboStyle.Elements(Presentation + "Setter"), setter =>
+            (string?)setter.Attribute("Property") == "local:ComboBoxWheel.ForwardToParent" &&
+            (string?)setter.Attribute("Value") == "True");
+        Assert.Contains("comboBox.IsDropDownOpen", behavior);
+        Assert.Contains("e.Handled = true", behavior);
+        Assert.Contains("parent.RaiseEvent", behavior);
+        Assert.Contains("Mouse.MouseWheelEvent", behavior);
     }
 
     [Fact]
     public void PointerAncestorTraversalSupportsInlineTextContent()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var descendantMethod = MethodBody(
             code,
             "private static bool IsDescendantOf",
@@ -3529,7 +3588,7 @@ public sealed class MainWindowLayoutContractTests
     [Fact]
     public void DisabledStableSuppressionDoesNotObserveOrBlockNaturalStableState()
     {
-        var code = File.ReadAllText(CodeFixturePath());
+        var code = CodeText();
         var refresh = MethodBody(
             code,
             "private async Task<bool> RefreshSnapshotAsync",
@@ -3547,7 +3606,31 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("NaturalStableProvisionalValidationComponentKeys", filters);
     }
 
-    private static XDocument LoadDocument() => XDocument.Load(FixturePath());
+    // The main window's styles live in Themes/*.xaml; contract tests read them as one layout.
+    private static readonly string[] ThemeFixtureNames = ["Tokens.xaml", "Controls.xaml"];
+
+    private static string ThemeFixturePath(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", "Themes", name);
+
+    private static XDocument LoadDocument()
+    {
+        var document = XDocument.Load(FixturePath());
+        foreach (var name in ThemeFixtureNames)
+            document.Root!.Add(new XElement(Presentation + "ThemeFixture", XDocument.Load(ThemeFixturePath(name)).Root!.Elements()));
+        return document;
+    }
+
+    private static string LayoutText() =>
+        string.Join(Environment.NewLine, new[] { FixturePath() }.Concat(ThemeFixtureNames.Select(ThemeFixturePath)).Select(File.ReadAllText));
+
+    // MainWindow is split into partial files; contract tests read them as one code unit.
+    private static string CodeText()
+    {
+        var directory = Path.GetDirectoryName(CodeFixturePath())!;
+        var parts = new[] { CodeFixturePath() }
+            .Concat(Directory.GetFiles(directory, "MainWindow.*.cs").Where(path => !path.EndsWith("MainWindow.xaml.cs", StringComparison.OrdinalIgnoreCase)).OrderBy(path => path, StringComparer.Ordinal))
+            .Concat(new[] { "DialogChrome.cs", "TrayFlyout.cs" }.Select(name => Path.Combine(directory, name)));
+        return string.Join(Environment.NewLine, parts.Select(File.ReadAllText));
+    }
 
     private static XElement FindKeyedStyle(XDocument document, string key) =>
         document.Descendants(Presentation + "Style").Single(element =>

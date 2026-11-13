@@ -18,6 +18,8 @@ public partial class App : System.Windows.Application
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        HoverTip.Install();
+        SmoothScroll.Install();
         base.OnStartup(e);
         AppDataPaths.MigrateLegacyAuxiliaryFiles();
         if (UpdateCompletionService.IsRequested(e.Args))
@@ -72,7 +74,8 @@ public partial class App : System.Windows.Application
                 text["AlreadyRunningTitle"],
                 text["AlreadyRunningMessage"],
                 text["DialogOk"],
-                SystemThemeService.IsLightTheme());
+                SystemThemeService.IsLightTheme(),
+                family: ThemePalette.Parse(settings.ColorTheme));
             Shutdown();
             return;
         }

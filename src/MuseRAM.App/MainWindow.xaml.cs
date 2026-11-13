@@ -122,7 +122,6 @@ public partial class MainWindow : Window
     private bool _exitRequested;
     private bool _revealAfterRendering;
     private readonly bool _startHidden;
-    private bool _compactMode;
     private string _currentPageName = "OverviewPage";
     private string _historyAnalysisTab = "Activity";
     private int _reboundHistoryLimit = 5;
@@ -143,11 +142,17 @@ public partial class MainWindow : Window
     private bool _stableSuppressionDraftDirty;
     private bool _customProfileDraftDirty;
     private bool _loadingStableSuppressionEditor;
+    // Built-in stable-suppression template shown in the editor; editing it starts a new custom profile.
+    private OptimizationProfile? _stableDraftBase;
+    private string? _stableDraftName;
     private bool _loadingCustomProfileEditor;
     private BenefitLearningRow? _editingStableAnchorRow;
     private bool _loadingStableAnchorEditor;
     private bool _stableAnchorValueChanged;
     private SliderBounds? _currentCustomProfileBounds;
+    // Built-in profile shown in the editor; editing it starts a draft that saves as a new custom profile.
+    private OptimizationProfile? _builtInDraftBase;
+    private string? _builtInDraftName;
     private readonly string? _startupDataWarning;
     private readonly bool _settingsLoadedSafely;
     private bool _settingsWriteAvailable;
@@ -241,6 +246,10 @@ public partial class MainWindow : Window
         BenefitLearningPanel.IsVisibleChanged += (_, _) => RefreshBenefitLearningAnalysis();
         IsVisibleChanged += (_, _) => RefreshSpinnerActivity();
         Closed += (_, _) => MotionPolicy.Current.SetWindowVisible(false);
+        InitializeNavigationChrome();
+        InitializeTrayFlyout();
+        InitializeCustomTitleBar();
+        SelectCandidateFilter("All");
         RefreshSpinnerActivity();
     }
 
@@ -338,6 +347,8 @@ public partial class MainWindow : Window
             ShowBuiltInStableSuppressionProfilesCheckBox.IsEnabled =
                 _settings.CustomStableStateSuppressionProfiles.Count > 0;
             FollowSystemThemeCheckBox.IsChecked = _settings.FollowSystemTheme;
+            TrayClickOpensMainWindowCheckBox.IsChecked = _settings.TrayClickOpensMainWindow;
+            SynchronizeColorThemeControls();
             TrayMemoryUsageIconCheckBox.IsChecked = _settings.ShowMemoryUsageInTrayIcon;
             SynchronizeUpdateFrequencyPresentation();
             ThemeButton.IsEnabled = !_settings.FollowSystemTheme;
@@ -618,10 +629,12 @@ public partial class MainWindow : Window
         _state.UsedMemory = DisplayFormat.Bytes(memory.UsedPhysicalBytes);
         _state.PhysicalMemorySummary = $"{DisplayFormat.Bytes(memory.UsedPhysicalBytes)} / {DisplayFormat.Bytes(memory.TotalPhysicalBytes)}";
         _state.CommitLoadPercent = memory.CommitLoadPercent;
+        _state.TotalPhysicalBytes = memory.TotalPhysicalBytes;
+        _state.UsedPhysicalBytes = memory.UsedPhysicalBytes;
         _state.CommittedMemorySummary = $"{DisplayFormat.Bytes(memory.CommittedBytes)} / {DisplayFormat.Bytes(memory.CommitLimitBytes)}";
         _state.LastUpdated = DateTime.Now.ToString("HH:mm:ss");
         UpdateSessionUptime();
-        MemoryChart.AddSample(memory.LoadPercent);
+        MemoryChart.AddSample(memory.LoadPercent, memory.AvailablePhysicalBytes);
         UpdateReboundRate(memory);
         UpdateLongIdleOptimizationStatus(DateTimeOffset.UtcNow);
     }
@@ -668,6 +681,8 @@ public partial class MainWindow : Window
     private void UpdateProcessRows()
     {
         var selectedFamilyKey = (ProcessesGrid.SelectedItem as ProcessRow)?.Family.Key;
+        // The search filter re-applies to the refreshed rows; recount for the empty state.
+        Dispatcher.BeginInvoke(UpdateVisibleProcessCount, System.Windows.Threading.DispatcherPriority.Background);
         var protection = CurrentProtectionRules();
         var protectionContext = protection.CreateContext(_families.SelectMany(family => family.Processes));
         var now = DateTimeOffset.Now;
@@ -710,6 +725,9 @@ public partial class MainWindow : Window
             ? "CandidateSortingBenefitAware"
             : "CandidateSortingComprehensive");
         IReadOnlyList<OptimizationCandidate> previewCandidates = plan.Candidates;
+        // All real candidates count, not only the rows the display limit lets through.
+        _state.ProcessableBytes = plan.Candidates.Aggregate(0d,
+            (total, candidate) => total + DisplayProcessableWorkingSetBytes(candidate.Family));
         var displayedFamilyKeys = previewCandidates
             .Select(candidate => candidate.Family.Key)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -765,6 +783,7 @@ public partial class MainWindow : Window
         {
             var row = CreateCandidateRow(candidate, protection, protectionContext, now);
             if (!pausedEvaluations.TryGetValue(candidate.Family.Key, out var evaluation)) return row;
+            row = row with { IsPaused = true };
             var pause = FormatCandidatePause(candidate.Family, evaluation, now);
             var displayWorkingSetBytes = DisplayProcessableWorkingSetBytes(candidate.Family);
             return row with
@@ -786,7 +805,64 @@ public partial class MainWindow : Window
                 RetentionIcon = pause.Icon
             };
         }));
+        var pausedShown = previewCandidates.Count(candidate => pausedEvaluations.ContainsKey(candidate.Family.Key));
+        _state.CandidateAllCount = previewCandidates.Count;
+        _state.CandidatePausedCount = pausedShown;
+        _state.CandidateReadyCount = previewCandidates.Count - pausedShown;
+        UpdateVisibleCandidateCount();
         _state.Status = FormatPlan(plan);
+    }
+
+    private string _candidateFilter = "All";
+
+    private void CandidateFilterTab_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is ToggleButton { Tag: string filter }) SelectCandidateFilter(filter);
+    }
+
+    /// <summary>Shows all candidates, only the ready ones, or only the paused ones.</summary>
+    private void SelectCandidateFilter(string filter)
+    {
+        filter = filter is "Ready" or "Paused" ? filter : "All";
+        var changed = !string.Equals(filter, _candidateFilter, StringComparison.Ordinal);
+        _candidateFilter = filter;
+        CandidateAllTabButton.IsChecked = filter == "All";
+        CandidateReadyTabButton.IsChecked = filter == "Ready";
+        CandidatePausedTabButton.IsChecked = filter == "Paused";
+        SegmentIndicator.MoveTo(
+            CandidateTabIndicator,
+            filter switch { "Ready" => CandidateReadyTabButton, "Paused" => CandidatePausedTabButton, _ => CandidateAllTabButton },
+            animate: true);
+        System.Windows.Data.CollectionViewSource.GetDefaultView(_state.Candidates).Filter = filter switch
+        {
+            "Ready" => item => item is ProcessRow { IsPaused: false },
+            "Paused" => item => item is ProcessRow { IsPaused: true },
+            _ => null
+        };
+        UpdateVisibleCandidateCount();
+        if (changed && IsLoaded) Reveal.Show(CandidatesGrid, rise: 4);
+    }
+
+    private void UpdateVisibleCandidateCount() =>
+        _state.VisibleCandidateCount = System.Windows.Data.CollectionViewSource.GetDefaultView(_state.Candidates).Cast<object>().Count();
+
+    private void ProcessSearchBox_OnTextChanged(object sender, TextChangedEventArgs e)
+    {
+        var query = ProcessSearchBox.Text.Trim();
+        System.Windows.Data.CollectionViewSource.GetDefaultView(_state.Processes).Filter = query.Length == 0
+            ? null
+            : item => item is ProcessRow row &&
+                      (row.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+                       (row.Path?.Contains(query, StringComparison.CurrentCultureIgnoreCase) ?? false));
+        UpdateVisibleProcessCount();
+    }
+
+    private void UpdateVisibleProcessCount()
+    {
+        var searching = ProcessSearchBox is not null && ProcessSearchBox.Text.Trim().Length > 0;
+        _state.VisibleProcessCount = System.Windows.Data.CollectionViewSource.GetDefaultView(_state.Processes).Cast<object>().Count();
+        ProcessesEmptyState.Title = T(searching ? "EmptyProcessSearchTitle" : "EmptyProcessesTitle");
+        ProcessesEmptyState.Hint = T(searching ? "EmptyProcessSearchHint" : "EmptyProcessesHint");
     }
 
     private (string Status, string? Detail, RetentionStatusIcon Icon) FormatCandidatePause(
@@ -1577,25 +1653,6 @@ public partial class MainWindow : Window
         if (!IsDescendantOf(source, CandidatesGrid)) CandidatesGrid.UnselectAll();
     }
 
-    private void ComboBox_OnPreviewMouseWheel(
-        object sender,
-        System.Windows.Input.MouseWheelEventArgs e)
-    {
-        if (sender is not System.Windows.Controls.ComboBox comboBox || comboBox.IsDropDownOpen) return;
-
-        e.Handled = true;
-        if (VisualTreeHelper.GetParent(comboBox) is not UIElement parent) return;
-
-        parent.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(
-            e.MouseDevice,
-            e.Timestamp,
-            e.Delta)
-        {
-            RoutedEvent = System.Windows.Input.Mouse.MouseWheelEvent,
-            Source = comboBox
-        });
-    }
-
     private static bool IsDescendantOf(DependencyObject source, DependencyObject ancestor)
     {
         for (var current = source; current is not null; current = ParentOf(current))
@@ -1626,6 +1683,8 @@ public partial class MainWindow : Window
         ReferenceEquals(button, ScheduleMenuButton) ? SchedulePopup
         : ReferenceEquals(button, GlobalReclaimScheduleMenuButton) ? GlobalReclaimSchedulePopup
         : ReferenceEquals(button, CandidateModeMenuButton) ? CandidateModePopup
+        : ReferenceEquals(button, StrategyOptionsButton) ? StrategyOptionsPopup
+        : ReferenceEquals(button, CandidateDisplayMenuButton) ? CandidateDisplayPopup
         : ReferenceEquals(button, UpdateFrequencyMenuButton) ? UpdateFrequencyPopup
         : ReferenceEquals(StableAnchorPopup.PlacementTarget, button) ? StableAnchorPopup
         : button.Parent is Grid parent
@@ -1655,6 +1714,8 @@ public partial class MainWindow : Window
         if (!ReferenceEquals(SchedulePopup, except)) SchedulePopup.IsOpen = false;
         if (!ReferenceEquals(GlobalReclaimSchedulePopup, except)) GlobalReclaimSchedulePopup.IsOpen = false;
         if (!ReferenceEquals(CandidateModePopup, except)) CandidateModePopup.IsOpen = false;
+        if (!ReferenceEquals(StrategyOptionsPopup, except)) StrategyOptionsPopup.IsOpen = false;
+        if (!ReferenceEquals(CandidateDisplayPopup, except)) CandidateDisplayPopup.IsOpen = false;
         if (!ReferenceEquals(UpdateFrequencyPopup, except)) UpdateFrequencyPopup.IsOpen = false;
         if (!ReferenceEquals(StableAnchorPopup, except)) StableAnchorPopup.IsOpen = false;
         foreach (var popup in _openApplicationRulePopups.ToArray())
@@ -1666,9 +1727,12 @@ public partial class MainWindow : Window
     private bool IsInsideOpenManagedPopup(DependencyObject source)
     {
         if (IsInsideComboBoxDropDown(source, ScheduledOptimizationIntervalBox)) return true;
+        if (IsInsideComboBoxDropDown(source, OverviewStableStateSuppressionModeBox)) return true;
+        if (IsInsidePopup(source, StrategyOptionsPopup)) return true;
         if (IsInsidePopup(source, SchedulePopup) ||
             IsInsidePopup(source, GlobalReclaimSchedulePopup) ||
             IsInsidePopup(source, CandidateModePopup) ||
+            IsInsidePopup(source, CandidateDisplayPopup) ||
             IsInsidePopup(source, UpdateFrequencyPopup) ||
             IsInsidePopup(source, StableAnchorPopup))
         {
@@ -1722,10 +1786,13 @@ public partial class MainWindow : Window
 
     private void ProcessesContextMenu_OnOpened(object sender, RoutedEventArgs e)
     {
+        var row = ProcessesGrid.SelectedItem as ProcessRow;
         UpdateApplicationContextMenu(
-            ProcessesGrid.SelectedItem as ProcessRow,
+            row,
             OptimizeSelectedApplicationMenuItem,
             ProtectSelectedApplicationMenuItem);
+        OpenSelectedApplicationLocationMenuItem.Tag = row;
+        OpenSelectedApplicationLocationMenuItem.IsEnabled = ResolveExistingExecutablePath(row) is not null;
     }
 
     private void CandidatesGrid_OnPreviewMouseRightButtonDown(
@@ -1739,11 +1806,16 @@ public partial class MainWindow : Window
         CandidatesGrid.SelectedItem = row?.Item;
     }
 
-    private void CandidatesContextMenu_OnOpened(object sender, RoutedEventArgs e) =>
+    private void CandidatesContextMenu_OnOpened(object sender, RoutedEventArgs e)
+    {
+        var row = CandidatesGrid.SelectedItem as ProcessRow;
         UpdateApplicationContextMenu(
-            CandidatesGrid.SelectedItem as ProcessRow,
+            row,
             OptimizeCandidateMenuItem,
             ProtectCandidateMenuItem);
+        OpenCandidateLocationMenuItem.Tag = row;
+        OpenCandidateLocationMenuItem.IsEnabled = ResolveExistingExecutablePath(row) is not null;
+    }
 
     private void ProcessesContextMenu_OnClosed(object sender, RoutedEventArgs e) => ProcessesGrid.UnselectAll();
 
@@ -1781,6 +1853,34 @@ public partial class MainWindow : Window
             : RunningProtectionCandidateCatalog.Create(
                 new[] { family },
                 ApplicationProtectionSettings.Resolve(_settings)).SingleOrDefault();
+    }
+
+    private void OpenSelectedApplicationLocation_OnClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not ProcessRow row) return;
+        var path = ResolveExistingExecutablePath(row);
+        if (path is null) return;
+        try
+        {
+            // Opens the folder in File Explorer with the executable selected.
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{path}\"",
+                UseShellExecute = true
+            });
+        }
+        catch (Exception exception)
+        {
+            _state.Status = TF("OpenFileLocationFailureFormat", exception.Message);
+            _diagnosticLog.Warning("Unable to open the executable location.", exception);
+        }
+    }
+
+    private static string? ResolveExistingExecutablePath(ProcessRow? row)
+    {
+        var path = row?.Path;
+        return !string.IsNullOrWhiteSpace(path) && System.IO.File.Exists(path) ? path : null;
     }
 
     private void ProtectSelectedApplication_OnClick(object sender, RoutedEventArgs e)
@@ -2260,12 +2360,7 @@ public partial class MainWindow : Window
                 childPanel.Children.Add(child);
             }
 
-            var expandIcon = new TextBlock
-            {
-                FontFamily = new MediaFontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-                FontSize = 13,
-                Text = "\uE76C"
-            };
+            var expandIcon = CreateChevronIcon(13);
             var expand = new ToggleButton
             {
                 Style = (Style)FindResource("ExpandButtonStyle"),
@@ -2276,12 +2371,12 @@ public partial class MainWindow : Window
             expand.Checked += (_, _) =>
             {
                 childPanel.Visibility = Visibility.Visible;
-                expandIcon.Text = "\uE70D";
+                SetChevronExpanded(expandIcon, true);
             };
             expand.Unchecked += (_, _) =>
             {
                 childPanel.Visibility = Visibility.Collapsed;
-                expandIcon.Text = "\uE76C";
+                SetChevronExpanded(expandIcon, false);
             };
             var header = new Grid();
             header.ColumnDefinitions.Add(new ColumnDefinition());
@@ -2325,7 +2420,7 @@ public partial class MainWindow : Window
                 Background = (MediaBrush)FindResource("SurfaceRaisedBrush"),
                 BorderBrush = (MediaBrush)FindResource("BorderBrush"),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(12),
                 Margin = new Thickness(0, 0, 0, 10),
                 Child = applicationPanel
@@ -2907,7 +3002,7 @@ public partial class MainWindow : Window
             Background = (MediaBrush)FindResource("SurfaceRaisedBrush"),
             BorderBrush = (MediaBrush)FindResource("BorderBrush"),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(8),
             Padding = new Thickness(14),
             Child = delaySectionContent
         };
@@ -2923,7 +3018,7 @@ public partial class MainWindow : Window
             Background = (MediaBrush)FindResource("SurfaceRaisedBrush"),
             BorderBrush = (MediaBrush)FindResource("BorderBrush"),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(8),
             Padding = new Thickness(14),
             Child = workingSetSectionContent
         };
@@ -3199,12 +3294,13 @@ public partial class MainWindow : Window
         bool bypassProtection = false)
     {
         var confirmed = false;
-        var icon = new TextBlock
+        var icon = new System.Windows.Shapes.Path
         {
-            Text = "\uE7BA",
-            FontFamily = new MediaFontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-            FontSize = 24,
-            Foreground = (MediaBrush)FindResource("WarningBrush"),
+            Style = (Style)FindResource("LucideIconPathStyle"),
+            Data = (Geometry)FindResource("IconAlertTriangle"),
+            Width = 22,
+            Height = 22,
+            Stroke = (MediaBrush)FindResource("WarningBrush"),
             VerticalAlignment = System.Windows.VerticalAlignment.Top
         };
         var message = new TextBlock
@@ -3876,70 +3972,8 @@ public partial class MainWindow : Window
         return TF("SelectedOptimizationSafetyFormat", applicationName);
     }
 
-    private void ShowNoCandidatesDialog(string? messageText = null)
-    {
-        var title = new TextBlock
-        {
-            Text = T("NoCandidatesDialogTitle"),
-            FontSize = 17,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = (MediaBrush)FindResource("TextBrush")
-        };
-        var titleBar = new Grid { Background = System.Windows.Media.Brushes.Transparent };
-        titleBar.Children.Add(title);
-        var message = new TextBlock
-        {
-            Text = messageText ?? T("NoCandidatesDialogMessage"),
-            TextWrapping = TextWrapping.Wrap,
-            Foreground = (MediaBrush)FindResource("MutedBrush"),
-            Margin = new Thickness(0, 14, 0, 20),
-            LineHeight = 21
-        };
-        var confirm = new Button
-        {
-            Content = T("NoCandidatesDialogConfirm"),
-            MinWidth = 108,
-            HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
-            IsDefault = true,
-            Style = (Style)FindResource("PrimaryButtonStyle")
-        };
-        var content = new StackPanel { Margin = new Thickness(22) };
-        content.Children.Add(titleBar);
-        content.Children.Add(message);
-        content.Children.Add(confirm);
-        var frame = new Border
-        {
-            Background = (MediaBrush)FindResource("SurfaceBrush"),
-            BorderBrush = (MediaBrush)FindResource("BorderBrush"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Child = content
-        };
-        var dialog = new Window
-        {
-            Owner = this,
-            Width = 430,
-            SizeToContent = SizeToContent.Height,
-            ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false,
-            WindowStyle = WindowStyle.None,
-            AllowsTransparency = true,
-            Background = System.Windows.Media.Brushes.Transparent,
-            Content = frame
-        };
-        titleBar.MouseLeftButtonDown += (_, e) =>
-        {
-            if (e.ButtonState == System.Windows.Input.MouseButtonState.Pressed) dialog.DragMove();
-        };
-        confirm.Click += (_, _) => dialog.DialogResult = true;
-        dialog.KeyDown += (_, e) =>
-        {
-            if (e.Key == System.Windows.Input.Key.Escape) dialog.Close();
-        };
-        ApplyDialogTheme(dialog);
-        _ = dialog.ShowDialog();
-    }
+    private void ShowNoCandidatesDialog(string? messageText = null) =>
+        ShowToast(T("NoCandidatesDialogTitle"), messageText ?? T("NoCandidatesDialogMessage"));
 
     private async void Refresh_OnClick(object sender, RoutedEventArgs e) => await RefreshSnapshotAsync();
 
@@ -4317,6 +4351,9 @@ public partial class MainWindow : Window
             button.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             ApplyPopupSelectionVisual(button, active);
         }
+        _state.CandidateLimitLabel = selected == CandidateDisplayLimitPolicy.Unlimited
+            ? T("CandidateDisplayUnlimited")
+            : TF("CandidateLimitLabelFormat", selected);
         CandidateDisplayMenuButton.ToolTip = TF(
             "CandidateDisplayLimitCurrentFormat",
             selected == CandidateDisplayLimitPolicy.Unlimited
@@ -4574,7 +4611,7 @@ public partial class MainWindow : Window
         _syncingControls = true;
         try
         {
-            foreach (var box in new[] { ProfileBox, OverviewProfileBox, CompactProfileBox }) box.ItemsSource = choices;
+            foreach (var box in new[] { OverviewProfileBox, CompactProfileBox }) box.ItemsSource = choices;
             if (selected is not null) SetProfileControls(selected);
         }
         finally
@@ -4586,13 +4623,15 @@ public partial class MainWindow : Window
     private void SetProfileControls(ProfileChoice choice)
     {
         var foreground = (MediaBrush)FindResource(choice.BrushKey);
-        foreach (var box in new[] { ProfileBox, OverviewProfileBox, CompactProfileBox })
+        foreach (var box in new[] { OverviewProfileBox, CompactProfileBox })
         {
             box.SelectedItem = box.Items.OfType<ProfileChoice>().FirstOrDefault(candidate =>
                 candidate.BuiltInProfile == choice.BuiltInProfile &&
                 string.Equals(candidate.CustomProfileId, choice.CustomProfileId, StringComparison.OrdinalIgnoreCase));
             box.Foreground = foreground;
         }
+        SynchronizeOverviewProfileSelector(choice);
+        UpdateProfileSummary();
         var profileIgnoresMemoryPressure = _settings.ActiveProfileIgnoresMemoryPressureThreshold;
         IgnoreMemoryPressureThresholdCheckBox.IsEnabled = !profileIgnoresMemoryPressure;
         IgnoreMemoryPressureThresholdCheckBox.IsChecked =
@@ -4708,12 +4747,7 @@ public partial class MainWindow : Window
                 Margin = new Thickness(12, 0, 8, 0)
             };
             status.ToolTip = T("RunningProtectionStatusHelp");
-            var expandIcon = new TextBlock
-            {
-                FontFamily = new MediaFontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-                FontSize = 13,
-                Text = "\uE76C"
-            };
+            var expandIcon = CreateChevronIcon(13);
             var expand = new ToggleButton
             {
                 Style = (Style)FindResource("ExpandButtonStyle"),
@@ -4800,12 +4834,7 @@ public partial class MainWindow : Window
                         ToolTip = T("RunningProtectionProcessHelp")
                     });
                 }
-                var processExpandIcon = new TextBlock
-                {
-                    FontFamily = new MediaFontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-                    FontSize = 12,
-                    Text = "\uE76C"
-                };
+                var processExpandIcon = CreateChevronIcon(12);
                 var processExpand = new ToggleButton
                 {
                     Style = (Style)FindResource("ExpandButtonStyle"),
@@ -4818,12 +4847,12 @@ public partial class MainWindow : Window
                 processExpand.Checked += (_, _) =>
                 {
                     processPanel.Visibility = Visibility.Visible;
-                    processExpandIcon.Text = "\uE70D";
+                    SetChevronExpanded(processExpandIcon, true);
                 };
                 processExpand.Unchecked += (_, _) =>
                 {
                     processPanel.Visibility = Visibility.Collapsed;
-                    processExpandIcon.Text = "\uE76C";
+                    SetChevronExpanded(processExpandIcon, false);
                 };
 
                 var executableHeader = new Grid();
@@ -4877,12 +4906,12 @@ public partial class MainWindow : Window
             expand.Checked += (_, _) =>
             {
                 childPanel.Visibility = Visibility.Visible;
-                expandIcon.Text = "\uE70D";
+                SetChevronExpanded(expandIcon, true);
             };
             expand.Unchecked += (_, _) =>
             {
                 childPanel.Visibility = Visibility.Collapsed;
-                expandIcon.Text = "\uE76C";
+                SetChevronExpanded(expandIcon, false);
             };
 
             void ChildSelectionChanged(object sender, RoutedEventArgs e)
@@ -4903,7 +4932,7 @@ public partial class MainWindow : Window
                 Background = (MediaBrush)FindResource("SurfaceRaisedBrush"),
                 BorderBrush = (MediaBrush)FindResource("BorderBrush"),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(12),
                 Margin = new Thickness(0, 0, 0, 10),
                 Child = applicationPanel
@@ -4974,12 +5003,13 @@ public partial class MainWindow : Window
     private bool ShowRiskConfirmation(string title, string message, string confirmText, Window? owner = null)
     {
         var confirmed = false;
-        var icon = new TextBlock
+        var icon = new System.Windows.Shapes.Path
         {
-            Text = "\uE7BA",
-            FontFamily = new MediaFontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-            FontSize = 24,
-            Foreground = (MediaBrush)FindResource("WarningBrush"),
+            Style = (Style)FindResource("LucideIconPathStyle"),
+            Data = (Geometry)FindResource("IconAlertTriangle"),
+            Width = 22,
+            Height = 22,
+            Stroke = (MediaBrush)FindResource("WarningBrush"),
             VerticalAlignment = System.Windows.VerticalAlignment.Top
         };
         var messageText = new TextBlock
@@ -5509,31 +5539,8 @@ public partial class MainWindow : Window
 
     private void ApplyDialogTheme(Window dialog)
     {
-        dialog.WindowStyle = WindowStyle.None;
-        dialog.AllowsTransparency = false;
-        dialog.ResizeMode = ResizeMode.NoResize;
         InputModality.Attach(dialog);
-        CopyThemeResources(dialog.Resources);
-        
-        if (dialog.Content is UIElement content &&
-            content is not Border { BorderThickness.Left: > 0 })
-        {
-            dialog.Content = null;
-            var frame = new Border
-            {
-                Background = (MediaBrush)FindResource("WindowBrush"),
-                BorderBrush = (MediaBrush)FindResource("BorderBrush"),
-                BorderThickness = new Thickness(1)
-            };
-            frame.Child = content;
-            dialog.Content = frame;
-        }
-
-        dialog.SourceInitialized += (_, _) =>
-        {
-            WindowThemeService.ApplyDarkTitleBar(dialog, !IsLightThemeActive());
-            WindowThemeService.EnableNativeWindowAnimations(dialog);
-        };
+        DialogChrome.Apply(dialog);
     }
 
     private void CopyThemeResources(ResourceDictionary resources)
@@ -5581,30 +5588,47 @@ public partial class MainWindow : Window
             Background = (MediaBrush)FindResource("WindowBrush"),
             Foreground = (MediaBrush)FindResource("TextBrush")
         };
-        var icon = new TextBlock
+        var icon = new System.Windows.Shapes.Path
         {
-            Text = image switch
+            Style = (Style)FindResource("LucideIconPathStyle"),
+            Data = (Geometry)FindResource(image switch
             {
-                MessageBoxImage.Warning => "\uE7BA",
-                MessageBoxImage.Error => "\uE783",
-                MessageBoxImage.Question => "\uE897",
-                _ => "\uE946"
-            },
-            FontFamily = new MediaFontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
-            FontSize = 24,
-            Foreground = (MediaBrush)FindResource(image switch
+                MessageBoxImage.Warning => "IconAlertTriangle",
+                MessageBoxImage.Error => "IconCircleX",
+                MessageBoxImage.Question => "IconCircleHelp",
+                _ => "IconInfo"
+            }),
+            Width = 18,
+            Height = 18,
+            Stroke = (MediaBrush)FindResource(image switch
             {
                 MessageBoxImage.Warning => "WarningBrush",
                 MessageBoxImage.Error => "UltimateBrush",
                 _ => "AccentBrush"
             }),
-            VerticalAlignment = VerticalAlignment.Top
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
         };
+        // The glyph sits in a soft tinted circle instead of standing alone at full size.
+        var iconBadge = new Border
+        {
+            Width = 36,
+            Height = 36,
+            CornerRadius = new CornerRadius(18),
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = icon
+        };
+        iconBadge.SetResourceReference(Border.BackgroundProperty, image switch
+        {
+            MessageBoxImage.Warning => "WarningSoftBrush",
+            MessageBoxImage.Error => "DangerSoftBrush",
+            _ => "AccentSoftBrush"
+        });
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+        body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
         body.ColumnDefinitions.Add(new ColumnDefinition());
-        body.Children.Add(icon);
+        body.Children.Add(iconBadge);
         var messageScroll = new ScrollViewer
         {
             MaxHeight = 320,
@@ -5844,8 +5868,80 @@ public partial class MainWindow : Window
         CustomEditorPlaceholder.Visibility = Visibility.Collapsed;
         CustomEditorScroll.Visibility = Visibility.Visible;
         var displayed = custom ?? CustomProfilePolicy.Create(item.BuiltInProfile!.Value, item.Name, 0);
+        _builtInDraftBase = custom is null ? item.BuiltInProfile : null;
+        _builtInDraftName = custom is null ? item.Name : null;
+        CustomProfileForkBanner.Visibility = Visibility.Collapsed;
         LoadCustomProfileEditor(displayed);
-        SetCustomProfileEditorEditable(custom is not null, displayed.BaseProfile);
+        var builtInDraftBlocked = custom is null ? BuiltInDraftBlockReason() : null;
+        SetCustomProfileEditorEditable(
+            custom is not null || builtInDraftBlocked is null,
+            displayed.BaseProfile,
+            builtInDraft: custom is null);
+        if (custom is null && builtInDraftBlocked is not null)
+            CustomProfileValidationText.Text = builtInDraftBlocked;
+    }
+
+    /// <summary>Why a built-in profile cannot become a new custom profile right now, or null.</summary>
+    private string? BuiltInDraftBlockReason() =>
+        _state.IsBusy
+            ? T("CustomProfileCopyBusy")
+            : !_settingsWriteAvailable
+                ? T("CustomProfileCopyUnavailable")
+                : _settings.CustomProfiles.Count >= CustomProfilePolicy.MaximumCustomProfiles
+                    ? T("CustomProfileCopyLimit")
+                    : null;
+
+    private void BeginBuiltInDraft()
+    {
+        if (_builtInDraftBase is null || _builtInDraftName is null) return;
+        CustomProfileForkText.Text = TF("BuiltInDraftBannerFormat", _builtInDraftName);
+        CustomProfileForkBanner.Visibility = Visibility.Visible;
+        CustomProfileValidationText.Text = string.Empty;
+        if (string.Equals(CustomProfileNameTextBox.Text.Trim(), _builtInDraftName, StringComparison.Ordinal))
+        {
+            _loadingCustomProfileEditor = true;
+            try
+            {
+                CustomProfileNameTextBox.Text = UniqueCopyName(_builtInDraftName);
+            }
+            finally
+            {
+                _loadingCustomProfileEditor = false;
+            }
+        }
+    }
+
+    private string UniqueCopyName(string baseName)
+    {
+        var name = TF("ProfileCopyNameFormat", baseName);
+        for (var suffix = 2; !CustomProfilePolicy.IsUniqueName(_settings.CustomProfiles, name); suffix++)
+            name = TF("ProfileCopyNumberedNameFormat", baseName, suffix);
+        return name;
+    }
+
+    private void DiscardBuiltInDraft_OnClick(object sender, RoutedEventArgs e) =>
+        CustomProfileCatalogList_OnSelectionChanged(CustomProfileCatalogList, null!);
+
+    private void SaveBuiltInDraft_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_builtInDraftBase is not { } baseProfile || _builtInDraftName is null) return;
+        if (BuiltInDraftBlockReason() is { } blocked)
+        {
+            CustomProfileValidationText.Text = blocked;
+            return;
+        }
+        var template = CustomProfilePolicy.Create(baseProfile, _builtInDraftName, 0);
+        if (!TryBuildCustomProfileDraft(template, out var draft)) return;
+        var name = draft.Name;
+        string? createdProfileId = null;
+        if (!TryUpdateSettings(settings =>
+            {
+                createdProfileId = CustomProfileSettingsOperations.AddCopy(settings, draft, name).Id;
+            })) return;
+        _customProfileDraftDirty = false;
+        RefreshCustomProfileCatalog(createdProfileId);
+        RefreshProfileSelectors();
+        ShowToast(TF("BuiltInDraftSavedFormat", name), kind: ToastKind.Success);
     }
 
     private void SynchronizeProfileCopyButton(ProfileCatalogItem? item)
@@ -6049,22 +6145,20 @@ public partial class MainWindow : Window
 
     private void ShowCustomConfigurationSection(bool showStableSuppression)
     {
+        var shownPanel = showStableSuppression ? CustomStableSuppressionPanel : CustomOptimizationProfilesPanel;
+        if (shownPanel.Visibility != Visibility.Visible && IsLoaded) Reveal.Show(shownPanel);
         CustomOptimizationProfilesPanel.Visibility = showStableSuppression
             ? Visibility.Collapsed
             : Visibility.Visible;
         CustomStableSuppressionPanel.Visibility = showStableSuppression
             ? Visibility.Visible
             : Visibility.Collapsed;
-        CustomOptimizationProfilesTabButton.FontWeight = FontWeights.SemiBold;
-        CustomStableSuppressionTabButton.FontWeight = FontWeights.SemiBold;
-        ApplyPopupSelectionVisual(CustomOptimizationProfilesTabButton, !showStableSuppression);
-        ApplyPopupSelectionVisual(CustomStableSuppressionTabButton, showStableSuppression);
-        CustomOptimizationProfilesTabButton.SetResourceReference(
-            System.Windows.Controls.Control.ForegroundProperty,
-            "TextBrush");
-        CustomStableSuppressionTabButton.SetResourceReference(
-            System.Windows.Controls.Control.ForegroundProperty,
-            "TextBrush");
+        CustomOptimizationProfilesTabButton.Tag = showStableSuppression ? null : "Selected";
+        CustomStableSuppressionTabButton.Tag = showStableSuppression ? "Selected" : null;
+        SegmentIndicator.MoveTo(
+            CustomTabIndicator,
+            showStableSuppression ? CustomStableSuppressionTabButton : CustomOptimizationProfilesTabButton,
+            animate: true);
     }
 
     private void RefreshStableSuppressionCatalog(
@@ -6165,7 +6259,91 @@ public partial class MainWindow : Window
             _loadingStableSuppressionEditor = false;
         }
         _stableSuppressionDraftDirty = false;
-        SetStableSuppressionEditorEditable(custom is not null);
+        _stableDraftBase = custom is null ? item.BuiltInProfile : null;
+        _stableDraftName = custom is null ? item.Name : null;
+        StableSuppressionForkBanner.Visibility = Visibility.Collapsed;
+        var blocked = custom is null ? StableBuiltInDraftBlockReason() : null;
+        SetStableSuppressionEditorEditable(custom is not null || blocked is null, builtInDraft: custom is null);
+        if (blocked is not null) CustomStableSuppressionValidationText.Text = blocked;
+    }
+
+    private bool StableEditorEditable =>
+        _editingCustomStableSuppressionProfileId is not null ||
+        (_stableDraftBase is not null && StableBuiltInDraftBlockReason() is null);
+
+    private string? StableBuiltInDraftBlockReason() =>
+        _state.IsBusy
+            ? T("CustomProfileCopyBusy")
+            : !_settingsWriteAvailable
+                ? T("CustomProfileCopyUnavailable")
+                : _settings.CustomStableStateSuppressionProfiles.Count >=
+                  CustomStableStateSuppressionProfilePolicy.MaximumCustomProfiles
+                    ? T("CustomProfileCopyLimit")
+                    : null;
+
+    /// <summary>Records an edit; on a built-in template the first edit starts a new custom profile.</summary>
+    private void MarkStableSuppressionDraftDirty()
+    {
+        if (_loadingStableSuppressionEditor || !StableEditorEditable) return;
+        if (_editingCustomStableSuppressionProfileId is null)
+        {
+            if (!_stableSuppressionDraftDirty) BeginStableBuiltInDraft();
+            _stableSuppressionDraftDirty = true;
+            return;
+        }
+        _stableSuppressionDraftDirty = true;
+        CustomStableSuppressionValidationText.Text = T("CustomStableSuppressionDraftUnsaved");
+    }
+
+    private void BeginStableBuiltInDraft()
+    {
+        if (_stableDraftName is null) return;
+        StableSuppressionForkText.Text = TF("BuiltInDraftBannerFormat", _stableDraftName);
+        StableSuppressionForkBanner.Visibility = Visibility.Visible;
+        CustomStableSuppressionValidationText.Text = string.Empty;
+        if (!string.Equals(StableSuppressionProfileNameTextBox.Text.Trim(), _stableDraftName, StringComparison.Ordinal)) return;
+        var name = TF("ProfileCopyNameFormat", _stableDraftName);
+        for (var suffix = 2;
+             !CustomStableStateSuppressionProfilePolicy.IsUniqueName(_settings.CustomStableStateSuppressionProfiles, name);
+             suffix++)
+        {
+            name = TF("ProfileCopyNumberedNameFormat", _stableDraftName, suffix);
+        }
+        _loadingStableSuppressionEditor = true;
+        try
+        {
+            StableSuppressionProfileNameTextBox.Text = name;
+        }
+        finally
+        {
+            _loadingStableSuppressionEditor = false;
+        }
+    }
+
+    private void DiscardStableBuiltInDraft_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_selectedStableSuppressionCatalogItem is { } item) DisplayStableSuppressionCatalogItem(item);
+    }
+
+    private void SaveStableBuiltInDraft_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_stableDraftBase is not { } baseProfile || _stableDraftName is null) return;
+        if (StableBuiltInDraftBlockReason() is { } blocked)
+        {
+            CustomStableSuppressionValidationText.Text = blocked;
+            return;
+        }
+        var template = CustomStableStateSuppressionProfilePolicy.Create(baseProfile, _stableDraftName, 0);
+        if (!TryReadStableSuppressionDraft(template, out var draft)) return;
+        string? createdId = null;
+        if (!TryUpdateSettings(settings =>
+            {
+                createdId = CustomStableStateSuppressionProfileSettingsOperations.AddCopy(settings, draft, draft.Name).Id;
+            })) return;
+        _stableSuppressionDraftDirty = false;
+        RefreshStableSuppressionCatalog(createdId);
+        SynchronizeStableStateSuppressionControls();
+        ShowToast(TF("BuiltInDraftSavedFormat", draft.Name), kind: ToastKind.Success);
     }
 
     private static bool SameStableSuppressionCatalogItem(
@@ -6194,13 +6372,14 @@ public partial class MainWindow : Window
         CopyStableSuppressionProfileButton.ToolTip = reason ?? T("CopyProfile");
     }
 
-    private void SetStableSuppressionEditorEditable(bool editable)
+    private void SetStableSuppressionEditorEditable(bool editable, bool builtInDraft = false)
     {
         StableSuppressionProfileNameTextBox.IsReadOnly = !editable;
         StableSuppressionProfileNameTextBox.IsTabStop = editable;
         StableSuppressionTemplateBox.IsEnabled = editable;
         StableSuppressionTemplateBox.IsTabStop = editable;
-        StableSuppressionTemplatePanel.Visibility = editable
+        // A built-in draft keeps its template; switching templates is for saved custom profiles.
+        StableSuppressionTemplatePanel.Visibility = editable && !builtInDraft
             ? Visibility.Visible
             : Visibility.Collapsed;
         foreach (var slider in new[]
@@ -6226,9 +6405,11 @@ public partial class MainWindow : Window
         StableMaximumWorkingSetSlider.IsTabStop = StableMaximumWorkingSetSlider.IsEnabled;
         StableIgnorePressureCheckBox.IsEnabled = editable;
         StableIgnorePressureCheckBox.IsTabStop = editable;
-        StableSuppressionEditorStateText.Text = T(editable
-            ? "CustomProfileEditableState"
-            : "BuiltInProfileReadOnlyState");
+        StableSuppressionEditorStateText.Text = T(!editable
+            ? "BuiltInProfileReadOnlyState"
+            : builtInDraft
+                ? "BuiltInStableEditHint"
+                : "CustomProfileEditableState");
         StableSuppressionEditorStateText.Foreground = (MediaBrush)FindResource(
             editable ? "AccentBrush" : "MutedBrush");
         foreach (var label in new[]
@@ -6253,8 +6434,8 @@ public partial class MainWindow : Window
         AutomationProperties.SetName(
             StableSuppressionProfileNameTextBox,
             $"{T("ProfileName")} - {StableSuppressionEditorStateText.Text}");
-        SaveCustomStableSuppressionButton.IsEnabled = editable;
-        SaveCustomStableSuppressionButton.Visibility = editable
+        SaveCustomStableSuppressionButton.IsEnabled = editable && !builtInDraft;
+        SaveCustomStableSuppressionButton.Visibility = editable && !builtInDraft
             ? Visibility.Visible
             : Visibility.Collapsed;
     }
@@ -6428,13 +6609,8 @@ public partial class MainWindow : Window
         CustomStableSuppressionValidationText.Text = T("CustomStableSuppressionDraftUnsaved");
     }
 
-    private void StableSuppressionDraft_OnChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_loadingStableSuppressionEditor ||
-            _editingCustomStableSuppressionProfileId is null) return;
-        _stableSuppressionDraftDirty = true;
-        CustomStableSuppressionValidationText.Text = T("CustomStableSuppressionDraftUnsaved");
-    }
+    private void StableSuppressionDraft_OnChanged(object sender, TextChangedEventArgs e) =>
+        MarkStableSuppressionDraftDirty();
 
     private void StableSuppressionDraftSlider_OnValueChanged(
         object sender,
@@ -6442,8 +6618,7 @@ public partial class MainWindow : Window
     {
         if (ReferenceEquals(sender, StableMaximumWorkingSetSlider))
             UpdateStableMaximumWorkingSetValueText();
-        if (_loadingStableSuppressionEditor ||
-            _editingCustomStableSuppressionProfileId is null) return;
+        if (_loadingStableSuppressionEditor || !StableEditorEditable) return;
         if (ReferenceEquals(sender, StableMinimumSamplesSlider) &&
             StableMinimumSamplesSlider.Value > StableSamplePoolSlider.Value)
         {
@@ -6454,31 +6629,23 @@ public partial class MainWindow : Window
         {
             StableMinimumSamplesSlider.Value = StableSamplePoolSlider.Value;
         }
-        _stableSuppressionDraftDirty = true;
-        CustomStableSuppressionValidationText.Text = T("CustomStableSuppressionDraftUnsaved");
+        MarkStableSuppressionDraftDirty();
     }
 
     private void StableMaximumWorkingSetUnlimitedCheckBox_OnChanged(
         object sender,
         RoutedEventArgs e)
     {
-        var editable = _editingCustomStableSuppressionProfileId is not null;
+        var editable = StableEditorEditable;
         StableMaximumWorkingSetSlider.IsEnabled = editable &&
             StableMaximumWorkingSetUnlimitedCheckBox.IsChecked != true;
         StableMaximumWorkingSetSlider.IsTabStop = StableMaximumWorkingSetSlider.IsEnabled;
         UpdateStableMaximumWorkingSetValueText();
-        if (_loadingStableSuppressionEditor || !editable) return;
-        _stableSuppressionDraftDirty = true;
-        CustomStableSuppressionValidationText.Text = T("CustomStableSuppressionDraftUnsaved");
+        MarkStableSuppressionDraftDirty();
     }
 
-    private void StableSuppressionDraftCheckBox_OnChanged(object sender, RoutedEventArgs e)
-    {
-        if (_loadingStableSuppressionEditor ||
-            _editingCustomStableSuppressionProfileId is null) return;
-        _stableSuppressionDraftDirty = true;
-        CustomStableSuppressionValidationText.Text = T("CustomStableSuppressionDraftUnsaved");
-    }
+    private void StableSuppressionDraftCheckBox_OnChanged(object sender, RoutedEventArgs e) =>
+        MarkStableSuppressionDraftDirty();
 
     private bool ConfirmStableSuppressionDraft()
     {
@@ -6653,6 +6820,7 @@ public partial class MainWindow : Window
             var settings = profile.Settings;
             var rebound = profile.Rebound;
             ApplyCustomProfileBounds(profile.BaseProfile);
+            ApplySliderDefaults(profile.BaseProfile, profile.Name);
             CustomProfileNameTextBox.Text = profile.Name;
             MaxApplicationsSlider.Value = settings.MaxApplications;
             TriggerPercentSlider.Value = MemoryTriggerPresentation.ToUsagePercent(settings.TriggerAvailablePercent);
@@ -6686,7 +6854,15 @@ public partial class MainWindow : Window
 
     private void MarkCustomProfileDraftDirty()
     {
-        if (_loadingCustomProfileEditor || _editingCustomProfileId is null) return;
+        if (_loadingCustomProfileEditor) return;
+        if (_editingCustomProfileId is null)
+        {
+            // Editing a built-in profile never changes it; the edits become a new custom profile.
+            if (_builtInDraftBase is null) return;
+            if (!_customProfileDraftDirty) BeginBuiltInDraft();
+            _customProfileDraftDirty = true;
+            return;
+        }
         _customProfileDraftDirty = true;
         CustomProfileValidationText.Text = T("CustomProfileDraftUnsaved");
     }
@@ -6754,7 +6930,27 @@ public partial class MainWindow : Window
         TriggerPercentSlider.Visibility = ignored ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void SetCustomProfileEditorEditable(bool editable, OptimizationProfile baseProfile)
+    /// <summary>Marks each slider with the value its base profile uses.</summary>
+    private void ApplySliderDefaults(OptimizationProfile baseProfile, string name)
+    {
+        var defaults = CustomProfilePolicy.Create(baseProfile, name, 0);
+        var settings = defaults.Settings;
+        var rebound = defaults.Rebound;
+        SliderDefault.SetValue(MaxApplicationsSlider, settings.MaxApplications);
+        SliderDefault.SetValue(TriggerPercentSlider, MemoryTriggerPresentation.ToUsagePercent(settings.TriggerAvailablePercent));
+        SliderDefault.SetValue(MinFamilyMemorySlider, settings.MinimumFamilyWorkingSetBytes / (1024d * 1024d));
+        SliderDefault.SetValue(VisibleWindowIdleDelaySlider, settings.VisibleWindowIdleDelay.TotalMinutes);
+        SliderDefault.SetValue(ProcessCooldownSlider, settings.ProcessCooldown.TotalSeconds);
+        SliderDefault.SetValue(AutoCooldownSlider, settings.AutoCooldown.TotalSeconds);
+        SliderDefault.SetValue(EarlyReboundSlider, rebound.EarlyReboundPercent);
+        SliderDefault.SetValue(LateReboundSlider, rebound.LateReboundPercent);
+        SliderDefault.SetValue(FirstBackoffSlider, rebound.FirstBackoff.TotalMinutes);
+        SliderDefault.SetValue(SecondBackoffSlider, rebound.SecondBackoff.TotalMinutes);
+        SliderDefault.SetValue(ActiveCpuThresholdSlider, settings.ActiveCpuThresholdPercent);
+        SliderDefault.SetValue(ActiveIoThresholdSlider, settings.ActiveIoThresholdBytesPerSecond / (1024d * 1024d));
+    }
+
+    private void SetCustomProfileEditorEditable(bool editable, OptimizationProfile baseProfile, bool builtInDraft = false)
     {
         CustomProfileNameTextBox.IsReadOnly = !editable;
         foreach (var slider in new[]
@@ -6789,10 +6985,15 @@ public partial class MainWindow : Window
         var sourceAllowsRiskOverrides = baseProfile == OptimizationProfile.Ultimate;
         SetCustomProfileCheckBoxEditable(IgnorePressureCheckBox, editable && sourceAllowsRiskOverrides);
         SetCustomProfileCheckBoxEditable(AllowForegroundCheckBox, editable && sourceAllowsRiskOverrides);
-        ResetProfileButton.Visibility = editable ? Visibility.Visible : Visibility.Collapsed;
-        SaveCustomProfileButton.Visibility = editable ? Visibility.Visible : Visibility.Collapsed;
-        CustomProfileValidationText.Foreground = (MediaBrush)FindResource(editable ? "UltimateBrush" : "MutedBrush");
-        CustomProfileValidationText.Text = editable ? string.Empty : T("BuiltInProfileReadOnly");
+        // A built-in draft saves through the banner instead of the reset / save buttons.
+        ResetProfileButton.Visibility = editable && !builtInDraft ? Visibility.Visible : Visibility.Collapsed;
+        SaveCustomProfileButton.Visibility = editable && !builtInDraft ? Visibility.Visible : Visibility.Collapsed;
+        CustomProfileValidationText.Foreground = (MediaBrush)FindResource(editable && !builtInDraft ? "UltimateBrush" : "MutedBrush");
+        CustomProfileValidationText.Text = !editable
+            ? T("BuiltInProfileReadOnly")
+            : builtInDraft
+                ? T("BuiltInProfileEditHint")
+                : string.Empty;
     }
 
     private static void SetCustomProfileCheckBoxEditable(
@@ -7068,11 +7269,15 @@ public partial class MainWindow : Window
     private void SelectNavigation(Grid page, string title)
     {
         _currentPageName = page.Name;
+        var pageChanged = page.Visibility != Visibility.Visible;
         foreach (var candidate in new[] { OverviewPage, ProcessesPage, ProtectionPage, ApplicationRulesPage, HistoryPage, CustomPage, SettingsPage })
             candidate.Visibility = candidate == page ? Visibility.Visible : Visibility.Collapsed;
+        if (pageChanged && IsLoaded) Reveal.Show(page, rise: 6);
         foreach (var navigation in new[] { OverviewNav, ProcessesNav, ProtectionNav, ApplicationRulesNav, HistoryNav, CustomNav, SettingsNav })
             navigation.IsChecked = string.Equals(navigation.Tag as string, _currentPageName, StringComparison.Ordinal);
         PageTitle.Text = PageResourceKey(_currentPageName) is { } key ? T(key) : title;
+        UpdatePageSubtitle();
+        UpdateNavSelectionIndicator(animate: true);
         UpdateVisibleProcessCollections();
         if (page == HistoryPage) SelectHistoryAnalysisTab(_historyAnalysisTab);
     }
@@ -7085,12 +7290,28 @@ public partial class MainWindow : Window
     private void SelectHistoryAnalysisTab(string tab)
     {
         _historyAnalysisTab = tab is "Rebound" or "Learning" ? tab : "Activity";
+        var shownPanel = _historyAnalysisTab switch
+        {
+            "Rebound" => (FrameworkElement)ReboundHistoryPanel,
+            "Learning" => BenefitLearningPanel,
+            _ => ActivityHistoryPanel
+        };
+        if (shownPanel.Visibility != Visibility.Visible && IsLoaded) Reveal.Show(shownPanel);
         ActivityHistoryPanel.Visibility = _historyAnalysisTab == "Activity" ? Visibility.Visible : Visibility.Collapsed;
         ReboundHistoryPanel.Visibility = _historyAnalysisTab == "Rebound" ? Visibility.Visible : Visibility.Collapsed;
         BenefitLearningPanel.Visibility = _historyAnalysisTab == "Learning" ? Visibility.Visible : Visibility.Collapsed;
         ActivityHistoryTabButton.IsChecked = _historyAnalysisTab == "Activity";
         ReboundHistoryTabButton.IsChecked = _historyAnalysisTab == "Rebound";
         BenefitLearningTabButton.IsChecked = _historyAnalysisTab == "Learning";
+        SegmentIndicator.MoveTo(
+            HistoryTabIndicator,
+            _historyAnalysisTab switch
+            {
+                "Rebound" => ReboundHistoryTabButton,
+                "Learning" => BenefitLearningTabButton,
+                _ => ActivityHistoryTabButton
+            },
+            animate: true);
 
         if (_historyAnalysisTab == "Rebound") RefreshReboundAnalysis();
         if (_historyAnalysisTab == "Learning")
@@ -7140,7 +7361,7 @@ public partial class MainWindow : Window
 
     private void ApplyLanguage(UiLanguage language)
     {
-        foreach (var pair in UiTextCatalog.For(language)) Resources[pair.Key] = pair.Value;
+        foreach (var pair in UiTextCatalog.For(language)) SharedResources[pair.Key] = pair.Value;
         RefreshActivityHistory();
         SynchronizeStableStateSuppressionControls();
         _state.Status = _currentMemory.TotalPhysicalBytes == 0 ? T("RuntimeSampling") : _state.Status;
@@ -7166,7 +7387,7 @@ public partial class MainWindow : Window
         RefreshOverviewAttention();
     }
 
-    private string T(string key) => Resources[key] as string ?? key;
+    private string T(string key) => TryFindResource(key) as string ?? key;
     private string TF(string key, params object?[] values) => string.Format(T(key), values);
 
     private string FormatPlan(OptimizationPlan plan) => plan.Outcome switch
@@ -7531,13 +7752,13 @@ public partial class MainWindow : Window
             StaysOpen = false,
             AllowsTransparency = true,
             PopupAnimation = MotionPolicy.Current.IsEnabled
-                ? PopupAnimation.Slide
+                ? PopupAnimation.Fade
                 : PopupAnimation.None,
             Child = new Border
             {
                 Width = 320,
                 Padding = new Thickness(12),
-                CornerRadius = new CornerRadius(6),
+                CornerRadius = new CornerRadius(8),
                 Background = (MediaBrush)FindResource("SurfaceBrush"),
                 BorderBrush = (MediaBrush)FindResource("BorderBrush"),
                 BorderThickness = new Thickness(1),
@@ -7589,7 +7810,7 @@ public partial class MainWindow : Window
             Background = (MediaBrush)FindResource("SurfaceBrush"),
             BorderBrush = (MediaBrush)FindResource("BorderBrush"),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(8),
             Padding = new Thickness(1),
             Child = grid
         };
@@ -7618,7 +7839,7 @@ public partial class MainWindow : Window
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = (MediaBrush)FindResource("WindowBrush"),
             Foreground = (MediaBrush)FindResource("TextBrush"),
-            FontFamily = new System.Windows.Media.FontFamily("Segoe UI, Microsoft YaHei UI"),
+            FontFamily = UiFont.Family,
             UseLayoutRounding = true,
             SnapsToDevicePixels = true,
             Content = root,
@@ -7784,28 +8005,6 @@ public partial class MainWindow : Window
         _ => null
     };
 
-    private void CompactMode_OnClick(object sender, RoutedEventArgs e)
-    {
-        var currentBounds = new WindowBounds(Left, Top, ActualWidth, ActualHeight);
-        var workingArea = CurrentWorkingArea();
-        var enterCompactMode = !_compactMode;
-        var targetBounds = enterCompactMode
-            ? WindowBoundsPolicy.CenterAndClamp(currentBounds, 540, 266, workingArea)
-            : WindowBoundsPolicy.CenterAndClamp(currentBounds, 1240, 800, workingArea);
-        WindowState = WindowState.Normal;
-        ResizeMode = ResizeMode.NoResize;
-        MinWidth = 0;
-        MinHeight = 0;
-        MaxWidth = double.PositiveInfinity;
-        MaxHeight = double.PositiveInfinity;
-        Left = targetBounds.Left;
-        Top = targetBounds.Top;
-        Width = targetBounds.Width;
-        Height = targetBounds.Height;
-        _compactMode = enterCompactMode;
-        ApplyFinalWindowMode(enterCompactMode);
-    }
-
     private void MainWindow_OnSourceInitialized(object? sender, EventArgs e)
     {
         if (PresentationSource.FromVisual(this) is HwndSource source)
@@ -7820,6 +8019,12 @@ public partial class MainWindow : Window
     private void ApplyNativeWindowTheme(bool light)
     {
         WindowThemeService.ApplyDarkTitleBar(this, !light);
+        // Read the target palette rather than the brushes, which may still be mid-crossfade.
+        var palette = ThemePalette.For(ThemePalette.Parse(_settings.ColorTheme), light);
+        WindowThemeService.ApplyCaptionColors(
+            this,
+            (MediaColor)ColorConverter.ConvertFromString(palette["WindowBrush"]),
+            (MediaColor)ColorConverter.ConvertFromString(palette["TextBrush"]));
         ApplyCompositionBackground();
     }
 
@@ -7829,33 +8034,6 @@ public partial class MainWindow : Window
             source.CompositionTarget is null) return;
         source.CompositionTarget.BackgroundColor =
             ((SolidColorBrush)FindResource("WindowBrush")).Color;
-    }
-
-    private void ApplyFinalWindowMode(bool compact)
-    {
-        FullShell.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        CompactShell.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
-        if (compact)
-        {
-            ResizeMode = ResizeMode.CanMinimize;
-            MaximizeRestoreButton.Visibility = Visibility.Collapsed;
-            MinWidth = 540;
-            MaxWidth = 540;
-            Width = 540;
-            MinHeight = 266;
-            MaxHeight = 266;
-            Height = 266;
-            return;
-        }
-
-        ResizeMode = ResizeMode.CanResize;
-        MaximizeRestoreButton.Visibility = Visibility.Visible;
-        MaxWidth = double.PositiveInfinity;
-        MaxHeight = double.PositiveInfinity;
-        MinWidth = 1040;
-        MinHeight = 680;
-        Width = 1240;
-        Height = 800;
     }
 
     private WindowBounds CurrentWorkingArea()
@@ -8082,6 +8260,7 @@ public partial class MainWindow : Window
             RefreshProfileSelectors();
             return;
         }
+        UpdateProfileSummary();
         UpdateScheduledOptimizationAvailability(resetAnchor: true);
         UpdatePreviewRows();
     }
@@ -9838,38 +10017,9 @@ public partial class MainWindow : Window
 
     private void ApplyTheme(bool light)
     {
-        SetBrush("WindowBrush", light ? "#FAFAFA" : "#0B0B0C");
-        SetBrush("SurfaceBrush", light ? "#FFFFFF" : "#111113");
-        SetBrush("SurfaceRaisedBrush", light ? "#F4F4F5" : "#18181B");
-        SetBrush("BorderBrush", light ? "#E4E4E7" : "#27272A");
-        SetBrush("TextBrush", light ? "#18181B" : "#FAFAFA");
-        SetBrush("MutedBrush", light ? "#71717A" : "#A1A1AA");
-        SetBrush("NavigationBrush", light ? "#F4F4F5" : "#0F0F10");
-        SetBrush("NavigationHoverBrush", light ? "#E4E4E7" : "#202024");
-        SetBrush("NavigationPressedBrush", light ? "#D4D4D8" : "#2A2A30");
-        SetBrush("AlternateRowBrush", light ? "#F4F4F5" : "#151518");
-        SetBrush("ScrollTrackBrush", light ? "#E4E4E7" : "#27272A");
-        SetBrush("ScrollThumbBrush", light ? "#A1A1AA" : "#71717A");
-        SetBrush("ScrollThumbHoverBrush", light ? "#6384D6" : "#A8C0FF");
-        SetBrush("AccentSoftBrush", light ? "#E8EEFC" : "#1C2540");
-        SetBrush("AccentBrush", light ? "#4169B1" : "#7C9CEB");
-        SetBrush("AccentHoverBrush", light ? "#31589B" : "#A8C0FF");
-        SetBrush("AccentPressedBrush", light ? "#27477E" : "#6384D6");
-        SetBrush("PrimaryActionBrush", light ? "#4169B1" : "#7C9CEB");
-        SetBrush("PrimaryActionHoverBrush", light ? "#31589B" : "#A8C0FF");
-        SetBrush("PrimaryActionPressedBrush", light ? "#27477E" : "#6384D6");
-        SetBrush("PrimaryActionTextBrush", light ? "#FFFFFF" : "#111318");
-        SetBrush("SuccessBrush", light ? "#15803D" : "#4ADE80");
-        SetBrush("WarningBrush", light ? "#B45309" : "#D6A13A");
-        SetBrush("WarningHoverBrush", light ? "#92400E" : "#E0B85C");
-        SetBrush("WarningPressedBrush", light ? "#78350F" : "#B98224");
-        SetBrush("ActionTextBrush", "#FFFFFF");
-        SetBrush("BrandLogoBrush", light ? "#FFFFFF" : "#09090B");
-        SetBrush("BrandLogoTextBrush", light ? "#18181B" : "#FAFAFA");
-        SetBrush("BrandLogoBorderBrush", light ? "#E4E4E7" : "#27272A");
-        SetBrush("LiteBrush", light ? "#15803D" : "#4ADE80");
-        SetBrush("TurboBrush", light ? "#B45309" : "#D6A13A");
-        SetBrush("UltimateBrush", light ? "#B91C1C" : "#F87171");
+        // Crossfade only once the window is on screen; the first theme is applied before it shows.
+        var crossfade = IsLoaded && IsVisible && MotionPolicy.Current.IsEnabled;
+        foreach (var (key, color) in ThemePalette.For(ThemePalette.Parse(_settings.ColorTheme), light)) SetBrush(key, color, crossfade);
         var themeIcon = light ? "\uE706" : "\uE708";
         var toggleThemeResourceKey = light ? "ToggleToDarkTheme" : "ToggleToLightTheme";
         var themeGeometry = (Geometry)FindResource(light ? "IconSun" : "IconMoon");
@@ -9885,19 +10035,79 @@ public partial class MainWindow : Window
         if (_trayMenu is not null) CopyThemeResources(_trayMenu.Resources);
     }
 
+    private void TrayClickOpensMainWindowCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    {
+        if (_syncingControls) return;
+        var requested = TrayClickOpensMainWindowCheckBox.IsChecked == true;
+        if (requested == _settings.TrayClickOpensMainWindow) return;
+        if (!TryUpdateSettings(settings => settings.TrayClickOpensMainWindow = requested))
+        {
+            _syncingControls = true;
+            TrayClickOpensMainWindowCheckBox.IsChecked = _settings.TrayClickOpensMainWindow;
+            _syncingControls = false;
+        }
+    }
+
+    private void ColorTheme_OnChecked(object sender, RoutedEventArgs e)
+    {
+        if (_syncingControls || sender is not System.Windows.Controls.RadioButton { Tag: string tag }) return;
+        var family = ThemePalette.Parse(tag);
+        if (family == ThemePalette.Parse(_settings.ColorTheme)) return;
+        if (!TryUpdateSettings(settings => settings.ColorTheme = family.ToString()))
+        {
+            SynchronizeColorThemeControls();
+            return;
+        }
+        ApplyTheme(IsLightThemeActive());
+    }
+
+    private void SynchronizeColorThemeControls()
+    {
+        if (ColorThemeMonoButton is null) return;
+        var previous = _syncingControls;
+        _syncingControls = true;
+        try
+        {
+            var family = ThemePalette.Parse(_settings.ColorTheme);
+            ColorThemeMonoButton.IsChecked = family == ThemeFamily.Mono;
+            ColorThemeBlueButton.IsChecked = family == ThemeFamily.Blue;
+            ColorThemeOrangeButton.IsChecked = family == ThemeFamily.Orange;
+        }
+        finally
+        {
+            _syncingControls = previous;
+        }
+    }
+
     private bool IsLightThemeActive() =>
         _settings.FollowSystemTheme ? SystemThemeService.IsLightTheme() : _settings.LightTheme;
 
-    private void SetBrush(string key, string color)
+    // Theme brushes and UI strings live at application level so dialogs and the tray panel,
+    // which are separate windows, resolve the same values as the main window.
+    private ResourceDictionary SharedResources => System.Windows.Application.Current?.Resources ?? Resources;
+
+    private void SetBrush(string key, string color, bool crossfade = false)
     {
         var value = (MediaColor)ColorConverter.ConvertFromString(color);
-        if (Resources[key] is SolidColorBrush brush && !brush.IsFrozen)
+        if (SharedResources[key] is SolidColorBrush brush && !brush.IsFrozen)
         {
+            if (crossfade)
+            {
+                // Every DynamicResource user shares this brush, so the whole UI blends to the new theme.
+                brush.BeginAnimation(SolidColorBrush.ColorProperty, new System.Windows.Media.Animation.ColorAnimation(value, TimeSpan.FromMilliseconds(260))
+                {
+                    EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseInOut },
+                    FillBehavior = System.Windows.Media.Animation.FillBehavior.HoldEnd
+                }, System.Windows.Media.Animation.HandoffBehavior.SnapshotAndReplace);
+                brush.Color = value;
+                return;
+            }
+            brush.BeginAnimation(SolidColorBrush.ColorProperty, null);
             brush.Color = value;
             return;
         }
 
-        Resources[key] = new SolidColorBrush(value);
+        SharedResources[key] = new SolidColorBrush(value);
     }
 
     private async void CheckUpdate_OnClick(object sender, RoutedEventArgs e) =>
@@ -9950,7 +10160,7 @@ public partial class MainWindow : Window
         if (_updateCheckInProgress || (manual && _state.IsBusy)) return;
         if (!Uri.TryCreate(_settings.UpdateFeedUrl, UriKind.Absolute, out var feedUri))
         {
-            if (manual) ShowUpdateStatusDialog(T("UpdateCheckFailed"), T("UpdateUnavailable"));
+            if (manual) ShowToast(T("UpdateCheckFailed"), T("UpdateUnavailable"), ToastKind.Warning, [new ToastAction(T("OpenGitHub"), OpenGitHubRepository)]);
             return;
         }
 
@@ -9968,8 +10178,8 @@ public partial class MainWindow : Window
             {
                 _availableUpdate = null;
                 RefreshOverviewAttention();
-                if (manual) ShowUpdateStatusDialog(T("UpdateLatestTitle"),
-                    TF("UpdateLatestMessageFormat", AppVersion.Current));
+                if (manual) ShowToast(T("UpdateLatestTitle"),
+                    TF("UpdateLatestMessageFormat", AppVersion.Current), ToastKind.Success);
                 return;
             }
 
@@ -9986,7 +10196,18 @@ public partial class MainWindow : Window
                 $"Suppressed={string.Equals(_settings.SuppressedUpdateVersion, result.Asset.Version.ToString(), StringComparison.OrdinalIgnoreCase)}.");
             if (!manual && string.Equals(_settings.SuppressedUpdateVersion,
                     result.Asset.Version.ToString(), StringComparison.OrdinalIgnoreCase)) return;
-            if (!manual) return;
+            if (!manual)
+            {
+                // Automatic checks stay quiet in the tray; with the window open, offer the update
+                // without interrupting.
+                var asset = result.Asset;
+                if (IsVisible && WindowState != WindowState.Minimized)
+                {
+                    ShowToast(TF("UpdateAvailableVersionFormat", asset.Version), null, ToastKind.Info,
+                        [new ToastAction(T("UpdateViewDetails"), () => _ = HandleAvailableUpdateAsync(asset), Primary: true)]);
+                }
+                return;
+            }
             await HandleAvailableUpdateAsync(result.Asset);
         }
         catch (Exception exception)
@@ -10000,7 +10221,7 @@ public partial class MainWindow : Window
                     $"{UpdateConfiguration.AutomaticRetryDelay.TotalSeconds:0} seconds.");
                 _ = RetryAutomaticUpdateCheckAsync();
             }
-            if (manual) ShowUpdateStatusDialog(T("UpdateCheckFailed"), exception.Message);
+            if (manual) ShowToast(T("UpdateCheckFailed"), exception.Message, ToastKind.Error, [new ToastAction(T("OpenGitHub"), OpenGitHubRepository)]);
         }
         finally
         {
@@ -11921,6 +12142,51 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>Line chevron for expanders: points right when collapsed, turns down when open.</summary>
+    private System.Windows.Shapes.Path CreateChevronIcon(double size)
+    {
+        var icon = new System.Windows.Shapes.Path
+        {
+            Style = (Style)FindResource("ButtonIconPathStyle"),
+            Data = (Geometry)FindResource("IconChevronDown"),
+            Width = size,
+            Height = size,
+            RenderTransformOrigin = new System.Windows.Point(0.5, 0.5),
+            RenderTransform = new RotateTransform(-90)
+        };
+        return icon;
+    }
+
+    private static void SetChevronExpanded(System.Windows.Shapes.Path icon, bool expanded)
+    {
+        if (icon.RenderTransform is not RotateTransform rotate) return;
+        var angle = expanded ? 0 : -90;
+        if (!MotionPolicy.Current.IsEnabled)
+        {
+            rotate.Angle = angle;
+            return;
+        }
+        rotate.BeginAnimation(RotateTransform.AngleProperty, new System.Windows.Media.Animation.DoubleAnimation(angle, TimeSpan.FromMilliseconds(180))
+        {
+            EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut }
+        });
+    }
+
+    /// <summary>"More" buttons show their context menu right under themselves on a normal click.</summary>
+    private void MoreMenuButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { ContextMenu: { } menu } button) return;
+        // Pressing the button while its menu is open closes the menu first (outside click);
+        // the click that follows must not open it again.
+        if (menu.Tag is DateTime closedAt && DateTime.UtcNow - closedAt < TimeSpan.FromMilliseconds(350)) return;
+        if (!ReferenceEquals(menu.PlacementTarget, button))
+            menu.Closed += (_, _) => menu.Tag = DateTime.UtcNow;
+        menu.PlacementTarget = button;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        CopyThemeResources(menu.Resources);
+        menu.IsOpen = true;
+    }
+
     private void Minimize_OnClick(object sender, RoutedEventArgs e)
     {
         LogWindowAnimationState("minimize-click-before");
@@ -11929,7 +12195,6 @@ public partial class MainWindow : Window
 
     private void MaximizeRestore_OnClick(object sender, RoutedEventArgs e)
     {
-        if (_compactMode) return;
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     }
 
@@ -11981,7 +12246,15 @@ public partial class MainWindow : Window
             {
                 if (args.Button == Forms.MouseButtons.Left)
                 {
-                    RestoreFromTray();
+                    if (_settings.TrayClickOpensMainWindow)
+                    {
+                        _trayFlyout?.HidePanel();
+                        RestoreFromTray();
+                    }
+                    else
+                    {
+                        ToggleTrayFlyout();
+                    }
                     return;
                 }
                 if (args.Button != Forms.MouseButtons.Right) return;
@@ -11989,7 +12262,11 @@ public partial class MainWindow : Window
                 _trayMenu.IsOpen = true;
             });
         };
-        icon.DoubleClick += (_, _) => Dispatcher.Invoke(RestoreFromTray);
+        icon.DoubleClick += (_, _) => Dispatcher.Invoke(() =>
+        {
+            _trayFlyout?.HidePanel();
+            RestoreFromTray();
+        });
         return icon;
     }
 
@@ -12313,6 +12590,7 @@ public partial class MainWindow : Window
         FlushCalibrationWrites();
         SystemEvents.UserPreferenceChanged -= SystemEvents_OnUserPreferenceChanged;
         _trayMenu.IsOpen = false;
+        _trayFlyout?.Close();
         _trayIcon.Visible = false;
         _trayIcon.Dispose();
         _trayMemoryIconController.Dispose();

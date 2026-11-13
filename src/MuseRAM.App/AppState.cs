@@ -14,6 +14,9 @@ public sealed class AppState : INotifyPropertyChanged
     private string _usedMemory = "--";
     private string _physicalMemorySummary = "-- / --";
     private double _commitLoadPercent;
+    private double _totalPhysicalBytes;
+    private double _usedPhysicalBytes;
+    private double _processableBytes;
     private string _committedMemorySummary = "-- / --";
     private string _memoryChange = "--";
     private string _recentTrim = "+0 B";
@@ -48,6 +51,10 @@ public sealed class AppState : INotifyPropertyChanged
     public string UsedMemory { get => _usedMemory; set => Set(ref _usedMemory, value); }
     public string PhysicalMemorySummary { get => _physicalMemorySummary; set => Set(ref _physicalMemorySummary, value); }
     public double CommitLoadPercent { get => _commitLoadPercent; set => Set(ref _commitLoadPercent, value); }
+    public double TotalPhysicalBytes { get => _totalPhysicalBytes; set => Set(ref _totalPhysicalBytes, value); }
+    public double UsedPhysicalBytes { get => _usedPhysicalBytes; set => Set(ref _usedPhysicalBytes, value); }
+    /// <summary>Working set of the current optimization candidates, i.e. memory MuseRAM can act on.</summary>
+    public double ProcessableBytes { get => _processableBytes; set => Set(ref _processableBytes, value); }
     public string CommittedMemorySummary { get => _committedMemorySummary; set => Set(ref _committedMemorySummary, value); }
     public string MemoryChange { get => _memoryChange; set => Set(ref _memoryChange, value); }
     public string RecentTrim { get => _recentTrim; set => Set(ref _recentTrim, value); }
@@ -61,6 +68,20 @@ public sealed class AppState : INotifyPropertyChanged
     public string ReboundRate { get => _reboundRate; set => Set(ref _reboundRate, value); }
     public string ReboundSummary { get => _reboundSummary; set => Set(ref _reboundSummary, value); }
     public string CandidateSorting { get => _candidateSorting; set => Set(ref _candidateSorting, value); }
+    private int _candidateAllCount;
+    private int _candidateReadyCount;
+    private int _candidatePausedCount;
+    private int _visibleCandidateCount;
+    private int _visibleProcessCount;
+    private string _candidateLimitLabel = string.Empty;
+    public int CandidateAllCount { get => _candidateAllCount; set => Set(ref _candidateAllCount, value); }
+    public int CandidateReadyCount { get => _candidateReadyCount; set => Set(ref _candidateReadyCount, value); }
+    public int CandidatePausedCount { get => _candidatePausedCount; set => Set(ref _candidatePausedCount, value); }
+    /// <summary>Rows left after the candidate tab filter; drives the empty state.</summary>
+    public int VisibleCandidateCount { get => _visibleCandidateCount; set => Set(ref _visibleCandidateCount, value); }
+    /// <summary>Rows left after the process search; drives the empty state.</summary>
+    public int VisibleProcessCount { get => _visibleProcessCount; set => Set(ref _visibleProcessCount, value); }
+    public string CandidateLimitLabel { get => _candidateLimitLabel; set => Set(ref _candidateLimitLabel, value); }
     public string BenefitLearningStatus { get => _benefitLearningStatus; set => Set(ref _benefitLearningStatus, value); }
     public string SelfOverhead { get => _selfOverhead; set => Set(ref _selfOverhead, value); }
     public bool IsBusy { get => _isBusy; set => Set(ref _isBusy, value); }
@@ -281,6 +302,8 @@ public sealed record ProcessRow(
 {
     public bool HasRetentionIcon => RetentionIcon != RetentionStatusIcon.None;
     public bool HasPartialProtectionBadge { get; init; }
+    /// <summary>Temporarily paused by activity; shown on the "paused" candidate tab.</summary>
+    public bool IsPaused { get; init; }
 }
 
 public sealed record ApplicationReboundDetailRow(

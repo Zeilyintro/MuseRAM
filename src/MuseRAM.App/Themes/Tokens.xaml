@@ -1,0 +1,60 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:MuseRAM.App"
+                    xmlns:sys="clr-namespace:System;assembly=System.Runtime"
+                    xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework">
+  <!-- Design tokens. Colours are the dark defaults; ThemePalette rewrites them at runtime. -->
+  <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter" />
+  <SolidColorBrush x:Key="WindowBrush" Color="#0B0B0C" />
+  <SolidColorBrush x:Key="SurfaceBrush" Color="#111113" />
+  <SolidColorBrush x:Key="SurfaceRaisedBrush" Color="#18181B" />
+  <SolidColorBrush x:Key="BorderBrush" Color="#27272A" />
+  <SolidColorBrush x:Key="TextBrush" Color="#FAFAFA" />
+  <SolidColorBrush x:Key="MutedBrush" Color="#A1A1AA" />
+  <SolidColorBrush x:Key="AccentBrush" Color="#7C9CEB" />
+  <SolidColorBrush x:Key="AccentHoverBrush" Color="#A8C0FF" />
+  <SolidColorBrush x:Key="AccentPressedBrush" Color="#6384D6" />
+  <SolidColorBrush x:Key="PrimaryActionBrush" Color="#7C9CEB" />
+  <SolidColorBrush x:Key="PrimaryActionHoverBrush" Color="#A8C0FF" />
+  <SolidColorBrush x:Key="PrimaryActionPressedBrush" Color="#6384D6" />
+  <SolidColorBrush x:Key="PrimaryActionTextBrush" Color="#111318" />
+  <SolidColorBrush x:Key="AccentSoftBrush" Color="#1C2540" />
+  <SolidColorBrush x:Key="SuccessBrush" Color="#4ADE80" />
+  <SolidColorBrush x:Key="WarningBrush" Color="#D6A13A" />
+  <SolidColorBrush x:Key="WarningHoverBrush" Color="#E0B85C" />
+  <SolidColorBrush x:Key="WarningPressedBrush" Color="#B98224" />
+  <SolidColorBrush x:Key="ActionTextBrush" Color="#09090B" />
+  <SolidColorBrush x:Key="LiteBrush" Color="#4ADE80" />
+  <SolidColorBrush x:Key="TurboBrush" Color="#D6A13A" />
+  <SolidColorBrush x:Key="UltimateBrush" Color="#F87171" />
+  <SolidColorBrush x:Key="BrandLogoBrush" Color="#09090B" />
+  <SolidColorBrush x:Key="BrandLogoTextBrush" Color="#FAFAFA" />
+  <SolidColorBrush x:Key="BrandLogoBorderBrush" Color="#27272A" />
+  <SolidColorBrush x:Key="NavigationBrush" Color="#0F0F10" />
+  <SolidColorBrush x:Key="NavigationHoverBrush" Color="#202024" />
+  <SolidColorBrush x:Key="NavigationPressedBrush" Color="#2A2A30" />
+  <SolidColorBrush x:Key="AlternateRowBrush" Color="#151518" />
+  <SolidColorBrush x:Key="ScrollTrackBrush" Color="#27272A" />
+  <SolidColorBrush x:Key="ScrollThumbBrush" Color="#71717A" />
+  <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#A8C0FF" />
+  <SolidColorBrush x:Key="SecondaryHoverBrush" Color="#26262B" />
+  <SolidColorBrush x:Key="SidebarAccentBrush" Color="#222227" />
+  <SolidColorBrush x:Key="DangerBrush" Color="#B91C1C" />
+  <SolidColorBrush x:Key="DangerHoverBrush" Color="#991B1B" />
+  <SolidColorBrush x:Key="SuccessSoftBrush" Color="#13261A" />
+  <SolidColorBrush x:Key="WarningSoftBrush" Color="#2A2112" />
+  <SolidColorBrush x:Key="DangerSoftBrush" Color="#2C1616" />
+  <SolidColorBrush x:Key="ToastBrush" Color="#18181B" />
+  <SolidColorBrush x:Key="ChartSecondaryBrush" Color="#3B4C78" />
+  <!-- Interface font stack, shared by the main window, dialogs, menus and tooltips. -->
+  <FontFamily x:Key="UiFontFamily">Segoe UI, Microsoft YaHei UI</FontFamily>
+  <SolidColorBrush x:Key="TierLiteBrush" Color="#16A34A" />
+  <SolidColorBrush x:Key="TierTurboBrush" Color="#EA580C" />
+  <SolidColorBrush x:Key="TierUltimateBrush" Color="#DC2626" />
+  <FontFamily x:Key="IconFontFamily">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+  <!-- Corner radius scale: cards, controls (buttons, inputs), small chips. -->
+  <CornerRadius x:Key="CardRadius">12</CornerRadius>
+  <CornerRadius x:Key="ControlRadius">8</CornerRadius>
+  <CornerRadius x:Key="ChipRadius">6</CornerRadius>
+</ResourceDictionary>

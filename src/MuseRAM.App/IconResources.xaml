@@ -7,6 +7,7 @@
   <Geometry x:Key="IconShieldPartial">M12,22 C12,22 20,18 20,12 L20,5 L12,2 L4,5 L4,12 C4,18 12,22 12,22 Z M8,12 L16,12</Geometry>
   <Geometry x:Key="IconListChecks">M9,6 L21,6 M9,12 L21,12 M9,18 L21,18 M3,6 L4,7 L6,4 M3,12 L4,13 L6,10 M3,18 L4,19 L6,16</Geometry>
   <Geometry x:Key="IconHistory">M3,12 A9,9 0 1 0 6,5.3 M3,3 L3,8 L8,8 M12,7 L12,12 L16,14</Geometry>
+  <Geometry x:Key="IconPanelLeft">M5,3 L19,3 A2,2 0 0 1 21,5 L21,19 A2,2 0 0 1 19,21 L5,21 A2,2 0 0 1 3,19 L3,5 A2,2 0 0 1 5,3 Z M9,3 L9,21</Geometry>
   <Geometry x:Key="IconRefresh">M21,12 A9,9 0 0 1 5.8,18.5 M3,21 L3,15 L9,15 M3,12 A9,9 0 0 1 18.2,5.5 M21,3 L21,9 L15,9</Geometry>
   <Geometry x:Key="IconSliders">M4,21 L4,14 M4,10 L4,3 M12,21 L12,12 M12,8 L12,3 M20,21 L20,16 M20,12 L20,3 M1,14 L7,14 M9,8 L15,8 M17,16 L23,16</Geometry>
   <Geometry x:Key="IconSettings">M12,15.5 A3.5,3.5 0 1 0 12,8.5 A3.5,3.5 0 1 0 12,15.5 M19.4,15 A1.7,1.7 0 0 0 19.74,16.88 L19.8,16.94 L18.15,19.8 L18.07,19.77 A1.7,1.7 0 0 0 16.22,20.08 L16.11,20.15 L16.11,20.15 L12.8,20.15 L12.8,22 L11.2,22 L11.2,20.15 L7.89,20.15 L7.78,20.08 A1.7,1.7 0 0 0 5.93,19.77 L5.85,19.8 L4.2,16.94 L4.26,16.88 A1.7,1.7 0 0 0 4.6,15 L4.6,15 L2.8,15 L2.8,9 L4.6,9 A1.7,1.7 0 0 0 4.26,7.12 L4.2,7.06 L5.85,4.2 L5.93,4.23 A1.7,1.7 0 0 0 7.78,3.92 L7.89,3.85 L11.2,3.85 L11.2,2 L12.8,2 L12.8,3.85 L16.11,3.85 L16.22,3.92 A1.7,1.7 0 0 0 18.07,4.23 L18.15,4.2 L19.8,7.06 L19.74,7.12 A1.7,1.7 0 0 0 19.4,9 L21.2,9 L21.2,15 Z</Geometry>
@@ -17,6 +18,7 @@
   <Geometry x:Key="IconMinimize">M5,12 L19,12</Geometry>
   <Geometry x:Key="IconMaximize">M4,4 L20,4 L20,20 L4,20 Z</Geometry>
   <Geometry x:Key="IconRestore">M8,8 L8,4 L20,4 L20,16 L16,16 M4,8 L16,8 L16,20 L4,20 Z</Geometry>
+  <Geometry x:Key="IconSearch">M11,4 A7,7 0 1 0 11,18 A7,7 0 1 0 11,4 Z M20,20 L16,16</Geometry>
   <Geometry x:Key="IconClose">M6,6 L18,18 M18,6 L6,18</Geometry>
   <Geometry x:Key="IconChevronDown">M6,9 L12,15 L18,9</Geometry>
   <Geometry x:Key="IconCircleCheck">M12,22 A10,10 0 1 0 12,2 A10,10 0 1 0 12,22 M8,12 L10.7,14.7 L16.5,8.9</Geometry>
@@ -33,4 +35,15 @@
   <Geometry x:Key="IconFolderOpen">M3,19 L5,7 L10,7 L12,9 L20,9 L18,19 Z M3,19 L21,19</Geometry>
   <Geometry x:Key="IconPlay">M8,5 L19,12 L8,19 Z</Geometry>
   <Geometry x:Key="IconCircleHelp">M12,22 A10,10 0 1 0 12,2 A10,10 0 1 0 12,22 M9.5,9 A2.7,2.7 0 1 1 13.8,11.2 C13,11.8 12,12.2 12,14 M12,18 L12.01,18</Geometry>
+  <Geometry x:Key="IconPlus">M12,5 L12,19 M5,12 L19,12</Geometry>
+  <Geometry x:Key="IconCheck">M5,12.5 L10,17.5 L19,7</Geometry>
+  <Geometry x:Key="IconStar">M12,2.5 L14.9,8.4 L21.4,9.3 L16.7,13.9 L17.8,20.4 L12,17.3 L6.2,20.4 L7.3,13.9 L2.6,9.3 L9.1,8.4 Z</Geometry>
+  <Geometry x:Key="IconLock">M6,11 L18,11 A1,1 0 0 1 19,12 L19,20 A1,1 0 0 1 18,21 L6,21 A1,1 0 0 1 5,20 L5,12 A1,1 0 0 1 6,11 Z M8,11 L8,7.5 A4,4 0 0 1 16,7.5 L16,11</Geometry>
+  <Geometry x:Key="IconFile">M14,2.5 L6.5,2.5 A2,2 0 0 0 4.5,4.5 L4.5,19.5 A2,2 0 0 0 6.5,21.5 L17.5,21.5 A2,2 0 0 0 19.5,19.5 L19.5,8 Z M14,2.5 L14,8 L19.5,8 M12,12 L12,18 M9,15 L15,15</Geometry>
+  <Geometry x:Key="IconChevronRight">M9,6 L15,12 L9,18</Geometry>
+  <Geometry x:Key="IconAlertTriangle">M10.3,3.9 L1.9,18 A2,2 0 0 0 3.6,21 L20.4,21 A2,2 0 0 0 22.1,18 L13.7,3.9 A2,2 0 0 0 10.3,3.9 Z M12,9 L12,13 M12,17 L12.01,17</Geometry>
+  <Geometry x:Key="IconCircleX">M12,22 A10,10 0 1 0 12,2 A10,10 0 1 0 12,22 M15,9 L9,15 M9,9 L15,15</Geometry>
+  <Geometry x:Key="IconInfo">M12,22 A10,10 0 1 0 12,2 A10,10 0 1 0 12,22 M12,16 L12,12 M12,8 L12.01,8</Geometry>
+  <Geometry x:Key="IconMemory">M6,19 L6,5 A1,1 0 0 1 7,4 L17,4 A1,1 0 0 1 18,5 L18,19 A1,1 0 0 1 17,20 L7,20 A1,1 0 0 1 6,19 Z M9,8 L15,8 M9,12 L15,12 M9,16 L12,16 M3,8 L6,8 M3,16 L6,16 M18,8 L21,8 M18,16 L21,16</Geometry>
+  <Geometry x:Key="IconRotateCcw">M3,12 A9,9 0 1 0 6,5.3 L3,8 M3,3 L3,8 L8,8</Geometry>
 </ResourceDictionary>

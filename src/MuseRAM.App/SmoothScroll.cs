@@ -1,0 +1,142 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace MuseRAM.App;
+
+/// <summary>
+/// Mouse-wheel scrolling that glides instead of jumping. Each wheel notch moves a target; every
+/// rendered frame closes a fixed share of the remaining distance (exponential smoothing), so
+/// quick successive notches accumulate into one continuous motion with no restart jolt, in
+/// either direction. Applies to ScrollViewers that scroll in pixels; the innermost viewer that
+/// can still move takes the wheel, like native scrolling.
+/// </summary>
+public static class SmoothScroll
+{
+    /// <summary>Time constant of the glide: about 95% of the way after three of these.</summary>
+    private const double SmoothingMilliseconds = 75;
+
+    private static readonly Dictionary<ScrollViewer, Glide> Active = new();
+    private static bool _installed;
+    private static bool _hooked;
+    private static DateTime _lastWheel = DateTime.MinValue;
+    private static TimeSpan _lastFrame;
+
+    /// <summary>
+    /// True while a wheel scroll is still settling. Rows slide under a still cursor then, and
+    /// opening a tooltip for each one (a new popup window every time) makes scrolling stutter.
+    /// </summary>
+    public static bool IsScrolling => Active.Count > 0 || DateTime.UtcNow - _lastWheel < TimeSpan.FromMilliseconds(250);
+
+    public static void Install()
+    {
+        if (_installed) return;
+        _installed = true;
+        EventManager.RegisterClassHandler(typeof(ScrollViewer), UIElement.PreviewMouseWheelEvent,
+            new MouseWheelEventHandler(OnPreviewMouseWheel));
+        // Grabbing the scroll bar or clicking stops a glide so the two never fight.
+        EventManager.RegisterClassHandler(typeof(ScrollViewer), UIElement.PreviewMouseDownEvent,
+            new MouseButtonEventHandler((sender, _) => Active.Remove((ScrollViewer)sender)));
+    }
+
+    /// <summary>Pixels moved per wheel notch (Windows "lines per notch" × a comfortable line height).</summary>
+    public static double StepPerNotch => Math.Max(1, SystemParameters.WheelScrollLines) * 20;
+
+    /// <summary>Where a wheel turn should take the viewer. Exposed for tests.</summary>
+    public static double NextTarget(double from, int wheelDelta, double scrollableHeight) =>
+        Math.Clamp(from - wheelDelta / 120d * StepPerNotch, 0, Math.Max(0, scrollableHeight));
+
+    /// <summary>Share of the remaining distance covered in a frame of <paramref name="milliseconds"/>. Exposed for tests.</summary>
+    public static double FrameShare(double milliseconds) =>
+        1 - Math.Exp(-Math.Max(0, milliseconds) / SmoothingMilliseconds);
+
+    private static void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (e.Handled || sender is not ScrollViewer viewer) return;
+        if (!MotionPolicy.Current.IsEnabled || Keyboard.Modifiers != ModifierKeys.None) return;
+        // Tunnelling reaches outer viewers first; let the innermost one that can move handle it.
+        if (!ReferenceEquals(InnermostScrollable(e.OriginalSource as DependencyObject, e.Delta), viewer)) return;
+        if (ScrollsByItem(viewer)) return;
+
+        _lastWheel = DateTime.UtcNow;
+        e.Handled = true;
+        var from = Active.TryGetValue(viewer, out var glide) ? glide.Target : viewer.VerticalOffset;
+        var next = NextTarget(from, e.Delta, viewer.ScrollableHeight);
+        if (Math.Abs(next - viewer.VerticalOffset) < 0.5) return;
+        if (glide is null)
+        {
+            glide = new Glide { Position = viewer.VerticalOffset };
+            Active[viewer] = glide;
+        }
+        glide.Target = next;
+        if (_hooked) return;
+        _hooked = true;
+        _lastFrame = TimeSpan.Zero;
+        CompositionTarget.Rendering += OnRendering;
+    }
+
+    private static void OnRendering(object? sender, EventArgs e)
+    {
+        var now = e is RenderingEventArgs rendering ? rendering.RenderingTime : TimeSpan.Zero;
+        var elapsed = _lastFrame == TimeSpan.Zero ? 16 : (now - _lastFrame).TotalMilliseconds;
+        if (elapsed <= 0) return; // The same frame reported twice.
+        _lastFrame = now;
+        var share = FrameShare(Math.Min(elapsed, 50));
+        foreach (var (viewer, glide) in Active.ToArray())
+        {
+            // Someone else moved it (scroll bar, keyboard, code): hand control back.
+            if (Math.Abs(viewer.VerticalOffset - glide.Position) > 2 || !viewer.IsVisible)
+            {
+                Active.Remove(viewer);
+                continue;
+            }
+            var target = Math.Min(glide.Target, viewer.ScrollableHeight);
+            var remaining = target - glide.Position;
+            glide.Position = Math.Abs(remaining) < 0.5 ? target : glide.Position + remaining * share;
+            viewer.ScrollToVerticalOffset(glide.Position);
+            if (glide.Position == target) Active.Remove(viewer);
+        }
+        if (Active.Count > 0) return;
+        CompositionTarget.Rendering -= OnRendering;
+        _hooked = false;
+    }
+
+    private static ScrollViewer? InnermostScrollable(DependencyObject? source, int delta)
+    {
+        for (var current = source; current is not null; current = Parent(current))
+        {
+            if (current is not ScrollViewer viewer) continue;
+            // A horizontal-only strip (e.g. the stable-anchor summary) owns the wheel itself.
+            if (viewer.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled && viewer.ScrollableWidth > 0) return viewer;
+            if (viewer.ScrollableHeight <= 0) continue;
+            var position = Active.TryGetValue(viewer, out var glide) ? glide.Target : viewer.VerticalOffset;
+            var canMove = delta > 0 ? position > 0 : position < viewer.ScrollableHeight;
+            if (canMove) return viewer;
+        }
+        return null;
+    }
+
+    private static DependencyObject? Parent(DependencyObject current) =>
+        current is Visual or System.Windows.Media.Media3D.Visual3D
+            ? VisualTreeHelper.GetParent(current)
+            : LogicalTreeHelper.GetParent(current);
+
+    /// <summary>
+    /// Item-based lists report offsets in rows; leave those to WPF. The unit belongs to the list
+    /// that owns this ScrollViewer (its templated parent), not to inner panels such as a
+    /// DataGrid's column header row, which always uses item units.
+    /// </summary>
+    private static bool ScrollsByItem(ScrollViewer viewer)
+    {
+        if (!viewer.CanContentScroll) return false;
+        if (viewer.TemplatedParent is not ItemsControl owner) return true;
+        return VirtualizingPanel.GetScrollUnit(owner) == ScrollUnit.Item;
+    }
+
+    private sealed class Glide
+    {
+        public double Position { get; set; }
+        public double Target { get; set; }
+    }
+}
