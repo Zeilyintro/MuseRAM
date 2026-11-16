@@ -17,6 +17,16 @@ internal static class NativeMethods
     internal const int WsExToolWindow = 0x00000080;
     internal const int WsExLayered = 0x00080000;
     internal const uint LwaAlpha = 0x00000002;
+    internal const uint GwOwner = 4;
+
+    [DllImport("user32.dll")]
+    internal static extern IntPtr GetWindow(IntPtr window, uint command);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowTextLengthW", SetLastError = true)]
+    internal static extern int GetWindowTextLength(IntPtr window);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowTextW", CharSet = CharSet.Unicode, SetLastError = true)]
+    internal static extern int GetWindowText(IntPtr window, StringBuilder text, int maxCount);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     internal static extern IntPtr OpenProcess(uint access, bool inheritHandle, int processId);

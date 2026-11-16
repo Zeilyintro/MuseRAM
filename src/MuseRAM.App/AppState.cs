@@ -54,7 +54,16 @@ public sealed class AppState : INotifyPropertyChanged
     public double TotalPhysicalBytes { get => _totalPhysicalBytes; set => Set(ref _totalPhysicalBytes, value); }
     public double UsedPhysicalBytes { get => _usedPhysicalBytes; set => Set(ref _usedPhysicalBytes, value); }
     /// <summary>Working set of the current optimization candidates, i.e. memory MuseRAM can act on.</summary>
-    public double ProcessableBytes { get => _processableBytes; set => Set(ref _processableBytes, value); }
+    public double ProcessableBytes
+    {
+        get => _processableBytes;
+        set
+        {
+            Set(ref _processableBytes, value);
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasProcessableMemory)));
+        }
+    }
+    public bool HasProcessableMemory => _processableBytes > 0;
     public string CommittedMemorySummary { get => _committedMemorySummary; set => Set(ref _committedMemorySummary, value); }
     public string MemoryChange { get => _memoryChange; set => Set(ref _memoryChange, value); }
     public string RecentTrim { get => _recentTrim; set => Set(ref _recentTrim, value); }

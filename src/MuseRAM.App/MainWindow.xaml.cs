@@ -239,6 +239,7 @@ public partial class MainWindow : Window
         _monitorTimer.Tick += async (_, _) =>
         {
             if (!_state.IsBusy) await RefreshSnapshotAsync();
+            CollectAfterHiddenSample();
         };
         _memoryTimer.Tick += (_, _) => RefreshMemoryMetrics();
         _actionCountdownTimer.Tick += (_, _) => UpdateActionCountdowns();
@@ -249,6 +250,12 @@ public partial class MainWindow : Window
         InitializeNavigationChrome();
         InitializeTrayFlyout();
         InitializeCustomTitleBar();
+        InitializeSelfTrim();
+        ProtectionPage.IsVisibleChanged += (_, _) =>
+        {
+            if (ProtectionPage.IsVisible && _protectedListStale) RefreshProtectedList();
+        };
+        BenefitLearningList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(BenefitLearningList_OnScrollChanged));
         SelectCandidateFilter("All");
         RefreshSpinnerActivity();
     }
@@ -8875,6 +8882,20 @@ public partial class MainWindow : Window
     private void StableAnchorSummaryScroller_OnUnloaded(object sender, RoutedEventArgs e) =>
         StopStableAnchorSummaryAutoScroll(sender as ScrollViewer);
 
+    // The learning list recycles row containers: a scroller handed to another app must not keep
+    // the previous row's auto-scroll (or its offset).
+    private void StableAnchorSummaryScroller_OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e) =>
+        StopStableAnchorSummaryAutoScroll(sender as ScrollViewer);
+
+    private void BenefitLearningList_OnScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        if (e.VerticalChange == 0 || !StableAnchorPopup.IsOpen) return;
+        // The editor's row went off screen and its container now shows another app.
+        if (StableAnchorPopup.PlacementTarget is FrameworkElement { Tag: var tag } &&
+            !ReferenceEquals(tag, _editingStableAnchorRow))
+            StableAnchorPopup.IsOpen = false;
+    }
+
     private static void StopStableAnchorSummaryAutoScroll(ScrollViewer? scrollViewer)
     {
         if (scrollViewer is null) return;
@@ -8915,7 +8936,8 @@ public partial class MainWindow : Window
         private void OnTick(object? sender, EventArgs e)
         {
             var maximum = _scrollViewer.ScrollableWidth;
-            if (maximum <= 0.5d)
+            // Hidden (window in the tray, page switched): MouseLeave/Unloaded may never come.
+            if (maximum <= 0.5d || !_scrollViewer.IsVisible)
             {
                 _timer.Stop();
                 return;
@@ -8961,7 +8983,8 @@ public partial class MainWindow : Window
         if (_state.IsBusy || sender is not Button { Tag: BenefitLearningRow row } button ||
             !row.CanConfigureAnchor || string.IsNullOrWhiteSpace(row.ScopeKey)) return;
         var open = !ReferenceEquals(StableAnchorPopup.PlacementTarget, button) ||
-                   !StableAnchorPopup.IsOpen;
+                   !StableAnchorPopup.IsOpen ||
+                   !ReferenceEquals(_editingStableAnchorRow, row); // recycled container, other app
         CloseManagedPopups(StableAnchorPopup);
         if (open) OpenStableAnchorEditor(button, row);
         else StableAnchorPopup.IsOpen = false;
@@ -10884,9 +10907,21 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool _protectedListStale = true;
+
     private void RefreshProtectedList()
     {
+        // UI-only list whose sizes change on every sample. Rebuilding it while nobody can see it
+        // (window in the tray, other page) re-templates every group each 3 s and, with an
+        // accessibility client attached, re-syncs the whole automation tree: measured ~8% of a
+        // core and a working set stuck at 70-100 MB while hidden. Refresh when the page shows.
+        if (!ProtectionPage.IsVisible)
+        {
+            _protectedListStale = true;
+            return;
+        }
         if (_openApplicationRulePopups.Count > 0 || ExpansionMotion.IsAnyAnimationActive) return;
+        _protectedListStale = false;
         var expandedKeys = _state.ProtectedApplications
             .Where(group => group.IsExpanded)
             .Select(group => group.Key)

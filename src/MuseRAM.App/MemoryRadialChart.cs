@@ -67,6 +67,42 @@ public sealed class MemoryRadialChart : HoverChart
     }
 
     /// <summary>Maps a point to a segment, or -1 when it is not on the ring.</summary>
+    /// <summary>Smallest arc (radians) a non-empty part is drawn with, so a few hundred MB never vanish.</summary>
+    public const double MinimumSweep = 0.05;
+
+    /// <summary>Gap between parts in radians, enough room for the round caps.</summary>
+    public static double Gap(double radius, double thickness) => (thickness + 4) / radius;
+
+    /// <summary>
+    /// Where the processable and the other-used parts end, in radians from the ring's left end.
+    /// Proportional, except that any non-empty part keeps at least <see cref="MinimumSweep"/>
+    /// beside its gaps; otherwise a small part is swallowed by the gap and disappears.
+    /// </summary>
+    public static (double ProcessableEnd, double UsedEnd) Boundaries(double processable, double used, double gap)
+    {
+        var hasProcessable = processable > 0;
+        var hasOther = used - processable > 1e-9;
+        var hasAvailable = used < 1 - 1e-9;
+        var processableEnd = processable * Math.PI;
+        var usedEnd = used * Math.PI;
+        if (hasProcessable) processableEnd = Math.Max(processableEnd, MinimumSweep + gap / 2);
+        var otherStart = hasProcessable ? processableEnd + gap / 2 : 0;
+        if (hasOther) usedEnd = Math.Max(usedEnd, otherStart + MinimumSweep + (hasAvailable ? gap / 2 : 0));
+        else usedEnd = processableEnd;
+        if (hasAvailable)
+        {
+            var limit = Math.PI - gap / 2 - MinimumSweep;
+            if (usedEnd > limit)
+            {
+                var shift = usedEnd - limit;
+                usedEnd = limit;
+                if (hasOther && hasProcessable) processableEnd = Math.Max(MinimumSweep + gap / 2, processableEnd - shift);
+                else if (!hasOther) processableEnd = usedEnd;
+            }
+        }
+        return (Math.Min(processableEnd, usedEnd), usedEnd);
+    }
+
     public static int SegmentAt(Point point, Point center, double radius, double thickness, double processable, double used)
     {
         var dx = point.X - center.X;
@@ -75,8 +111,12 @@ public sealed class MemoryRadialChart : HoverChart
         var slack = thickness / 2 + 6;
         if (distance < radius - slack || distance > radius + slack || dy < -thickness / 2) return -1;
         var angle = Math.Atan2(Math.Max(0, dy), dx); // 0 (right) .. PI (left)
-        var fraction = 1 - angle / Math.PI;
-        return fraction < processable ? ProcessableSegment : fraction < used ? OtherUsedSegment : AvailableSegment;
+        var fromLeft = Math.PI - angle;
+        // Same boundaries as drawn, so even a minimum-length part can be hovered.
+        var (processableEnd, usedEnd) = Boundaries(processable, used, Gap(radius, thickness));
+        return processable > 0 && fromLeft < processableEnd ? ProcessableSegment
+            : fromLeft < usedEnd ? OtherUsedSegment
+            : AvailableSegment;
     }
 
     protected override void OnRender(DrawingContext drawingContext)
@@ -91,18 +131,19 @@ public sealed class MemoryRadialChart : HoverChart
         // Transparent hit area so hovering anywhere in the chart is tracked.
         drawingContext.DrawRectangle(System.Windows.Media.Brushes.Transparent, null, new Rect(RenderSize));
 
-        var gap = (thickness + 4) / radius; // radians between segments, room for round caps
+        var gap = Gap(radius, thickness);
+        var (processableEnd, usedEnd) = Boundaries(processable, used, gap);
         var segments = new[]
         {
-            (Start: 0d, End: processable, Brush: PrimaryBrush),
-            (Start: processable, End: used, Brush: SecondaryBrush),
-            (Start: used, End: 1d, Brush: TrackBrush)
+            (Start: 0d, End: processableEnd, Brush: PrimaryBrush),
+            (Start: processableEnd, End: usedEnd, Brush: SecondaryBrush),
+            (Start: usedEnd, End: Math.PI, Brush: TrackBrush)
         };
         for (var index = 0; index < segments.Length; index++)
         {
             var (start, end, brush) = segments[index];
-            var startAngle = start * Math.PI + (index > 0 && start > 0 ? gap / 2 : 0);
-            var endAngle = end * Math.PI - (index < segments.Length - 1 && end < 1 ? gap / 2 : 0);
+            var startAngle = start + (index > 0 && start > 0 ? gap / 2 : 0);
+            var endAngle = end - (index < segments.Length - 1 && end < Math.PI ? gap / 2 : 0);
             if (endAngle - startAngle < 0.001) continue;
             var lifted = hover == index;
             var dimmed = hover >= 0 && !lifted;

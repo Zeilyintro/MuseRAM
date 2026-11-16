@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -10,6 +10,11 @@ public sealed class ProcessSampler
     private readonly Dictionary<int, IoSample> _ioSamples = new();
     private readonly Dictionary<int, DateTimeOffset> _lastForegroundTimes = new();
     private readonly Dictionary<int, ProcessIdentity> _processIdentities = new();
+    private readonly SystemProcessQuery _systemProcesses = new();
+    private readonly List<SystemProcessQuery.Entry> _entries = new();
+    private readonly HashSet<int> _listedIds = new();
+    private readonly Dictionary<int, CachedText> _names = new();
+    private readonly Dictionary<int, CachedText> _paths = new();
     public ProcessCaptureDiagnostics LastCaptureDiagnostics { get; private set; }
 
     public IReadOnlyList<ProcessSnapshot> Capture(
@@ -20,17 +25,20 @@ public sealed class ProcessSampler
         var sampledAt = DateTimeOffset.UtcNow;
         var sampledTimestamp = Stopwatch.GetTimestamp();
         var foregroundId = GetForegroundProcessId();
+        // One system call for every process: names, parents, start and CPU times, working sets
+        // and I/O counters. Replaces Process.GetProcesses, the Toolhelp parent snapshot and the
+        // per-process OpenProcess calls for start time, CPU and I/O.
         var relationshipStarted = Stopwatch.GetTimestamp();
-        var relationshipSnapshotSucceeded = ProcessRelationshipSnapshot.TryCapture(out var capturedParentIds);
-        var parentIds = ProcessRelationshipSnapshot.RequireReliable(
-            relationshipSnapshotSucceeded,
-            capturedParentIds);
+        if (!_systemProcesses.TryQuery(_entries))
+            throw new InvalidOperationException("Unable to capture the system process list.");
         var relationshipDuration = Stopwatch.GetElapsedTime(relationshipStarted);
         var windowStarted = Stopwatch.GetTimestamp();
-        var windowStates = CaptureWindowStates();
+        var windowStates = CaptureWindowStates(out var mainWindows);
         var windowDuration = Stopwatch.GetElapsedTime(windowStarted);
         var seenIds = new HashSet<int>();
-        var snapshots = new List<ProcessSnapshot>();
+        _listedIds.Clear();
+        var currentProcessId = Environment.ProcessId;
+        var snapshots = new List<ProcessSnapshot>(_entries.Count);
         var processLoopStarted = Stopwatch.GetTimestamp();
         var pathDuration = TimeSpan.Zero;
         var cpuDuration = TimeSpan.Zero;
@@ -40,26 +48,28 @@ public sealed class ProcessSampler
         var mainModuleFallbackCount = 0;
         var pathFailureCount = 0;
 
-        foreach (var process in Process.GetProcesses())
+        foreach (var entry in _entries)
         {
-            using (process)
             {
                 try
                 {
-                    if (process.Id == Environment.ProcessId)
+                    var processId = entry.ProcessId;
+                    if (processId == currentProcessId)
                     {
                         continue;
                     }
-                    var name = process.ProcessName;
+                    _listedIds.Add(processId);
+                    var startTimeFileTimeUtc = entry.StartTimeFileTimeUtc;
+                    var name = CachedName(entry, startTimeFileTimeUtc);
                     if (SystemProcessPolicy.IsAlwaysExcluded(name, null)) continue;
                     var pathStarted = Stopwatch.GetTimestamp();
-                    var path = TryGetPath(process, out var usedMainModuleFallback);
+                    var path = CachedPath(processId, startTimeFileTimeUtc, out var usedMainModuleFallback);
                     var currentPathDuration = Stopwatch.GetElapsedTime(pathStarted);
                     pathDuration += currentPathDuration;
                     if (currentPathDuration > slowestPathDuration)
                     {
                         slowestPathDuration = currentPathDuration;
-                        slowestPathProcessId = process.Id;
+                        slowestPathProcessId = processId;
                     }
                     if (usedMainModuleFallback) mainModuleFallbackCount++;
                     if (string.IsNullOrWhiteSpace(path)) pathFailureCount++;
@@ -67,34 +77,33 @@ public sealed class ProcessSampler
                     {
                         continue;
                     }
-                    seenIds.Add(process.Id);
-                    var startTimeFileTimeUtc = TryGetStartTimeFileTimeUtc(process);
+                    seenIds.Add(processId);
                     ObserveProcessIdentity(
-                        process.Id,
+                        processId,
                         startTimeFileTimeUtc,
                         name,
                         path);
 
                     var cpuStarted = Stopwatch.GetTimestamp();
-                    var cpu = SampleCpu(process, sampledTimestamp);
+                    var cpu = SampleCpu(processId, sampledTimestamp, entry.TotalProcessorTime);
                     cpuDuration += Stopwatch.GetElapsedTime(cpuStarted);
                     var ioStarted = Stopwatch.GetTimestamp();
-                    var io = SampleIo(process.Id, sampledTimestamp);
+                    var io = SampleIo(processId, sampledTimestamp, entry.ReadTransferCount, entry.WriteTransferCount);
                     ioDuration += Stopwatch.GetElapsedTime(ioStarted);
                     var reliable = cpu.IsReliable && io.IsReliable;
-                    var isForeground = foregroundId == process.Id;
-                    var windowState = windowStates.GetValueOrDefault(process.Id);
+                    var isForeground = foregroundId == processId;
+                    var windowState = windowStates.GetValueOrDefault(processId);
                     if (isForeground ||
-                        (windowState.HasVisibleWindow && !_lastForegroundTimes.ContainsKey(process.Id)))
+                        (windowState.HasVisibleWindow && !_lastForegroundTimes.ContainsKey(processId)))
                     {
-                        _lastForegroundTimes[process.Id] = sampledAt;
+                        _lastForegroundTimes[processId] = sampledAt;
                     }
-                    var lastForegroundAt = _lastForegroundTimes.TryGetValue(process.Id, out var trackedForegroundAt)
+                    var lastForegroundAt = _lastForegroundTimes.TryGetValue(processId, out var trackedForegroundAt)
                         ? trackedForegroundAt
                         : (DateTimeOffset?)null;
-                    var workingSet = SafeValue(() => process.WorkingSet64);
+                    var workingSet = entry.WorkingSetBytes;
                     var wasRecentlyTrimmed = ProcessTrimHistoryPolicy.IsRecentlyTrimmed(
-                        process.Id,
+                        processId,
                         startTimeFileTimeUtc,
                         lastTrimTimes,
                         lastTrimProcessStartTimes,
@@ -108,10 +117,10 @@ public sealed class ProcessSampler
                         wasRecentlyTrimmed);
 
                     snapshots.Add(new ProcessSnapshot(
-                        process.Id,
+                        processId,
                         name,
                         path,
-                        parentIds.GetValueOrDefault(process.Id),
+                        entry.ParentProcessId,
                         workingSet,
                         cpu.Value,
                         io.Value,
@@ -120,7 +129,7 @@ public sealed class ProcessSampler
                         reliable,
                         idleScore,
                         startTimeFileTimeUtc,
-                        windowState.HasVisibleWindow ? TryGetMainWindowTitle(process) : null,
+                        windowState.HasVisibleWindow ? ReadWindowTitle(mainWindows.GetValueOrDefault(processId)) : null,
                         windowState.HasMinimizedWindow,
                         lastForegroundAt)
                     {
@@ -142,6 +151,7 @@ public sealed class ProcessSampler
 
         var processLoopDuration = Stopwatch.GetElapsedTime(processLoopStarted);
         RemoveStaleSamples(seenIds);
+        RemoveStaleNamesAndPaths(_listedIds);
         var totalDuration = Stopwatch.GetElapsedTime(captureStarted);
         var measuredDuration = relationshipDuration + windowDuration + pathDuration + cpuDuration + ioDuration;
         LastCaptureDiagnostics = new ProcessCaptureDiagnostics(
@@ -160,8 +170,59 @@ public sealed class ProcessSampler
         return snapshots.OrderByDescending(snapshot => snapshot.WorkingSetBytes).ToArray();
     }
 
-    private SampleValue SampleCpu(Process process, long sampledTimestamp) =>
-        SampleCpu(process.Id, sampledTimestamp, () => process.TotalProcessorTime);
+    /// <summary>Names and paths cannot change for a running process; reuse them until the PID is reused.</summary>
+    private string CachedName(in SystemProcessQuery.Entry entry, long? startTimeFileTimeUtc)
+    {
+        if (startTimeFileTimeUtc.HasValue &&
+            _names.TryGetValue(entry.ProcessId, out var cached) &&
+            cached.StartTimeFileTimeUtc == startTimeFileTimeUtc.Value)
+            return cached.Value;
+        var name = _systemProcesses.ReadName(entry);
+        if (startTimeFileTimeUtc.HasValue) _names[entry.ProcessId] = new(startTimeFileTimeUtc.Value, name);
+        else _names.Remove(entry.ProcessId);
+        return name;
+    }
+
+    private string? CachedPath(int processId, long? startTimeFileTimeUtc, out bool usedMainModuleFallback)
+    {
+        usedMainModuleFallback = false;
+        if (startTimeFileTimeUtc.HasValue &&
+            _paths.TryGetValue(processId, out var cached) &&
+            cached.StartTimeFileTimeUtc == startTimeFileTimeUtc.Value)
+            return cached.Value;
+        var path = TryGetPath(processId, out usedMainModuleFallback);
+        // Failures are retried on the next capture, as before.
+        if (startTimeFileTimeUtc.HasValue && !string.IsNullOrWhiteSpace(path))
+            _paths[processId] = new(startTimeFileTimeUtc.Value, path);
+        else _paths.Remove(processId);
+        return path;
+    }
+
+    private void RemoveStaleNamesAndPaths(HashSet<int> listedIds)
+    {
+        foreach (var id in _names.Keys.Where(id => !listedIds.Contains(id)).ToArray()) _names.Remove(id);
+        foreach (var id in _paths.Keys.Where(id => !listedIds.Contains(id)).ToArray()) _paths.Remove(id);
+    }
+
+    private SampleValue SampleCpu(int processId, long sampledTimestamp, TimeSpan totalProcessorTime)
+    {
+        if (!_cpuSamples.TryGetValue(processId, out var previous))
+        {
+            _cpuSamples[processId] = new CpuSample(totalProcessorTime, sampledTimestamp);
+            return new SampleValue(0, false);
+        }
+
+        var elapsed = Stopwatch.GetElapsedTime(previous.SampledTimestamp, sampledTimestamp);
+        _cpuSamples[processId] = new CpuSample(totalProcessorTime, sampledTimestamp);
+        if (elapsed <= TimeSpan.FromMilliseconds(100) || totalProcessorTime < previous.TotalProcessorTime)
+        {
+            return new SampleValue(0, false);
+        }
+
+        var value = (totalProcessorTime - previous.TotalProcessorTime).TotalMilliseconds /
+            (elapsed.TotalMilliseconds * Environment.ProcessorCount) * 100;
+        return new SampleValue(Math.Clamp(value, 0, 100), true);
+    }
 
     internal SampleValue SampleCpu(
         int processId,
@@ -172,23 +233,7 @@ public sealed class ProcessSampler
         {
             return new SampleValue(0, false);
         }
-
-        if (!_cpuSamples.TryGetValue(processId, out var previous))
-        {
-            _cpuSamples[processId] = new CpuSample(total, sampledTimestamp);
-            return new SampleValue(0, false);
-        }
-
-        var elapsed = Stopwatch.GetElapsedTime(previous.SampledTimestamp, sampledTimestamp);
-        _cpuSamples[processId] = new CpuSample(total, sampledTimestamp);
-        if (elapsed <= TimeSpan.FromMilliseconds(100) || total < previous.TotalProcessorTime)
-        {
-            return new SampleValue(0, false);
-        }
-
-        var value = (total - previous.TotalProcessorTime).TotalMilliseconds /
-            (elapsed.TotalMilliseconds * Environment.ProcessorCount) * 100;
-        return new SampleValue(Math.Clamp(value, 0, 100), true);
+        return SampleCpu(processId, sampledTimestamp, total);
     }
 
     internal void ObserveProcessIdentity(
@@ -206,32 +251,6 @@ public sealed class ProcessSampler
             _lastForegroundTimes.Remove(processId);
         }
         _processIdentities[processId] = current;
-    }
-
-    private IoActivitySample SampleIo(int processId, long sampledTimestamp)
-    {
-        var handle = NativeMethods.OpenProcess(NativeMethods.ProcessQueryLimitedInformation, false, processId);
-        if (handle == IntPtr.Zero)
-        {
-            return IoActivitySample.Unreliable;
-        }
-
-        try
-        {
-            if (!NativeMethods.GetProcessIoCounters(handle, out var counters))
-            {
-                return IoActivitySample.Unreliable;
-            }
-            return SampleIo(
-                processId,
-                sampledTimestamp,
-                counters.ReadTransferCount,
-                counters.WriteTransferCount);
-        }
-        finally
-        {
-            NativeMethods.CloseHandle(handle);
-        }
     }
 
     internal IoActivitySample SampleIo(
@@ -289,14 +308,23 @@ public sealed class ProcessSampler
         return processId <= int.MaxValue ? (int)processId : null;
     }
 
-    private static IReadOnlyDictionary<int, ProcessWindowState> CaptureWindowStates()
+    private static IReadOnlyDictionary<int, ProcessWindowState> CaptureWindowStates(
+        out Dictionary<int, IntPtr> mainWindows)
     {
         var result = new Dictionary<int, ProcessWindowState>();
+        var firstMainWindows = new Dictionary<int, IntPtr>();
+        mainWindows = firstMainWindows;
         using var virtualDesktopQuery = VirtualDesktopWindowQuery.TryCreate();
         var captureSucceeded = NativeMethods.EnumWindows((window, _parameter) =>
         {
             var isVisible = NativeMethods.IsWindowVisible(window);
             if (!isVisible) return true;
+            // Process.MainWindowHandle rule: the first visible, unowned top-level window in
+            // EnumWindows order. Collected here instead of one EnumWindows per titled process.
+            if (NativeMethods.GetWindow(window, NativeMethods.GwOwner) == IntPtr.Zero &&
+                NativeMethods.GetWindowThreadProcessId(window, out var mainOwnerId) != 0 &&
+                mainOwnerId <= int.MaxValue)
+                firstMainWindows.TryAdd((int)mainOwnerId, window);
             var isOnCurrentVirtualDesktop =
                 virtualDesktopQuery?.IsOnCurrentDesktopOrUnknown(window) ?? true;
             var extendedStyle = NativeMethods.GetWindowLong(window, NativeMethods.GwlExStyle);
@@ -339,14 +367,15 @@ public sealed class ProcessSampler
         return ProcessWindowPolicy.RequireReliableCapture(captureSucceeded, result);
     }
 
-    private static string? TryGetPath(Process process, out bool usedMainModuleFallback)
+    private static string? TryGetPath(int processId, out bool usedMainModuleFallback)
     {
         var fallbackUsed = false;
         try
         {
-            var path = ResolveProcessPath(process.Id, () =>
+            var path = ResolveProcessPath(processId, () =>
             {
                 fallbackUsed = true;
+                using var process = Process.GetProcessById(processId);
                 return process.MainModule?.FileName;
             });
             usedMainModuleFallback = fallbackUsed;
@@ -393,17 +422,17 @@ public sealed class ProcessSampler
         catch { return null; }
     }
 
-    private static long? TryGetStartTimeFileTimeUtc(Process process)
+    /// <summary>Process.MainWindowTitle for the window found during enumeration; null when empty.</summary>
+    private static string? ReadWindowTitle(IntPtr window)
     {
-        try { return process.StartTime.ToUniversalTime().ToFileTimeUtc(); }
-        catch { return null; }
-    }
-
-    private static string? TryGetMainWindowTitle(Process process)
-    {
+        if (window == IntPtr.Zero) return null;
         try
         {
-            var title = process.MainWindowTitle;
+            var length = NativeMethods.GetWindowTextLength(window);
+            if (length <= 0) return null;
+            var text = new StringBuilder(length + 1);
+            NativeMethods.GetWindowText(window, text, text.Capacity);
+            var title = text.ToString();
             return string.IsNullOrWhiteSpace(title) ? null : title;
         }
         catch
@@ -418,12 +447,6 @@ public sealed class ProcessSampler
         foreach (var id in _ioSamples.Keys.Where(id => !seenIds.Contains(id)).ToArray()) _ioSamples.Remove(id);
         foreach (var id in _lastForegroundTimes.Keys.Where(id => !seenIds.Contains(id)).ToArray()) _lastForegroundTimes.Remove(id);
         foreach (var id in _processIdentities.Keys.Where(id => !seenIds.Contains(id)).ToArray()) _processIdentities.Remove(id);
-    }
-
-    private static T SafeValue<T>(Func<T> getValue)
-    {
-        try { return getValue(); }
-        catch { return default!; }
     }
 
     private static bool TryGetValue<T>(Func<T> getValue, out T value)
@@ -441,6 +464,7 @@ public sealed class ProcessSampler
     }
 
     private readonly record struct CpuSample(TimeSpan TotalProcessorTime, long SampledTimestamp);
+    private readonly record struct CachedText(long StartTimeFileTimeUtc, string Value);
     private readonly record struct IoSample(
         ulong ReadTransferCount,
         ulong WriteTransferCount,
@@ -537,6 +561,7 @@ public static class ProcessTrimHistoryPolicy
          currentStartTimeFileTimeUtc.Value != recordedStartTimeFileTimeUtc);
 }
 
+// Used by the pre-trim safety re-check (MemoryServices), not by every capture.
 internal static class ProcessRelationshipSnapshot
 {
     internal static IReadOnlyDictionary<int, int?> RequireReliable(

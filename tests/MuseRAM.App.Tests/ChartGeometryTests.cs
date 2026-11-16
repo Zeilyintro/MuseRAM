@@ -36,4 +36,24 @@ public sealed class ChartGeometryTests
     {
         Assert.Equal(expected, MemoryHistoryChart.SampleAt(x, 200, count));
     }
+
+    [Theory]
+    [InlineData(0.01, 0.42)]   // ~160 MB of 15.8 GB: smaller than the gap, must still show
+    [InlineData(0.0005, 0.42)]
+    [InlineData(0.3, 0.6)]
+    public void SmallPartsKeepAVisibleArc(double processable, double used)
+    {
+        var gap = MemoryRadialChart.Gap(150, 22);
+        var (processableEnd, usedEnd) = MemoryRadialChart.Boundaries(processable, used, gap);
+        Assert.True(processableEnd - gap / 2 >= MemoryRadialChart.MinimumSweep - 1e-9);
+        Assert.True(usedEnd - gap / 2 - (processableEnd + gap / 2) >= MemoryRadialChart.MinimumSweep - 1e-9);
+        Assert.True(Math.PI - usedEnd - gap / 2 >= MemoryRadialChart.MinimumSweep - 1e-9);
+    }
+
+    [Fact]
+    public void EmptyProcessableLeavesNoArc()
+    {
+        var (processableEnd, _) = MemoryRadialChart.Boundaries(0, 0.42, MemoryRadialChart.Gap(150, 22));
+        Assert.Equal(0, processableEnd);
+    }
 }

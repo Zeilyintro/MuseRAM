@@ -813,6 +813,39 @@ public sealed class MainWindowLayoutContractTests
     }
 
     [Fact]
+    public void BenefitLearningListIsVirtualizedAndRecyclesSafely()
+    {
+        var document = LoadDocument();
+        var code = CodeText();
+        var list = FindNamedElement(document, "BenefitLearningList");
+        Assert.Equal("{Binding BenefitLearningRows}", (string?)list.Attribute("ItemsSource"));
+        Assert.Equal("True", (string?)list.Attribute("VirtualizingPanel.IsVirtualizing"));
+        Assert.Equal("Recycling", (string?)list.Attribute("VirtualizingPanel.VirtualizationMode"));
+        Assert.Equal("Pixel", (string?)list.Attribute("VirtualizingPanel.ScrollUnit"));
+        Assert.Contains(list.Descendants(Presentation + "VirtualizingStackPanel"), _ => true);
+        var scroller = list.Descendants(Presentation + "ScrollViewer").First();
+        Assert.Equal("True", (string?)scroller.Attribute("CanContentScroll"));
+
+        var summaryScroller = FindNamedElement(document, "StableAnchorSummaryScroller");
+        Assert.Equal("StableAnchorSummaryScroller_OnDataContextChanged",
+            (string?)summaryScroller.Attribute("DataContextChanged"));
+        Assert.Contains("!_scrollViewer.IsVisible", code);
+        Assert.Contains("BenefitLearningList_OnScrollChanged", code);
+        Assert.Contains("!ReferenceEquals(_editingStableAnchorRow, row)", code);
+    }
+
+    [Fact]
+    public void ProtectedListIsNotRebuiltWhileItsPageIsHidden()
+    {
+        var code = CodeText();
+        var start = code.IndexOf("private void RefreshProtectedList()", StringComparison.Ordinal);
+        var guard = code.IndexOf("if (!ProtectionPage.IsVisible)", start, StringComparison.Ordinal);
+        var replace = code.IndexOf("ReplaceCollection(_state.ProtectedApplications", start, StringComparison.Ordinal);
+        Assert.True(start >= 0 && guard > start && guard < replace);
+        Assert.Contains("ProtectionPage.IsVisible && _protectedListStale", code);
+    }
+
+    [Fact]
     public void BenefitLearningUsesComparableHorizontalBarsWithoutClaimingATimeSeries()
     {
         var document = LoadDocument();

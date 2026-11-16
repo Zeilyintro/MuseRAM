@@ -190,7 +190,8 @@
                   <StackPanel Grid.Column="2"><TextBlock Text="{DynamicResource BoostNetGain}" Style="{StaticResource CaptionStyle}"/><TextBlock Text="{Binding BoostNetGain}" FontSize="15" FontWeight="SemiBold" Margin="0,3,0,0"/></StackPanel>
                   <StackPanel Grid.Column="3"><TextBlock Text="{DynamicResource CumulativeNetGain}" Style="{StaticResource CaptionStyle}"/><TextBlock Text="{Binding CumulativeNetGain}" FontSize="15" FontWeight="SemiBold" Margin="0,3,0,0"/></StackPanel>
                 </Grid>
-                <TextBlock Grid.Row="3" Text="{Binding SelfOverhead}" TextWrapping="Wrap" Style="{StaticResource CaptionStyle}" />
+                <TextBlock Grid.Row="3" Text="{Binding SelfOverhead}" TextWrapping="Wrap" Style="{StaticResource CaptionStyle}"
+                           ToolTip="{DynamicResource SelfOverheadMemoryTip}" />
                 <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,7,0,0">
                   <TextBlock Text="{DynamicResource LastUpdated}" Style="{StaticResource CaptionStyle}" />
                   <TextBlock Text=": " Style="{StaticResource CaptionStyle}" />
@@ -563,8 +564,20 @@
                                            TextBrush="{DynamicResource TextBrush}"
                                            MutedBrush="{DynamicResource MutedBrush}" />
                   <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,14,0,0">
-                    <Ellipse Width="8" Height="8" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
-                    <TextBlock Text="{DynamicResource ChartProcessable}" Style="{StaticResource CaptionStyle}" FontSize="12" Margin="6,0,14,0" />
+                    <StackPanel Orientation="Horizontal">
+                      <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasProcessableMemory}" Value="False">
+                              <Setter Property="Opacity" Value="0.4" />
+                              <Setter Property="ToolTip" Value="{DynamicResource ChartProcessableNone}" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </StackPanel.Style>
+                      <Ellipse Width="8" Height="8" Fill="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                      <TextBlock Text="{DynamicResource ChartProcessable}" Style="{StaticResource CaptionStyle}" FontSize="12" Margin="6,0,14,0" />
+                    </StackPanel>
                     <Ellipse Width="8" Height="8" Fill="{DynamicResource ChartSecondaryBrush}" VerticalAlignment="Center" />
                     <TextBlock Text="{DynamicResource ChartOtherUsed}" Style="{StaticResource CaptionStyle}" FontSize="12" Margin="6,0,14,0" />
                     <Ellipse Width="8" Height="8" Fill="{DynamicResource NavigationPressedBrush}" VerticalAlignment="Center" />
@@ -982,8 +995,21 @@
                   <TextBlock Grid.Column="4" Text="{DynamicResource ProtectionSuggestionStatus}" Style="{StaticResource AnalysisHeaderTextStyle}" HorizontalAlignment="Stretch" TextAlignment="Center" />
                   <TextBlock Grid.Column="5" Text="{DynamicResource LearningActions}" Style="{StaticResource AnalysisHeaderTextStyle}" HorizontalAlignment="Stretch" TextAlignment="Center" />
                 </Grid>
-                <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
-                  <ItemsControl ItemsSource="{Binding BenefitLearningRows}">
+                <!-- Virtualized: only the rows on screen are built (one row per learned app; 150+ is common). -->
+                <ItemsControl x:Name="BenefitLearningList" Grid.Row="3" ItemsSource="{Binding BenefitLearningRows}"
+                              VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                              VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True">
+                    <ItemsControl.Template>
+                      <ControlTemplate TargetType="ItemsControl">
+                        <ScrollViewer x:Name="BenefitLearningScroller" VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled"
+                                      CanContentScroll="True" Focusable="False">
+                          <ItemsPresenter />
+                        </ScrollViewer>
+                      </ControlTemplate>
+                    </ItemsControl.Template>
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                       <DataTemplate>
                         <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,10" MinHeight="92">
@@ -1018,7 +1044,8 @@
                                               PreviewMouseWheel="StableAnchorSummaryScroller_OnPreviewMouseWheel"
                                               MouseEnter="StableAnchorSummaryScroller_OnMouseEnter"
                                               MouseLeave="StableAnchorSummaryScroller_OnMouseLeave"
-                                              Unloaded="StableAnchorSummaryScroller_OnUnloaded">
+                                              Unloaded="StableAnchorSummaryScroller_OnUnloaded"
+                                              DataContextChanged="StableAnchorSummaryScroller_OnDataContextChanged">
                                   <StackPanel x:Name="StableAnchorSummary" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding StableAnchor}" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center"
                                                ToolTip="{Binding StableAnchorSummaryHelp}" ToolTipService.InitialShowDelay="250"/>
@@ -1075,7 +1102,6 @@
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
-                </ScrollViewer>
                 <Popup x:Name="StableAnchorPopup" Grid.Row="3" Style="{StaticResource FadePopupStyle}" Placement="Right" StaysOpen="True" AllowsTransparency="True"
                        HorizontalOffset="8" Closed="StableAnchorPopup_OnClosed">
                   <Border Width="356" Padding="18" Background="{DynamicResource SurfaceRaisedBrush}" BorderBrush="{DynamicResource BorderBrush}"
@@ -1723,7 +1749,8 @@
                           <TextBlock Text="{DynamicResource SelfOverheadHint}" Style="{StaticResource SettingDescriptionStyle}" />
                         </StackPanel>
                         <TextBlock Grid.Column="1" Text="{Binding SelfOverhead}" Style="{StaticResource CaptionStyle}" Foreground="{DynamicResource TextBrush}"
-                                   MaxWidth="320" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                   MaxWidth="320" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{DynamicResource SelfOverheadMemoryTip}" />
                       </Grid>
                     </Border>
                     <Border Style="{StaticResource SettingLastRowStyle}">
