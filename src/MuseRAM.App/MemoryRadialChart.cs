@@ -230,7 +230,9 @@ public sealed class MemoryRadialChart : HoverChart
 
     private void Ease(DependencyProperty property, double to)
     {
-        if (!MotionPolicy.Current.IsEnabled || !IsLoaded)
+        // Hidden (tray, other page): jump. A 600 ms ease every 3 s otherwise keeps the render
+        // loop busy in the background and the working set creeping up.
+        if (!MotionPolicy.Current.IsEnabled || !IsLoaded || !IsVisible)
         {
             BeginAnimation(property, null);
             SetValue(property, to);

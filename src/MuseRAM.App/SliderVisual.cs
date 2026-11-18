@@ -63,7 +63,7 @@ public sealed class SliderVisual : FrameworkElement
         var visual = (SliderVisual)d;
         var target = (double)e.NewValue;
         var current = (double)visual.GetValue(DisplayValueProperty);
-        if (double.IsNaN(current) || !visual.IsLoaded || !MotionPolicy.Current.IsEnabled)
+        if (double.IsNaN(current) || !visual.IsLoaded || !visual.IsVisible || !MotionPolicy.Current.IsEnabled)
         {
             visual.BeginAnimation(DisplayValueProperty, null);
             visual.SetValue(DisplayValueProperty, target);

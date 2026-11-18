@@ -73,7 +73,8 @@ public static class Smooth
         }
 
         var display = state.Display;
-        var loaded = d is FrameworkElement { IsLoaded: true };
+        // Only fade what can be seen; data-driven colour changes in a hidden window jump.
+        var loaded = d is FrameworkElement { IsLoaded: true, IsVisible: true };
         if (!animate || !loaded || !MotionPolicy.Current.IsEnabled)
         {
             display.BeginAnimation(SolidColorBrush.ColorProperty, null);

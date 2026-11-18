@@ -245,7 +245,11 @@ public partial class MainWindow : Window
         _actionCountdownTimer.Tick += (_, _) => UpdateActionCountdowns();
         _uiResponsivenessTimer.Tick += UiResponsivenessTimer_OnTick;
         BenefitLearningPanel.IsVisibleChanged += (_, _) => RefreshBenefitLearningAnalysis();
-        IsVisibleChanged += (_, _) => RefreshSpinnerActivity();
+        IsVisibleChanged += (_, _) =>
+        {
+            RefreshSpinnerActivity();
+            SyncProtectionSuggestionShimmerWithVisibility();
+        };
         Closed += (_, _) => MotionPolicy.Current.SetWindowVisible(false);
         InitializeNavigationChrome();
         InitializeTrayFlyout();
@@ -8767,8 +8771,27 @@ public partial class MainWindow : Window
             .ToArray();
     }
 
+    // Wanted = should shimmer when seen; the endless animation itself only runs while the window
+    // is visible (otherwise it drives the render loop at full rate in the tray).
+    private bool _protectionSuggestionShimmerWanted;
+
+    private void SyncProtectionSuggestionShimmerWithVisibility()
+    {
+        if (!IsVisible) PauseProtectionSuggestionShimmer();
+        else if (_protectionSuggestionShimmerWanted) StartProtectionSuggestionShimmer();
+    }
+
+    private void PauseProtectionSuggestionShimmer()
+    {
+        var wanted = _protectionSuggestionShimmerWanted;
+        StopProtectionSuggestionShimmer();
+        _protectionSuggestionShimmerWanted = wanted;
+    }
+
     private void StartProtectionSuggestionShimmer()
     {
+        _protectionSuggestionShimmerWanted = true;
+        if (!IsVisible) return;
         if (_protectionSuggestionShimmerActive) return;
         var animation = new System.Windows.Media.Animation.DoubleAnimation
         {
@@ -8790,6 +8813,7 @@ public partial class MainWindow : Window
 
     private void StopProtectionSuggestionShimmer()
     {
+        _protectionSuggestionShimmerWanted = false;
         if (!_protectionSuggestionShimmerActive) return;
         ProtectionSuggestionShimmerTransform.BeginAnimation(
             System.Windows.Media.TranslateTransform.XProperty,

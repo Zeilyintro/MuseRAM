@@ -6,9 +6,12 @@ using System.Windows.Threading;
 namespace MuseRAM.App;
 
 // Once the main window has gone to the tray, give back what the hidden UI no longer needs:
-// a compacting GC (the managed heap is small, so the pause is a few milliseconds) and one trim
-// of MuseRAM's own working set. Trimmed pages normally stay on the standby list and fault back
-// in quickly when the window is shown again. Monitoring and optimization keep running unchanged.
+// one compacting GC and one trim of MuseRAM's own working set. Pages are not lost: Windows keeps
+// them on the standby/modified lists and faults them back in when touched. Afterwards the reading
+// climbs for a few minutes as background work touches what it needs (mostly the managed heap,
+// walked by full GCs), then levels off. Measured on the user's machine: without the trim the
+// reading stays flat at ~68 MB; with it, it settles 10-20 MB lower, because UI-only pages are
+// never touched again in the tray. Monitoring and optimization keep running unchanged.
 public partial class MainWindow
 {
     private static readonly TimeSpan SelfTrimDelay = TimeSpan.FromSeconds(3);
@@ -41,8 +44,7 @@ public partial class MainWindow
             _selfTrimTimer.Stop();
             return;
         }
-        // Wait while an optimization runs or the tray panel is open; keep checking until it can run
-        // (a long optimization must not cost the whole hidden period its trim).
+        // Wait while an optimization runs or the tray panel is open; keep checking until it can run.
         if (_state.IsBusy || _trayFlyout?.IsVisible == true) return;
         _selfTrimTimer.Stop();
         try
@@ -66,8 +68,8 @@ public partial class MainWindow
     /// <summary>
     /// While hidden, collect gen0 right after each process sample. Each sample leaves ~1-2 MB of
     /// garbage; left to the default budget the GC walks through ~15 MB of fresh pages before
-    /// collecting, which is most of the rebound after the trim. Measured over 6 minutes hidden:
-    /// private working set ~42 -> ~34 MB, GC pause +1.5 ms per minute, managed heap stable.
+    /// collecting. Measured over 6 minutes hidden: private working set ~42 -> ~34 MB,
+    /// GC pause +1.5 ms per minute, managed heap stable.
     /// </summary>
     private void CollectAfterHiddenSample()
     {
