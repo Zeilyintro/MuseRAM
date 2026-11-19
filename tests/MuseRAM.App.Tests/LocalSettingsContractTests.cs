@@ -93,6 +93,7 @@ public sealed class LocalSettingsContractTests
         Assert.False(settings.DiagnosticDataCollectionEnabled);
         Assert.False(settings.RuntimeProgressPersistenceEnabled);
         Assert.False(settings.QuickCandidateSelection);
+        Assert.False(settings.BackgroundMemoryCapEnabled);
         Assert.Equal(CandidateDisplayLimitPolicy.Default, settings.CandidateDisplayLimit);
         Assert.True(settings.ProtectRelatedProcesses);
         Assert.True(settings.ShowBuiltInProfiles);
@@ -260,6 +261,7 @@ public sealed class LocalSettingsContractTests
         Assert.True(clone.DiagnosticDataCollectionEnabled);
         Assert.True(clone.RuntimeProgressPersistenceEnabled);
         Assert.True(clone.QuickCandidateSelection);
+        Assert.True(new LocalSettings { BackgroundMemoryCapEnabled = true }.DeepClone().BackgroundMemoryCapEnabled);
         Assert.Equal(40, clone.CandidateDisplayLimit);
         Assert.Equal(StableStateSuppressionMode.FasterReevaluation, clone.StableStateSuppressionMode);
         Assert.Equal(9, clone.CustomStableStateSuppression.MinimumSamples);

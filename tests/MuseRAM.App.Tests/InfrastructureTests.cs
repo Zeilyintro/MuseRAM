@@ -621,6 +621,10 @@ public sealed class InfrastructureTests
             ProcessRetentionIndicator.SessionStableState,
             ProcessRetentionPresentation.Resolve(false, false, stableReasons));
         Assert.Equal(
+            ProcessRetentionIndicator.MemoryCapped,
+            ProcessRetentionPresentation.Resolve(false, false,
+                new[] { CandidateExclusionReason.MemoryCapped, CandidateExclusionReason.StableStateSuppression }));
+        Assert.Equal(
             ProcessRetentionIndicator.LongTermStableState,
             ProcessRetentionPresentation.Resolve(
                 false, false, stableReasons, hasLongTermStableReference: true));

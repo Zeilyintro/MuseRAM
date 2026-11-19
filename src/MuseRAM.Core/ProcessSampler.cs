@@ -133,7 +133,8 @@ public sealed class ProcessSampler
                         windowState.HasMinimizedWindow,
                         lastForegroundAt)
                     {
-                        IoReadBytesPerSecond = io.ReadBytesPerSecond,
+                        PageFaultCount = entry.PageFaultCount,
+                    IoReadBytesPerSecond = io.ReadBytesPerSecond,
                         IoWriteBytesPerSecond = io.WriteBytesPerSecond,
                         IoSampleIntervalSeconds = io.SampleIntervalSeconds,
                         IoReadTransferCount = io.ReadTransferCount,

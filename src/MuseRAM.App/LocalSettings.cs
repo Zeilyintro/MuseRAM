@@ -49,6 +49,8 @@ public sealed class LocalSettings
     public bool GlobalReclaimStartupDelayEnabled { get; set; }
     public int GlobalReclaimStartupDelayMinutes { get; set; } = GlobalReclaimSchedulePolicy.DefaultStartupDelayMinutes;
     public bool LongIdleOptimizationEnabled { get; set; }
+    /// <summary>Experimental background memory cap; off by default.</summary>
+    public bool BackgroundMemoryCapEnabled { get; set; }
     public int LongIdleOptimizationMinutes { get; set; } = LongIdleOptimizationPolicy.DefaultMinutes;
     public bool StartWithWindows { get; set; }
     public bool LightTheme { get; set; } = true;
@@ -193,6 +195,7 @@ public sealed class LocalSettings
         DiagnosticDataCollectionEnabled = DiagnosticDataCollectionEnabled,
         RuntimeProgressPersistenceEnabled = RuntimeProgressPersistenceEnabled,
         QuickCandidateSelection = QuickCandidateSelection,
+        BackgroundMemoryCapEnabled = BackgroundMemoryCapEnabled,
         CandidateDisplayLimit = CandidateDisplayLimit,
         ProtectRelatedProcesses = ProtectRelatedProcesses,
         UltimateRiskPromptSuppressed = UltimateRiskPromptSuppressed,

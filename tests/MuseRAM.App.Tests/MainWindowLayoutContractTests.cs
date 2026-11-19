@@ -3655,6 +3655,44 @@ public sealed class MainWindowLayoutContractTests
     private static string LayoutText() =>
         string.Join(Environment.NewLine, new[] { FixturePath() }.Concat(ThemeFixtureNames.Select(ThemeFixturePath)).Select(File.ReadAllText));
 
+    [Fact]
+    public void BackgroundMemoryCapIsWiredSafely()
+    {
+        var code = CodeText();
+        var document = LoadDocument();
+        var toggle = FindNamedElement(document, "BackgroundMemoryCapCheckBox");
+        Assert.Equal("{StaticResource SafetyToggleStyle}", (string?)toggle.Attribute("Style"));
+        // Every sampling round feeds the controller; capped programs are kept out of planning and
+        // out of stable sampling (the anchor must not learn the cap).
+        Assert.Contains("UpdateMemoryCaps(processes);", code);
+        Assert.Equal(5, CountOccurrences(code, "cappedComponents: _memoryCaps.CappedComponentKeys"));
+        Assert.Contains("? ExcludeMemoryCapped(ApplyFirstBootStableReviewGate(", code);
+        // No cap outlives MuseRAM.
+        var exit = code.IndexOf("private void PrepareForExit()", StringComparison.Ordinal);
+        Assert.True(code.IndexOf("ShutdownMemoryCaps();", exit, StringComparison.Ordinal) > exit);
+        Assert.Contains("LiftCapsLeftByPreviousRun();", code);
+        Assert.Contains("SetWinEventHook(EventSystemForeground", code);
+        // A fixed anchor set in the anchor editor wins over the learned one.
+        Assert.Contains("anchor.Mode == StableAnchorMode.Fixed", code);
+        Assert.Contains("fixedAnchors.TryGetValue(ApplicationStableScopeIdentity.For(record)", code);
+        // Periodic summary so a day of diagnostics shows what the cap did.
+        Assert.Contains("LogMemoryCapSummaryIfDue(processes);", code);
+    }
+
+    [Fact]
+    public void RunsWithoutASuccessfulTrimSayWhyInTheHistory()
+    {
+        var code = CodeText();
+        Assert.Contains("skipReasons.Add(result.Error);", code);
+        Assert.Contains("\"OptimizationNoSuccessfulRequestsWithReason\"", code);
+        foreach (var language in new[] { UiLanguage.ChineseSimplified, UiLanguage.English })
+        {
+            var text = UiTextCatalog.For(language);
+            foreach (var key in new[] { "OptimizationNoSuccessfulRequestsWithReason", "SkipReasonForeground", "SkipReasonVisibleWindow", "SkipReasonIdentity" })
+                Assert.True(text.ContainsKey(key), $"{language}: {key}");
+        }
+    }
+
     // MainWindow is split into partial files; contract tests read them as one code unit.
     private static string CodeText()
     {

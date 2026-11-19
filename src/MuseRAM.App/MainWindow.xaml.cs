@@ -255,6 +255,7 @@ public partial class MainWindow : Window
         InitializeTrayFlyout();
         InitializeCustomTitleBar();
         InitializeSelfTrim();
+        InitializeMemoryCaps();
         ProtectionPage.IsVisibleChanged += (_, _) =>
         {
             if (ProtectionPage.IsVisible && _protectedListStale) RefreshProtectedList();
@@ -346,6 +347,7 @@ public partial class MainWindow : Window
             StartupCheckBox.IsChecked = _settings.StartWithWindows;
             StartupCheckBox.IsEnabled = _settingsLoadedSafely;
             EnhancedSafetyCheckBox.IsChecked = _settings.EnhancedSafety;
+            BackgroundMemoryCapCheckBox.IsChecked = _settings.BackgroundMemoryCapEnabled;
             IntelligentCandidateSelectionCheckBox.IsChecked = _settings.IntelligentCandidateSelection;
             DiagnosticDataCollectionCheckBox.IsChecked = _settings.DiagnosticDataCollectionEnabled;
             RuntimeProgressPersistenceCheckBox.IsChecked = _settings.RuntimeProgressPersistenceEnabled;
@@ -415,6 +417,7 @@ public partial class MainWindow : Window
             _lastProcessCaptureDiagnostics = capture.Diagnostics;
             PruneLastTrimHistory(processes, DateTimeOffset.UtcNow);
             _families = ApplicationFamilyGrouper.Group(processes);
+            UpdateMemoryCaps(processes);
             var applicationRules = ApplicationOptimizationRuleSettings.Resolve(_settings);
             SynchronizeApplicationRuleStates(applicationRules);
             if (_pendingApplicationRuleProgress.Count > 0)
@@ -505,7 +508,7 @@ public partial class MainWindow : Window
                     _settings.ActiveCustomProfile?.BaseProfile ?? _settings.Profile);
             _applicationBackoffTracker.ObserveNaturalStableStates(
                 stableObservationEnabled
-                    ? ApplyFirstBootStableReviewGate(
+                    ? ExcludeMemoryCapped(ApplyFirstBootStableReviewGate(
                         StableStateSuppressionPolicy.NaturalStableStateSnapshots(
                         _families,
                         candidateIdleSettings,
@@ -513,7 +516,7 @@ public partial class MainWindow : Window
                         _candidateIdleReadiness,
                         _applicationBackoffTracker.FamilyStableLearningRecords,
                         _applicationBackoffTracker.NaturalStableScopeRequests(
-                            activityObservedAt)))
+                            activityObservedAt))))
                     : Array.Empty<NaturalStableStateSnapshot>(),
                 DateTimeOffset.Now,
                 naturalStableSettings,
@@ -1180,6 +1183,9 @@ public partial class MainWindow : Window
                         FormatPendingBenefitObservationRemaining(componentKeySet, now))),
             ProcessRetentionIndicator.AutomaticBackoff =>
                 (T("ProcessStatusBackoff"), T("AutoOptimizationStatusHelp")),
+            ProcessRetentionIndicator.MemoryCapped =>
+                (T("ProcessStatusMemoryCapped"), TF("ProcessStatusMemoryCappedHelp",
+                    MemoryCapBytes(componentKeySet) is { } capBytes ? DisplayFormat.Bytes(capBytes) : "--")),
             ProcessRetentionIndicator.Foreground =>
                 (T("ProcessStatusForeground"), T("ProcessStatusForegroundHelp")),
             ProcessRetentionIndicator.IoActivity =>
@@ -1303,6 +1309,45 @@ public partial class MainWindow : Window
             var bytes = Math.Max(0, process.WorkingSetBytes);
             return bytes > long.MaxValue - total ? long.MaxValue : total + bytes;
         });
+
+    // A capped program sits at its cap, not at its natural level: sampling it would teach the
+    // anchor the cap and ratchet the next cap lower.
+    /// <summary>
+    /// The most common skip reason, localized when it is one of the known cases. Core reports
+    /// reasons as fixed Chinese sentences; the foreground case may carry the blocking process.
+    /// </summary>
+    private string? SummarizeSkipReasons(IReadOnlyList<string> reasons)
+    {
+        if (reasons.Count == 0) return null;
+        var top = reasons
+            .GroupBy(Classify)
+            .OrderByDescending(group => group.Count())
+            .First();
+        return top.Key == "foreground"
+            ? T("SkipReasonForeground")
+            : top.Key == "window"
+                ? T("SkipReasonVisibleWindow")
+                : top.Key == "identity"
+                    ? T("SkipReasonIdentity")
+                    : top.First();
+
+        static string Classify(string reason) =>
+            reason.StartsWith("应用已切换到前台", StringComparison.Ordinal) ? "foreground"
+            : reason.StartsWith("应用已有可见或最小化窗口", StringComparison.Ordinal) ? "window"
+            : reason.Contains("PID 已属于另一个进程", StringComparison.Ordinal) ? "identity"
+            : reason;
+    }
+
+    private IReadOnlyList<NaturalStableStateSnapshot> ExcludeMemoryCapped(
+        IReadOnlyList<NaturalStableStateSnapshot> snapshots)
+    {
+        var capped = _memoryCaps.CappedComponentKeys;
+        if (capped.Count == 0) return snapshots;
+        return snapshots
+            .Where(snapshot => !snapshot.ComponentKeys.Any(capped.Contains) &&
+                               !snapshot.FamilyScopeComponentKeys.Any(capped.Contains))
+            .ToArray();
+    }
 
     private IReadOnlyList<NaturalStableStateSnapshot> ApplyFirstBootStableReviewGate(
         IReadOnlyList<NaturalStableStateSnapshot> snapshots)
@@ -1551,6 +1596,7 @@ public partial class MainWindow : Window
             ProcessRetentionIndicator.VisibleWindowWait =>
             RetentionStatusIcon.Waiting,
         ProcessRetentionIndicator.AutomaticBackoff => RetentionStatusIcon.Backoff,
+        ProcessRetentionIndicator.MemoryCapped => RetentionStatusIcon.Waiting,
         ProcessRetentionIndicator.Foreground or
             ProcessRetentionIndicator.IoActivity or ProcessRetentionIndicator.CpuActivity or
             ProcessRetentionIndicator.RelationshipActivity => RetentionStatusIcon.Activity,
@@ -1608,6 +1654,7 @@ public partial class MainWindow : Window
             automaticBackoffComponents: learningFilters.BlockedComponents,
             pendingReboundObservationComponents: learningFilters.PendingComponents,
             stableSuppressedComponents: learningFilters.StableComponents,
+            cappedComponents: _memoryCaps.CappedComponentKeys,
             automaticThresholdOverrides: ApplicationOptimizationRulePolicy.CreateAutomaticThresholdOverrides(
                 ApplicationOptimizationRuleSettings.Resolve(_settings),
                 _families,
@@ -3425,6 +3472,7 @@ public partial class MainWindow : Window
         var targetProcessCount = 0;
         var succeeded = 0;
         var skipped = 0;
+        var skipReasons = new List<string>();
         var failed = 0;
         MemorySnapshot? telemetryBefore = null;
         MemorySnapshot? telemetryAfter = null;
@@ -3539,6 +3587,7 @@ public partial class MainWindow : Window
                     automaticBackoffComponents: learningFilters.BlockedComponents,
                     pendingReboundObservationComponents: learningFilters.PendingComponents,
                     stableSuppressedComponents: learningFilters.StableComponents,
+            cappedComponents: _memoryCaps.CappedComponentKeys,
                     automaticThresholdOverrides: followAutomaticRuleOverrides);
             if (longIdle)
             {
@@ -3737,6 +3786,7 @@ public partial class MainWindow : Window
                     if (result.Skipped)
                     {
                         skipped++;
+                        if (!string.IsNullOrWhiteSpace(result.Error)) skipReasons.Add(result.Error);
                         _diagnosticLog.Info($"Working-set trim skipped for PID {process.ProcessId}: {result.Error}");
                         continue;
                     }
@@ -3868,7 +3918,13 @@ public partial class MainWindow : Window
                 _state.Status = TF("OptimizationRunStatusFormat", plan.Candidates.Count, succeeded, skipped, failed);
                 _diagnosticLog.Warning(
                     $"Optimization completed without a successful trim request; skipped {skipped}, failed {failed}.");
-                AddHistoryNested(historyFormatKey, _lastResultFallbackKey, Array.Empty<object?>());
+                // Say why in the history entry, not only in the diagnostic log.
+                var skipSummary = SummarizeSkipReasons(skipReasons);
+                if (skipped > 0 && skipSummary is not null)
+                    AddHistoryNested(historyFormatKey, "OptimizationNoSuccessfulRequestsWithReason",
+                        new object?[] { skipped, skipSummary });
+                else
+                    AddHistoryNested(historyFormatKey, _lastResultFallbackKey, Array.Empty<object?>());
                 return;
             }
 
@@ -7350,7 +7406,9 @@ public partial class MainWindow : Window
         var desired = MonitoringIntervalPolicy.Resolve(
             _settings.AutoOptimization,
             _reboundTracker.IsTracking(DateTimeOffset.Now) ||
-            _applicationReboundDetailTracker.IsTracking(DateTimeOffset.Now));
+            _applicationReboundDetailTracker.IsTracking(DateTimeOffset.Now) ||
+            // A capped program must be watched closely: the fault guard acts per sample.
+            _memoryCaps.CappedProcesses.Count > 0);
         if (_monitorTimer.Interval != desired) _monitorTimer.Interval = desired;
     }
 
@@ -11479,7 +11537,8 @@ public partial class MainWindow : Window
                 lastTrimProcessStartTimes: _lastTrimProcessStartTimes,
                 automaticBackoffComponents: learningFilters.BlockedComponents,
                 pendingReboundObservationComponents: learningFilters.PendingComponents,
-                stableSuppressedComponents: learningFilters.StableComponents);
+                stableSuppressedComponents: learningFilters.StableComponents,
+            cappedComponents: _memoryCaps.CappedComponentKeys);
             if (runContext.Trigger != OptimizationTriggerKind.LongIdle) return readOnlyPlan;
             var minimumIdle = TimeSpan.FromMinutes(
                 LongIdleOptimizationPolicy.NormalizeMinutes(_settings.LongIdleOptimizationMinutes));
@@ -11742,7 +11801,8 @@ public partial class MainWindow : Window
             lastTrimProcessStartTimes: _lastTrimProcessStartTimes,
             automaticBackoffComponents: learningFilters.BlockedComponents,
             pendingReboundObservationComponents: learningFilters.PendingComponents,
-            stableSuppressedComponents: learningFilters.StableComponents);
+            stableSuppressedComponents: learningFilters.StableComponents,
+            cappedComponents: _memoryCaps.CappedComponentKeys);
         var runContext = CreateOptimizationRunContext(
             _settings,
             manual: false,
@@ -11814,7 +11874,8 @@ public partial class MainWindow : Window
             lastTrimProcessStartTimes: _lastTrimProcessStartTimes,
             automaticBackoffComponents: learningFilters.BlockedComponents,
             pendingReboundObservationComponents: learningFilters.PendingComponents,
-            stableSuppressedComponents: learningFilters.StableComponents);
+            stableSuppressedComponents: learningFilters.StableComponents,
+            cappedComponents: _memoryCaps.CappedComponentKeys);
         var metric = LargeMemoryOpportunityPolicy.CreateMetric(
             runContext,
             DateTimeOffset.UtcNow,
@@ -12638,6 +12699,7 @@ public partial class MainWindow : Window
 
     private void PrepareForExit()
     {
+        ShutdownMemoryCaps();
         SynchronizeReboundRunHistory(DateTimeOffset.Now);
         SaveReboundHistoryIfDue(DateTimeOffset.Now, force: true);
         SaveRuntimeProgressIfDue(force: true);

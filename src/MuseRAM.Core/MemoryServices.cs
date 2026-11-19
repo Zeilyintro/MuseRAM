@@ -354,11 +354,29 @@ public sealed class WorkingSetTrimmer
         bool allowForegroundProcessTrim)
     {
         var foregroundSnapshotSucceeded = TryGetForegroundProcessId(out var foregroundProcessId);
-        return ProcessExecutionSafetyPolicy.EvaluateInteraction(
+        var result = ProcessExecutionSafetyPolicy.EvaluateInteraction(
             foregroundSnapshotSucceeded,
             relatedProcessIds.ToHashSet(),
             foregroundProcessId,
             allowForegroundProcessTrim);
+        // Name the related foreground process in the skip reason (diagnostics only).
+        if (!result.CanTrim && foregroundProcessId is { } foregroundId &&
+            relatedProcessIds.Contains(foregroundId))
+            result = result with { SkipReason = $"{result.SkipReason?.TrimEnd('。')}（前台进程 {ProcessName(foregroundId)} PID {foregroundId}）。" };
+        return result;
+    }
+
+    private static string ProcessName(int processId)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            return process.ProcessName;
+        }
+        catch
+        {
+            return "?";
+        }
     }
 
     private static bool TryGetForegroundProcessId(out int? processId)

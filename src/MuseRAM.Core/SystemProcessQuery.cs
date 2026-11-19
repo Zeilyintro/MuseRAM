@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 
 namespace MuseRAM.Core;
 
@@ -97,7 +97,8 @@ internal sealed class SystemProcessQuery
                     info.ReadTransferCount,
                     info.WriteTransferCount,
                     nameOffset,
-                    nameLength));
+                    nameLength,
+                    info.PageFaultCount));
             }
             if (info.NextEntryOffset == 0) return true;
             offset += (int)info.NextEntryOffset;
@@ -113,7 +114,8 @@ internal sealed class SystemProcessQuery
         ulong ReadTransferCount,
         ulong WriteTransferCount,
         int NameOffset,
-        int NameLength)
+        int NameLength,
+        uint PageFaultCount = 0)
     {
         /// <summary>Null for the idle process and anything the kernel reports without a start time.</summary>
         public long? StartTimeFileTimeUtc => CreateTimeFileTimeUtc > 0 ? CreateTimeFileTimeUtc : null;

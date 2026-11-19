@@ -1509,6 +1509,18 @@
                       </Grid>
                     </Border>
                     <Border Style="{StaticResource SettingRowStyle}">
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                          <TextBlock Text="{DynamicResource BackgroundMemoryCap}" Style="{StaticResource SettingTitleStyle}" ToolTip="{DynamicResource BackgroundMemoryCapHelp}" />
+                          <TextBlock Text="{DynamicResource BackgroundMemoryCapSummary}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <CheckBox x:Name="BackgroundMemoryCapCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
+                                  AutomationProperties.Name="{DynamicResource BackgroundMemoryCap}"
+                                  Checked="BackgroundMemoryCapCheckBox_OnChanged" Unchecked="BackgroundMemoryCapCheckBox_OnChanged" />
+                      </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingRowStyle}">
                       <StackPanel>
                         <Grid>
                           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

@@ -1,4 +1,4 @@
-namespace MuseRAM.Core;
+﻿namespace MuseRAM.Core;
 
 public static class ReboundObservationPolicy
 {
@@ -433,7 +433,8 @@ public sealed class OptimizationPlanner
         IReadOnlySet<string>? automaticBackoffComponents = null,
         IReadOnlySet<string>? pendingReboundObservationComponents = null,
         IReadOnlySet<string>? stableSuppressedComponents = null,
-        IReadOnlyList<AutomaticOptimizationThresholdOverride>? automaticThresholdOverrides = null)
+        IReadOnlyList<AutomaticOptimizationThresholdOverride>? automaticThresholdOverrides = null,
+        IReadOnlySet<string>? cappedComponents = null)
     {
         var unattendedSafety = !manual || enforceUnattendedSafety;
         if (!manual && !settings.IgnoreMemoryPressureThreshold && !HasMemoryPressure(memory, settings))
@@ -454,6 +455,10 @@ public sealed class OptimizationPlanner
             .ToDictionary(group => group.Key, group => group.First().ParentProcessId);
         var activeProcessIds = allProcesses
             .Where(process => IsForegroundOrActive(process, settings))
+            .Select(process => process.ProcessId)
+            .ToHashSet();
+        var foregroundProcessIds = allProcesses
+            .Where(process => process.IsForeground)
             .Select(process => process.ProcessId)
             .ToHashSet();
         var evaluations = new List<CandidateEvaluation>(families.Count);
@@ -553,7 +558,9 @@ public sealed class OptimizationPlanner
                 pendingReboundObservationComponents,
                 stableSuppressedComponents,
                 automaticThresholdOverrides?.Where(item =>
-                    string.Equals(item.FamilyKey, family.Key, StringComparison.OrdinalIgnoreCase)).ToArray());
+                    string.Equals(item.FamilyKey, family.Key, StringComparison.OrdinalIgnoreCase)).ToArray(),
+                cappedComponents,
+                foregroundProcessIds);
             evaluations.Add(assessment.Evaluation);
             if (assessment.Candidate is not null) candidatesByPolicy.Add(assessment.Candidate);
         }
@@ -598,7 +605,9 @@ public sealed class OptimizationPlanner
         IReadOnlySet<string>? automaticBackoffComponents,
         IReadOnlySet<string>? pendingReboundObservationComponents,
         IReadOnlySet<string>? stableSuppressedComponents,
-        IReadOnlyList<AutomaticOptimizationThresholdOverride>? thresholdOverrides)
+        IReadOnlyList<AutomaticOptimizationThresholdOverride>? thresholdOverrides,
+        IReadOnlySet<string>? cappedComponents = null,
+        IReadOnlySet<int>? foregroundProcessIds = null)
     {
         var reasons = initialReasons.ToHashSet();
         var familyHasActiveProcess = family.Processes.Any(process =>
@@ -651,7 +660,9 @@ public sealed class OptimizationPlanner
                 automaticBackoffComponents,
                 pendingReboundObservationComponents,
                 stableSuppressedComponents,
-                ignoreWorkingSetMinimum: overrideSatisfied);
+                ignoreWorkingSetMinimum: overrideSatisfied,
+                cappedComponents: cappedComponents,
+                foregroundProcessIds: foregroundProcessIds);
             if (processReasons.Count == 0)
             {
                 if (overrideSatisfied) overrideTargets.Add(process);
@@ -700,10 +711,14 @@ public sealed class OptimizationPlanner
         IReadOnlySet<string>? automaticBackoffComponents,
         IReadOnlySet<string>? pendingReboundObservationComponents,
         IReadOnlySet<string>? stableSuppressedComponents,
-        bool ignoreWorkingSetMinimum)
+        bool ignoreWorkingSetMinimum,
+        IReadOnlySet<string>? cappedComponents = null,
+        IReadOnlySet<int>? foregroundProcessIds = null)
     {
         var reasons = new List<CandidateExclusionReason>();
         var componentKey = ApplicationComponentIdentity.ForProcess(familyKey, process);
+        if (cappedComponents?.Contains(componentKey) == true)
+            reasons.Add(CandidateExclusionReason.MemoryCapped);
         if (requireIdleConfirmation && automaticBackoffComponents?.Contains(componentKey) == true)
             reasons.Add(CandidateExclusionReason.AutomaticBackoff);
         if (requireIdleConfirmation && pendingReboundObservationComponents?.Contains(componentKey) == true)
@@ -732,7 +747,8 @@ public sealed class OptimizationPlanner
                 activeProcessIds,
                 parentById,
                 familyHasActiveProcess,
-                settings))
+                settings,
+                foregroundProcessIds))
             reasons.Add(CandidateExclusionReason.ActiveProcessRelationship);
         if (ProcessTrimHistoryPolicy.IsCoolingDown(
                 process,
@@ -779,9 +795,20 @@ public sealed class OptimizationPlanner
         IReadOnlySet<int> activeProcessIds,
         IReadOnlyDictionary<int, int?> parentById,
         bool familyHasActiveProcess,
-        OptimizationSettings settings)
+        OptimizationSettings settings,
+        IReadOnlySet<int>? foregroundProcessIds = null)
     {
         if (!settings.AllowIndependentBackgroundProcessTrim && familyHasActiveProcess) return false;
+        // Same rule as the pre-trim check (ProcessInteractionSafetyPolicy): a foreground ancestor or
+        // descendant always blocks, even for helpers. Otherwise helpers of a foreground parent (e.g.
+        // steamwebhelper under the Steam window) were selected every round and then skipped at
+        // execution, repeating every cooldown while the user stayed in that program.
+        if (!ForegroundTrimPolicy.IsAllowed(settings) && foregroundProcessIds is { Count: > 0 } &&
+            foregroundProcessIds.Any(foregroundId =>
+                foregroundId != process.ProcessId &&
+                (IsAncestor(foregroundId, process.ProcessId, parentById) ||
+                 IsAncestor(process.ProcessId, foregroundId, parentById))))
+            return false;
         var activeAncestors = activeProcessIds.Any(activeId =>
             IsAncestor(activeId, process.ProcessId, parentById));
         var activeDescendants = activeProcessIds.Any(activeId =>

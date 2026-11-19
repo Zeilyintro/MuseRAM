@@ -177,7 +177,8 @@ public enum ProcessRetentionIndicator
     BelowWorkingSetThreshold,
     RelationshipActivity,
     BelowIdleScore,
-    CandidateReady
+    CandidateReady,
+    MemoryCapped
 }
 
 public static class ProcessRetentionPresentation
@@ -226,6 +227,8 @@ public static class ProcessRetentionPresentation
         bool? reboundObservationPending = null,
         bool ruleObservationPending = false)
     {
+        if (exclusionReasons?.Contains(CandidateExclusionReason.MemoryCapped) == true)
+            return ProcessRetentionIndicator.MemoryCapped;
         if (naturalStableGrowthReview) return ProcessRetentionIndicator.NaturalStableGrowthReview;
         if (reboundObservationPending ??
             exclusionReasons?.Contains(CandidateExclusionReason.ReboundObservationPending) == true)

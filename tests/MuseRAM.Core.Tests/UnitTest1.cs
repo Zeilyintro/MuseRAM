@@ -1620,6 +1620,8 @@ public class OptimizationPlannerTests
     [Fact]
     public void ActiveProcessDoesNotBlockIdleSiblingInSameApplicationFamily()
     {
+        // Busy (CPU) but not in the foreground. A foreground parent blocks its helpers, as the
+        // pre-trim check does (ForegroundRelationPlanningTests).
         var active = new ProcessSnapshot(
             801,
             "suite-main",
@@ -1628,8 +1630,8 @@ public class OptimizationPlannerTests
             160L * 1024 * 1024,
             12,
             0,
-            true,
-            true,
+            false,
+            false,
             true,
             10);
         var idle = new ProcessSnapshot(

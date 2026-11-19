@@ -1020,7 +1020,9 @@ public sealed class ApplicationReboundBackoffTrackerTests
 
         Assert.Empty(quickReturn.DrainCompletedStableObservations());
 
-        Assert.Empty(Assert.Single(quickReturn.LearningRecords).StableWorkingSetSamplesBytes);
+        // A foreground return during observation is not a rebound sample, so the very first
+        // observation leaves no benefit record at all (and certainly no stable sample).
+        Assert.Empty(quickReturn.LearningRecords);
         Assert.Empty(quickReturn.StableCandidateStatuses);
 
         var lateBackoff = new ApplicationReboundBackoffTracker();
@@ -4422,12 +4424,24 @@ public sealed class ApplicationReboundBackoffTrackerTests
             learnOutcome: true,
             wasForegroundBeforeTrim: false);
 
-        tracker.Observe(new[] { Family("app", 150, foreground: true) }, now + TimeSpan.FromSeconds(3));
-        tracker.Observe(new[] { Family("app", 200) }, now + TimeSpan.FromSeconds(120));
+        // A first, ordinary observation creates the record.
+        tracker.Observe(new[] { Family("app", 150) }, now + TimeSpan.FromSeconds(120));
+        var first = Assert.Single(tracker.LearningRecords);
+        Assert.Equal(0, first.QuickReturnCount);
+        _ = tracker.DrainCompletedOutcomes();
 
+        var later = now + TimeSpan.FromHours(2);
+        tracker.Begin("app", 500, 100, ReboundBackoffSettings.Default, later,
+            learnOutcome: true, wasForegroundBeforeTrim: false);
+        tracker.Observe(new[] { Family("app", 150, foreground: true) }, later + TimeSpan.FromSeconds(3));
+        tracker.Observe(new[] { Family("app", 400) }, later + TimeSpan.FromSeconds(120));
+
+        // The habit signal is kept, but the rebound itself does not enter the averages.
         var record = Assert.Single(tracker.LearningRecords);
-        Assert.Equal(1, record.QuickReturnCount);
-        Assert.Equal(1d, record.RecentQuickReturnRate);
+        Assert.Equal(0.5d, record.RecentQuickReturnRate, 3);
+        Assert.Equal(first.ValidSampleCount, record.ValidSampleCount);
+        Assert.Equal(first.AverageReboundPercent, record.AverageReboundPercent);
+        Assert.Equal(first.AverageRetainedBytes, record.AverageRetainedBytes);
         var outcome = Assert.Single(tracker.DrainCompletedOutcomes());
         Assert.Equal(TimeSpan.FromSeconds(3), outcome.TimeToForeground);
     }

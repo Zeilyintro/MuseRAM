@@ -1,4 +1,4 @@
-namespace MuseRAM.Core;
+﻿namespace MuseRAM.Core;
 
 public enum OptimizationProfile
 {
@@ -139,6 +139,8 @@ public sealed record ProcessSnapshot(
     bool HasMinimizedWindow = false,
     DateTimeOffset? LastForegroundAt = null)
 {
+    /// <summary>Cumulative page faults of the process (soft and hard), for fault-rate guards.</summary>
+    public uint PageFaultCount { get; init; }
     public double IoReadBytesPerSecond { get; init; }
     public double IoWriteBytesPerSecond { get; init; }
     public double IoSampleIntervalSeconds { get; init; }
@@ -249,7 +251,9 @@ public enum CandidateExclusionReason
     ApplicationRuleInvalidProcessIdentity,
     ApplicationRuleZeroWorkingSet,
     ApplicationRuleSystemProcess,
-    ApplicationRuleForegroundBlocked
+    ApplicationRuleForegroundBlocked,
+    /// <summary>Held by a background memory cap; the cap, not trimming, controls it.</summary>
+    MemoryCapped
 }
 
 public sealed record CandidateEvaluation(

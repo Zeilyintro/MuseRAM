@@ -1,4 +1,4 @@
-namespace MuseRAM.Core;
+﻿namespace MuseRAM.Core;
 
 public sealed record ReboundBackoffSettings(
     TimeSpan EarlyWindow,
@@ -600,6 +600,8 @@ public sealed class ApplicationReboundBackoffTracker
     public const int MaximumStableSamplesPerLaunch = 3;
     private readonly Dictionary<string, PendingObservation> _pending = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, BackoffState> _states = new(StringComparer.OrdinalIgnoreCase);
+    // Per component: how many rebound observations in a row were "busy on its own".
+    private readonly Dictionary<string, int> _consecutiveActiveObservations = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ApplicationBenefitLearningRecord> _learning = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ApplicationStableLearningRecord> _familyStableLearning = new(StringComparer.OrdinalIgnoreCase);
     private bool _loadedStableRecordMigrationPending;
@@ -1326,18 +1328,30 @@ public sealed class ApplicationReboundBackoffTracker
                 pending = pending with { ReturnedToForegroundAt = now };
                 _pending[targetKey] = pending;
             }
+            if (ObservedActivity(pending, family) is { } activeNow)
+            {
+                pending = pending with
+                {
+                    MeasuredActivityTicks = pending.MeasuredActivityTicks + 1,
+                    ActiveTicks = pending.ActiveTicks + (activeNow ? 1 : 0)
+                };
+                _pending[targetKey] = pending;
+            }
             if (!pending.EarlyChecked)
             {
                 var reboundPercent = ReboundPercent(pending, current);
                 if (IsSignificantRebound(reboundPercent, pending.Settings.EarlyReboundPercent))
                 {
-                    if (!pending.BackoffRegistered && pending.Settings.Enabled &&
+                    // A rebound only counts while the user has not come back to the program and it
+                    // is not busy on its own (unless it is busy every time, see IsReboundCountable).
+                    var countable = IsReboundCountable(pending);
+                    if (countable && !pending.BackoffRegistered && pending.Settings.Enabled &&
                         pending.RecoveryOrigin != NaturalStableObservationOrigin.GlobalReclaim)
                         Register(targetKey, pending.FamilyKey, pending.Settings, current, now);
                     pending = pending with
                     {
                         EarlyChecked = true,
-                        BackoffRegistered = pending.Settings.Enabled &&
+                        BackoffRegistered = countable && pending.Settings.Enabled &&
                                             pending.RecoveryOrigin != NaturalStableObservationOrigin.GlobalReclaim
                     };
                     _pending[targetKey] = pending;
@@ -1351,9 +1365,17 @@ public sealed class ApplicationReboundBackoffTracker
 
             if (elapsed < pending.Settings.LateWindow) continue;
             var lateReboundPercent = ReboundPercent(pending, current);
-            RecordOutcome(pending, current, lateReboundPercent, now);
+            // Decide once, with the activity seen before this observation, then advance the
+            // consecutive-active counter used by the next one.
+            var sampleCountable = IsReboundCountable(pending);
+            AdvanceConsecutiveActiveObservations(pending);
+            if (sampleCountable)
+                RecordOutcome(pending, current, lateReboundPercent, now);
+            else if (pending.ReturnedToForegroundAt.HasValue && pending.LearnOutcome)
+                RecordQuickReturnOnly(pending, now);
             var backoffTriggered = pending.BackoffRegistered;
             if (!backoffTriggered &&
+                sampleCountable &&
                 pending.Settings.Enabled &&
                 pending.RecoveryOrigin != NaturalStableObservationOrigin.GlobalReclaim &&
                 IsSignificantRebound(lateReboundPercent, pending.Settings.LateReboundPercent))
@@ -1363,7 +1385,8 @@ public sealed class ApplicationReboundBackoffTracker
             }
             if (backoffTriggered)
                 UpdateLongTermBaseline(targetKey, current);
-            if (!backoffTriggered && pending.RecoveryAttempt)
+            // An observation that did not count cannot prove the retry succeeded.
+            if (!backoffTriggered && pending.RecoveryAttempt && sampleCountable)
             {
                 DowngradeAfterSuccessfulRetry(targetKey);
             }
@@ -3102,6 +3125,109 @@ public sealed class ApplicationReboundBackoffTracker
         return keys.Length;
     }
 
+    // "Busy on its own" during a rebound observation: the same CPU / I/O bar the planner uses for
+    // "currently active" in the default profile, so no new tuning knobs are introduced.
+    private static readonly double ObservationActiveCpuPercent =
+        OptimizationSettings.For(OptimizationProfile.Turbo).ActiveCpuThresholdPercent;
+    private static readonly double ObservationActiveIoBytesPerSecond =
+        OptimizationSettings.For(OptimizationProfile.Turbo).ActiveIoThresholdBytesPerSecond;
+    /// <summary>An observation is "active" when at least this share of its measured ticks were busy.</summary>
+    internal const double ActiveObservationShare = 0.5;
+    /// <summary>
+    /// Active observations are ignored, except that the third in a row for the same component
+    /// counts again: a program that is busy every single time (and may keep growing) must not
+    /// escape rebound judgement forever.
+    /// </summary>
+    internal const int ConsecutiveActiveObservationsCounted = 3;
+
+    /// <summary>Busy (true) / quiet (false) for this tick; null when there is no reliable sample.</summary>
+    private static bool? ObservedActivity(PendingObservation pending, ProcessFamilySnapshot? family)
+    {
+        if (family is null) return null;
+        var processes = family.Processes
+            .Where(process =>
+                pending.TargetProcessIds is null ||
+                pending.TargetProcessIds.Contains(process.ProcessId) ||
+                (pending.BaselineFamilyProcessIds is not null &&
+                 !pending.BaselineFamilyProcessIds.Contains(process.ProcessId) &&
+                 ComponentMatches(pending, process)))
+            .ToArray();
+        if (processes.Length == 0 || processes.Any(process => !process.HasReliableActivitySample)) return null;
+        return processes.Sum(process => Math.Max(0, process.CpuPercent)) >= ObservationActiveCpuPercent ||
+               processes.Sum(process => Math.Max(0, process.IoBytesPerSecond)) >= ObservationActiveIoBytesPerSecond;
+    }
+
+    private static bool IsActiveObservation(PendingObservation pending) =>
+        pending.MeasuredActivityTicks >= 2 &&
+        pending.ActiveTicks >= pending.MeasuredActivityTicks * ActiveObservationShare;
+
+    /// <summary>
+    /// Whether this observation may count as a rebound (backoff, benefit learning): not after the
+    /// user came back to the program, and not while it was busy on its own unless that is the
+    /// third such observation in a row.
+    /// </summary>
+    private bool IsReboundCountable(PendingObservation pending)
+    {
+        if (pending.ReturnedToForegroundAt.HasValue) return false;
+        if (!IsActiveObservation(pending)) return true;
+        return _consecutiveActiveObservations.GetValueOrDefault(pending.ComponentKey) + 1 >=
+               ConsecutiveActiveObservationsCounted;
+    }
+
+    private void AdvanceConsecutiveActiveObservations(PendingObservation pending)
+    {
+        // A foreground return says nothing about the program's own activity; leave the streak.
+        if (pending.ReturnedToForegroundAt.HasValue) return;
+        if (IsActiveObservation(pending))
+            _consecutiveActiveObservations[pending.ComponentKey] =
+                _consecutiveActiveObservations.GetValueOrDefault(pending.ComponentKey) + 1;
+        else
+            _consecutiveActiveObservations.Remove(pending.ComponentKey);
+    }
+
+    /// <summary>
+    /// The user came back during the observation: keep the "returns quickly" habit signal, but do
+    /// not let this rebound move the rebound rate, retained bytes or benefit multiplier.
+    /// </summary>
+    private void RecordQuickReturnOnly(PendingObservation pending, DateTimeOffset now)
+    {
+        // No record yet: nothing to adjust. A record without valid samples would be shown as
+        // legacy learning data, so the habit signal starts with the first real sample.
+        if (!_learning.TryGetValue(pending.ComponentKey, out var previous)) return;
+        var observations = Math.Max(1, previous.ValidSampleCount);
+        var alpha = observations < 20 ? 1d / (observations + 1) : 0.05d;
+        var rate = Math.Clamp(WeightedAverage(previous.RecentQuickReturnRate, 1d, alpha), 0d, 1d);
+        _learning[pending.ComponentKey] = previous with
+        {
+            RecentQuickReturnRate = rate,
+            QuickReturnCount = Math.Clamp(
+                (int)Math.Round(rate * Math.Max(1, previous.SampleCount)),
+                0,
+                Math.Max(1, previous.SampleCount)),
+            LastObservedAt = now
+        };
+        LearningRevision++;
+        RefreshOutcomeMultipliers(now);
+    }
+
+    /// <summary>
+    /// Reference for "is it growing" during long-term backoff. With a formal anchor that maps to
+    /// exactly this component, the anchor (its real background need) is used, never raised by a
+    /// rebound that happened while the user or the program itself was active; otherwise the
+    /// working set at the time backoff started, as before.
+    /// </summary>
+    private long LongTermBaselineBytes(string componentKey, long currentWorkingSetBytes)
+    {
+        var current = Math.Max(0, currentWorkingSetBytes);
+        var record = _familyStableLearning.Values.FirstOrDefault(candidate =>
+            candidate.AnchorGeneration > 0 &&
+            candidate.AnchorGenerationBaselineBytes > 0 &&
+            candidate.ComponentKeys.Count == 1 &&
+            string.Equals(candidate.ComponentKeys[0], componentKey, StringComparison.OrdinalIgnoreCase));
+        var anchor = record is null ? null : StableAnchorLearningPolicy.EffectiveAnchorBytes(record);
+        return anchor is > 0 ? Math.Min(current, anchor.Value) : current;
+    }
+
     private static double ReboundPercent(PendingObservation pending, long currentWorkingSet)
     {
         var regained = RegainedBytes(pending, currentWorkingSet);
@@ -3539,7 +3665,7 @@ public sealed class ApplicationReboundBackoffTracker
                     now,
                     SawForeground: false,
                     RetryPermitted: false,
-                    Math.Max(0, currentWorkingSetBytes),
+                    LongTermBaselineBytes(targetKey, currentWorkingSetBytes),
                     BackgroundLowActivityStartedAt: null),
                 Stage: 3)
         };
@@ -3555,7 +3681,7 @@ public sealed class ApplicationReboundBackoffTracker
         {
             LongTerm = state.LongTerm with
             {
-                BaselineWorkingSetBytes = Math.Max(0, currentWorkingSetBytes)
+                BaselineWorkingSetBytes = LongTermBaselineBytes(targetKey, currentWorkingSetBytes)
             }
         };
     }
@@ -3591,7 +3717,9 @@ public sealed class ApplicationReboundBackoffTracker
         OptimizationRunContext? RunContext,
         string? LaunchSignature,
         NaturalStableObservationOrigin RecoveryOrigin,
-        bool IsApplicationRuleScoped);
+        bool IsApplicationRuleScoped,
+        int MeasuredActivityTicks = 0,
+        int ActiveTicks = 0);
 
     private sealed record BackoffState(
         string FamilyKey,
