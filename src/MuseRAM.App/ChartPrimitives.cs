@@ -192,6 +192,14 @@ public abstract class HoverChart : FrameworkElement
     /// </summary>
     protected abstract (int Index, string? Title, IReadOnlyList<ChartTooltipRow> Rows, Point? Anchor)? FindHover(Point position);
 
+    private const double BelowGap = 8;
+
+    /// <summary>
+    /// True for charts too thin to hold the card (a single bar): the card then sits under the
+    /// chart, centred on the hovered part, instead of beside it.
+    /// </summary>
+    protected virtual bool TooltipBelow => false;
+
     /// <summary>Called when the hovered item changes so the chart can redraw its highlight.</summary>
     protected virtual void OnHoverChanged() => InvalidateVisual();
 
@@ -230,6 +238,15 @@ public abstract class HoverChart : FrameworkElement
         var size = _tooltip.DesiredSize;
         if (size.Width <= 0) size = _tooltip.RenderSize;
         var target = anchor ?? position;
+        if (TooltipBelow)
+        {
+            // Thin strips: a card beside the target would sit on top of the neighbouring parts.
+            var left = Math.Clamp(target.X - size.Width / 2, 0, Math.Max(0, ActualWidth - size.Width));
+            _tooltip.MoveTo(left, ActualHeight + BelowGap);
+            _tooltip.Present(true);
+            SetHoverIndex(index);
+            return;
+        }
         // Prefer the right of the target; flip left when it would leave the chart.
         var x = target.X + PointerGap;
         if (x + size.Width > ActualWidth) x = target.X - PointerGap - size.Width;

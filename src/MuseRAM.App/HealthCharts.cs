@@ -896,6 +896,9 @@ public sealed class HealthCompositionBar : HoverChart
     // Shares (of the total) the animation starts from, by part key.
     private Dictionary<string, double> _from = new();
 
+    // A 16 px bar cannot hold the card beside a segment without covering the others.
+    protected override bool TooltipBelow => true;
+
     public IReadOnlyList<HealthCompositionPart> Parts { get => (IReadOnlyList<HealthCompositionPart>)GetValue(PartsProperty); set => SetValue(PartsProperty, value); }
     public string SizeLabel { get => (string)GetValue(SizeLabelProperty); set => SetValue(SizeLabelProperty, value); }
     public string ShareLabel { get => (string)GetValue(ShareLabelProperty); set => SetValue(ShareLabelProperty, value); }
