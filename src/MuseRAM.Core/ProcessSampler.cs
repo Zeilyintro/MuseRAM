@@ -603,10 +603,18 @@ internal static class ProcessRelationshipSnapshot
         return parentProcessIds;
     }
 
-    internal static bool TryCapture(out IReadOnlyDictionary<int, int?> parentProcessIds)
+    internal static bool TryCapture(out IReadOnlyDictionary<int, int?> parentProcessIds) =>
+        TryCapture(out parentProcessIds, out _);
+
+    /// <summary>Parents plus image names (e.g. "explorer.exe"), for skipping system processes.</summary>
+    internal static bool TryCapture(
+        out IReadOnlyDictionary<int, int?> parentProcessIds,
+        out IReadOnlyDictionary<int, string> processNames)
     {
         var result = new Dictionary<int, int?>();
+        var names = new Dictionary<int, string>();
         parentProcessIds = result;
+        processNames = names;
         var handle = NativeMethods.CreateToolhelp32Snapshot(NativeMethods.Th32csSnapProcess, 0);
         if (handle == IntPtr.Zero || handle == new IntPtr(-1)) return false;
 
@@ -625,6 +633,7 @@ internal static class ProcessRelationshipSnapshot
                     result[(int)entry.ProcessId] = entry.ParentProcessId <= int.MaxValue
                         ? (int)entry.ParentProcessId
                         : null;
+                    names[(int)entry.ProcessId] = entry.ExeFile ?? string.Empty;
                 }
             } while (NativeMethods.Process32Next(handle, ref entry));
 

@@ -472,7 +472,8 @@ public static class ProcessRelationshipPolicy
         int processId,
         IReadOnlyCollection<int> sampledSafetyScope,
         IReadOnlyDictionary<int, int?> currentParentProcessIds,
-        out IReadOnlySet<int> refreshedSafetyScope)
+        out IReadOnlySet<int> refreshedSafetyScope,
+        IReadOnlyDictionary<int, string>? currentProcessNames = null)
     {
         // Retain sampled links if a process exited, then add relationships recovered or created since planning.
         var result = sampledSafetyScope.ToHashSet();
@@ -480,8 +481,21 @@ public static class ProcessRelationshipPolicy
         refreshedSafetyScope = result;
         if (!currentParentProcessIds.ContainsKey(processId)) return false;
 
-        AddAncestors(processId, currentParentProcessIds, result);
-        AddDescendants(processId, currentParentProcessIds, result);
+        var added = new HashSet<int>();
+        AddAncestors(processId, currentParentProcessIds, added);
+        AddDescendants(processId, currentParentProcessIds, added);
+        foreach (var id in added)
+        {
+            // System processes that sampling never sees (explorer, svchost, sihost...) are not
+            // part of any program. Planning cannot weigh them, so the pre-trim check must not
+            // either: Explorer in the foreground used to block every program launched from the
+            // desktop (2026-11-22 diagnostics: 19 skips). Other missing relatives still count.
+            if (id != processId && currentProcessNames is not null &&
+                currentProcessNames.TryGetValue(id, out var name) &&
+                SystemProcessPolicy.IsAlwaysExcluded(name, null))
+                continue;
+            result.Add(id);
+        }
         return true;
     }
 

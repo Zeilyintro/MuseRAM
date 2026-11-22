@@ -1899,6 +1899,9 @@
   </Style>
   <Style TargetType="ListBox">
     <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel" />
+    <!-- Rows take the list's width and trim, instead of growing wider and scrolling sideways
+         (the rules page clipped its right column when the sidebar was expanded). -->
+    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
     <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
@@ -1909,7 +1912,8 @@
         <ControlTemplate TargetType="ListBox">
           <Border local:Smooth.Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                   BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5">
-            <ScrollViewer Padding="{TemplateBinding Padding}" Focusable="False" CanContentScroll="True">
+            <ScrollViewer Padding="{TemplateBinding Padding}" Focusable="False" CanContentScroll="True"
+                          HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}">
               <ItemsPresenter />
             </ScrollViewer>
           </Border>
@@ -1980,7 +1984,8 @@
         <ControlTemplate TargetType="ListBox">
           <Border local:Smooth.Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                   BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
-            <ScrollViewer Padding="{TemplateBinding Padding}" Focusable="False" CanContentScroll="False">
+            <ScrollViewer Padding="{TemplateBinding Padding}" Focusable="False" CanContentScroll="False"
+                          HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}">
               <Grid>
                 <Canvas x:Name="GlideLayer" IsHitTestVisible="False">
                   <Border x:Name="GlideIndicator" CornerRadius="6" Background="{DynamicResource AccentSoftBrush}" Visibility="Collapsed" />

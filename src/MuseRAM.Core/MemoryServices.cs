@@ -185,12 +185,13 @@ public sealed class WorkingSetTrimmer
                     Skipped: true));
             }
             stageStarted = Stopwatch.GetTimestamp();
-            if (!ProcessRelationshipSnapshot.TryCapture(out var currentParentProcessIds) ||
+            if (!ProcessRelationshipSnapshot.TryCapture(out var currentParentProcessIds, out var currentProcessNames) ||
                 !ProcessRelationshipPolicy.TryRefreshSafetyScope(
                     processId,
                     relatedProcessIds,
                     currentParentProcessIds,
-                    out var currentSafetyScope))
+                    out var currentSafetyScope,
+                    currentProcessNames))
             {
                 relationshipCheckMilliseconds = Stopwatch.GetElapsedTime(stageStarted).TotalMilliseconds;
                 return Complete(new TrimResult(

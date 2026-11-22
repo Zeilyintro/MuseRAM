@@ -2518,6 +2518,37 @@ public class ProcessTrimSafetyPolicyTests
     }
 
     [Fact]
+    public void ExecutionSafetyScopeIgnoresTheShellButKeepsOtherMissingAncestors()
+    {
+        // explorer (1) -> launcher (2) -> app (3); sampling saw only the app.
+        var parents = new Dictionary<int, int?> { [1] = null, [2] = 1, [3] = 2 };
+        var names = new Dictionary<int, string> { [1] = "explorer.exe", [2] = "launcher.exe", [3] = "app.exe" };
+
+        Assert.True(ProcessRelationshipPolicy.TryRefreshSafetyScope(
+            3, new HashSet<int> { 3 }, parents, out var scope, names));
+
+        Assert.Equal(new[] { 2, 3 }, scope.OrderBy(id => id));
+        // Explorer in the foreground no longer blocks a program launched from the desktop ...
+        Assert.True(ProcessInteractionSafetyPolicy.Evaluate(
+            scope, foregroundProcessId: 1, visibleWindowProcessIds: new HashSet<int>()).CanTrim);
+        // ... while a foreground launcher still protects what it started.
+        Assert.False(ProcessInteractionSafetyPolicy.Evaluate(
+            scope, foregroundProcessId: 2, visibleWindowProcessIds: new HashSet<int>()).CanTrim);
+    }
+
+    [Fact]
+    public void ExecutionSafetyScopeIgnoresSystemProcessesAmongDescendants()
+    {
+        var parents = new Dictionary<int, int?> { [1] = null, [2] = 1, [3] = 1 };
+        var names = new Dictionary<int, string> { [1] = "app.exe", [2] = "conhost.exe", [3] = "app-helper.exe" };
+
+        Assert.True(ProcessRelationshipPolicy.TryRefreshSafetyScope(
+            1, new HashSet<int> { 1 }, parents, out var scope, names));
+
+        Assert.Equal(new[] { 1, 3 }, scope.OrderBy(id => id));
+    }
+
+    [Fact]
     public void ExecutionSafetyScopeIncludesDescendantsBeyondThePreviousDepthLimit()
     {
         var currentParentProcessIds = new Dictionary<int, int?> { [1] = null };
