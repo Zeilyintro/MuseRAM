@@ -783,6 +783,45 @@
     <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
   </Style>
+  <!-- Sidebar footer memory card; also the entry to the health report. When selected the card
+       goes transparent so the sliding navigation highlight underneath shows through. -->
+  <Style x:Key="SidebarMemoryCardStyle" TargetType="ToggleButton">
+    <Setter Property="Padding" Value="10,9" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ToggleButton">
+          <Grid>
+            <Border x:Name="Root" local:Smooth.Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Stretch" TextElement.Foreground="{TemplateBinding Foreground}" />
+            </Border>
+            <Border x:Name="KeyboardFocusRing" BorderBrush="Transparent" BorderThickness="1" CornerRadius="10" IsHitTestVisible="False" />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Root" Property="local:Smooth.Background" Value="{DynamicResource NavigationHoverBrush}" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Root" Property="local:Smooth.Background" Value="{DynamicResource NavigationPressedBrush}" /></Trigger>
+            <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="Root" Property="local:Smooth.Background" Value="Transparent" />
+            </Trigger>
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions>
+                <Condition Binding="{Binding IsKeyboardFocused, RelativeSource={RelativeSource TemplatedParent}}" Value="True" />
+                <Condition Binding="{Binding Path=(local:InputModality.IsKeyboardMode), RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+              </MultiDataTrigger.Conditions>
+              <Setter TargetName="KeyboardFocusRing" Property="BorderBrush" Value="{DynamicResource TextBrush}" />
+            </MultiDataTrigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <Style x:Key="SidebarGroupLabelStyle" TargetType="TextBlock">
     <Setter Property="Margin" Value="10,0,0,4" />
     <Setter Property="Height" Value="22" />

@@ -16,6 +16,31 @@ public sealed class ProcessSampler
     private readonly Dictionary<int, CachedText> _names = new();
     private readonly Dictionary<int, CachedText> _paths = new();
     public ProcessCaptureDiagnostics LastCaptureDiagnostics { get; private set; }
+    /// <summary>Whole-machine process totals from the last capture, including processes the snapshots leave out.</summary>
+    public ProcessCaptureTotals LastCaptureTotals { get; private set; }
+
+    /// <summary>
+    /// Private working sets of every process (system ones too), and the Memory Compression store
+    /// separately: the store holds other processes' compressed pages and is shown as its own part.
+    /// It is a child of System (PID 4), so only those few names are read.
+    /// </summary>
+    private ProcessCaptureTotals Totals()
+    {
+        long privateWorkingSet = 0;
+        long compression = 0;
+        foreach (var entry in _entries)
+        {
+            if (entry.ProcessId == 0) continue;
+            if (entry.ParentProcessId == 4 &&
+                string.Equals(_systemProcesses.ReadName(entry), "Memory Compression", StringComparison.OrdinalIgnoreCase))
+            {
+                compression += entry.WorkingSetBytes;
+                continue;
+            }
+            privateWorkingSet += Math.Max(0, entry.PrivateWorkingSetBytes);
+        }
+        return new ProcessCaptureTotals(privateWorkingSet, compression);
+    }
 
     public IReadOnlyList<ProcessSnapshot> Capture(
         IReadOnlyDictionary<int, DateTimeOffset>? lastTrimTimes = null,
@@ -31,6 +56,7 @@ public sealed class ProcessSampler
         var relationshipStarted = Stopwatch.GetTimestamp();
         if (!_systemProcesses.TryQuery(_entries))
             throw new InvalidOperationException("Unable to capture the system process list.");
+        LastCaptureTotals = Totals();
         var relationshipDuration = Stopwatch.GetElapsedTime(relationshipStarted);
         var windowStarted = Stopwatch.GetTimestamp();
         var windowStates = CaptureWindowStates(out var mainWindows);
@@ -134,7 +160,10 @@ public sealed class ProcessSampler
                         lastForegroundAt)
                     {
                         PageFaultCount = entry.PageFaultCount,
-                    IoReadBytesPerSecond = io.ReadBytesPerSecond,
+                        PrivateBytes = entry.PrivateBytes,
+                        HandleCount = entry.HandleCount,
+                        PrivateWorkingSetBytes = entry.PrivateWorkingSetBytes,
+                        IoReadBytesPerSecond = io.ReadBytesPerSecond,
                         IoWriteBytesPerSecond = io.WriteBytesPerSecond,
                         IoSampleIntervalSeconds = io.SampleIntervalSeconds,
                         IoReadTransferCount = io.ReadTransferCount,

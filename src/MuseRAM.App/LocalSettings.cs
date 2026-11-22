@@ -55,6 +55,8 @@ public sealed class LocalSettings
     public bool StartWithWindows { get; set; }
     public bool LightTheme { get; set; } = true;
     public bool SidebarCollapsed { get; set; } = true;
+    /// <summary>Benefit learning list order: Recent, WorkingSet, Rebound or Name.</summary>
+    public string BenefitLearningSort { get; set; } = "Recent";
     /// <summary>Width the user dragged the expanded sidebar to; null means the default.</summary>
     public double? SidebarWidth { get; set; }
     /// <summary>Size the user last left the main window at; null means the default size.</summary>
@@ -174,6 +176,7 @@ public sealed class LocalSettings
         StartWithWindows = StartWithWindows,
         LightTheme = LightTheme,
         SidebarCollapsed = SidebarCollapsed,
+        BenefitLearningSort = BenefitLearningSort,
         SidebarWidth = SidebarWidth,
         WindowWidth = WindowWidth,
         WindowHeight = WindowHeight,
@@ -1162,6 +1165,7 @@ public static class AppDataPaths
     public static string BenefitLearningFile => Path.Combine(RootDirectory, "benefit-learning.json");
     public static string RuntimeProgressFile => Path.Combine(RootDirectory, "runtime-state.json");
     public static string ReboundHistoryFile => Path.Combine(RootDirectory, "rebound-history.json");
+    public static string HealthDirectory => Path.Combine(RootDirectory, "health");
     public static string CalibrationMetricsFile => Path.Combine(DiagnosticsDirectory, "calibration-metrics.jsonl");
     public static string DiagnosticLogFile => Path.Combine(DiagnosticsDirectory, "museram.log");
 

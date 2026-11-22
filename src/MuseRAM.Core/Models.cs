@@ -141,6 +141,12 @@ public sealed record ProcessSnapshot(
 {
     /// <summary>Cumulative page faults of the process (soft and hard), for fault-rate guards.</summary>
     public uint PageFaultCount { get; init; }
+    /// <summary>Private committed bytes (not affected by working-set trimming); 0 when unknown.</summary>
+    public long PrivateBytes { get; init; }
+    /// <summary>Open handle count; 0 when unknown.</summary>
+    public uint HandleCount { get; init; }
+    /// <summary>Resident pages only this process uses (no shared pages), so it sums across processes; 0 when unknown.</summary>
+    public long PrivateWorkingSetBytes { get; init; }
     public double IoReadBytesPerSecond { get; init; }
     public double IoWriteBytesPerSecond { get; init; }
     public double IoSampleIntervalSeconds { get; init; }

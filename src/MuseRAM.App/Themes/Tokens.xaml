@@ -46,6 +46,18 @@
   <SolidColorBrush x:Key="DangerSoftBrush" Color="#2C1616" />
   <SolidColorBrush x:Key="ToastBrush" Color="#18181B" />
   <SolidColorBrush x:Key="ChartSecondaryBrush" Color="#3B4C78" />
+  <SolidColorBrush x:Key="ChartSeries1Brush" Color="#3987E5" />
+  <SolidColorBrush x:Key="ChartSeries2Brush" Color="#D95926" />
+  <SolidColorBrush x:Key="ChartSeries3Brush" Color="#199E70" />
+  <SolidColorBrush x:Key="ChartSeries4Brush" Color="#C98500" />
+  <SolidColorBrush x:Key="ChartSeries5Brush" Color="#D55181" />
+  <SolidColorBrush x:Key="ChartOtherBrush" Color="#52525B" />
+  <SolidColorBrush x:Key="CompositionKernelBrush" Color="#A1A1AA" />
+  <SolidColorBrush x:Key="CompositionCompressionBrush" Color="#9085E9" />
+  <SolidColorBrush x:Key="CompositionSharedBrush" Color="#3F3F46" />
+  <SolidColorBrush x:Key="CompositionModifiedBrush" Color="#A87B63" />
+  <SolidColorBrush x:Key="CompositionStandbyBrush" Color="#2B4A73" />
+  <SolidColorBrush x:Key="CompositionFreeBrush" Color="#27272A" />
   <!-- Interface font stack, shared by the main window, dialogs, menus and tooltips. -->
   <FontFamily x:Key="UiFontFamily">Segoe UI, Microsoft YaHei UI</FontFamily>
   <SolidColorBrush x:Key="TierLiteBrush" Color="#16A34A" />

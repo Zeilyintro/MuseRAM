@@ -1,0 +1,604 @@
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
+using MuseRAM.Core;
+using Clipboard = System.Windows.Clipboard;
+
+namespace MuseRAM.App;
+
+public sealed record HealthAnomalyRow(
+    string Name,
+    string KindLabel,
+    string Evidence,
+    string Advice,
+    IReadOnlyList<double> Series,
+    string SeriesHelp)
+{
+    public bool HasSeries => Series.Count > 1;
+}
+
+/// <summary>One legend entry under a chart.</summary>
+public sealed record HealthLegendItem(string Name, System.Windows.Media.Brush Brush, int Index = 0, bool IsFocused = true);
+
+public sealed record HealthTopRow(
+    string Key,
+    string Name,
+    string AveragePrivate,
+    string AverageWorkingSet,
+    string ForegroundShare,
+    IReadOnlyList<double> Series,
+    string SeriesHelp);
+
+// Memory health report. Every process capture is folded into the current clock hour (no extra
+// sampling); finished hours go to health\yyyy-MM-dd.json. The report is computed only while its
+// page is open, plus once an hour for the anomaly hint on the sidebar memory card.
+public partial class MainWindow
+{
+    private static readonly TimeSpan HealthBadgeStartupDelay = TimeSpan.FromSeconds(30);
+    private readonly HealthAccumulator _healthAccumulator = new();
+    private readonly HealthDataStore _healthStore = new(AppDataPaths.HealthDirectory);
+    private readonly object _healthStoreGate = new();
+    private int _healthRangeHours = 168;
+    private int _healthRefreshVersion;
+    private string _healthReportText = string.Empty;
+    private HealthHeatMetric _healthHeatMetric = HealthHeatMetric.Average;
+    // Held only while the report page is visible, for the process detail view.
+    private IReadOnlyList<HealthHour>? _healthHours;
+    private HealthReport? _healthReport;
+    private string? _healthDetailKey;
+    // Focused line in each trend chart, kept across refreshes by series name.
+    private string? _healthTrendFocusName;
+    private int _healthDetailFocus;
+
+    private void InitializeHealth()
+    {
+        _ = Task.Run(() => RunHealthStore(store => store.Prune(DateTimeOffset.Now), "prune"));
+        var timer = new DispatcherTimer { Interval = HealthBadgeStartupDelay };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            RefreshHealthBadge();
+        };
+        timer.Start();
+        HealthPage.IsVisibleChanged += (_, _) =>
+        {
+            if (HealthPage.IsVisible)
+            {
+                RefreshHealthReport();
+                return;
+            }
+            // The tray should not keep a week of parsed hours around.
+            _healthHours = null;
+            _healthReport = null;
+        };
+        HealthTopBars.ItemActivated += (_, index) => ToggleHealthDetail(index);
+    }
+
+    /// <summary>Called after each process capture, with the families it produced.</summary>
+    private void ObserveHealth()
+    {
+        if (_currentMemory.TotalPhysicalBytes == 0) return;
+        HealthHour? finished;
+        try
+        {
+            finished = _healthAccumulator.Observe(DateTimeOffset.Now, _currentMemory, _families, ReadComposition());
+        }
+        catch (Exception exception)
+        {
+            _diagnosticLog.Warning("Health sample was skipped.", exception);
+            return;
+        }
+        if (finished is null) return;
+        _ = Task.Run(() =>
+        {
+            RunHealthStore(store =>
+            {
+                store.Append(finished);
+                store.Prune(DateTimeOffset.Now);
+            }, "append");
+            Dispatcher.BeginInvoke(() =>
+            {
+                RefreshHealthBadge();
+                if (HealthPage.IsVisible) RefreshHealthReport();
+            });
+        });
+    }
+
+    /// <summary>Writes the hour so far on exit; a later start in the same hour is merged on read.</summary>
+    private void FlushHealth()
+    {
+        if (_healthAccumulator.Snapshot() is not { } partial) return;
+        RunHealthStore(store => store.Append(partial), "flush");
+        _healthAccumulator.Reset();
+    }
+
+    private void RunHealthStore(Action<HealthDataStore> action, string operation)
+    {
+        try
+        {
+            lock (_healthStoreGate) action(_healthStore);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _diagnosticLog.Warning($"Health data {operation} failed.", exception);
+        }
+    }
+
+    /// <summary>Stored hours plus the hour in progress, so a fresh install shows something at once.</summary>
+    private IReadOnlyList<HealthHour> LoadHealthHours(DateTimeOffset now, HealthHour? live)
+    {
+        IReadOnlyList<HealthHour> stored = Array.Empty<HealthHour>();
+        try
+        {
+            lock (_healthStoreGate) stored = _healthStore.Load(now);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _diagnosticLog.Warning("Health data could not be read.", exception);
+        }
+        return live is null ? stored : HealthDataStore.Merge(stored.Append(live));
+    }
+
+    private async void RefreshHealthBadge()
+    {
+        var now = DateTimeOffset.Now;
+        var live = _healthAccumulator.Snapshot();
+        var report = await Task.Run(() => HealthReportBuilder.Build(LoadHealthHours(now, live), now, 168));
+        ApplyHealthBadge(report.Anomalies.Count + _currentProtectionSuggestions.Count +
+                         (RetainedShare() is { } share && HealthReportBuilder.SuggestsMoreMemory(report, share) ? 1 : 0));
+    }
+
+    private void ApplyHealthBadge(int count)
+    {
+        SidebarHealthDot.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (count > 0)
+        {
+            SidebarHealthHint.Text = TF("HealthAnomalyCountFormat", count);
+            SidebarHealthHint.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "WarningBrush");
+        }
+        else
+        {
+            SidebarHealthHint.SetResourceReference(System.Windows.Controls.TextBlock.TextProperty, "HealthReportShort");
+            SidebarHealthHint.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "MutedBrush");
+        }
+    }
+
+    private void HealthRange_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleButton { Tag: string tag } || !int.TryParse(tag, out var hours)) return;
+        _healthRangeHours = hours;
+        SyncHealthRangeButtons(animate: true);
+        RefreshHealthReport();
+    }
+
+    private void SyncHealthRangeButtons(bool animate)
+    {
+        HealthRange24Button.IsChecked = _healthRangeHours == 24;
+        HealthRange7Button.IsChecked = _healthRangeHours != 24;
+        SegmentIndicator.MoveTo(HealthRangeIndicator, _healthRangeHours == 24 ? HealthRange24Button : HealthRange7Button, animate);
+    }
+
+    private async void RefreshHealthReport()
+    {
+        if (!HealthPage.IsVisible) return;
+        SyncHealthRangeButtons(animate: true);
+        SyncHealthHeatMetricButtons(animate: true);
+        var version = ++_healthRefreshVersion;
+        var now = DateTimeOffset.Now;
+        var range = _healthRangeHours;
+        var live = _healthAccumulator.Snapshot();
+        var (report, weekly, hours) = await Task.Run(() =>
+        {
+            var hours = LoadHealthHours(now, live);
+            var selected = HealthReportBuilder.Build(hours, now, range);
+            return (selected, range == 168 ? selected : HealthReportBuilder.Build(hours, now, 168), hours);
+        });
+        if (version != _healthRefreshVersion || !HealthPage.IsVisible) return;
+        _healthHours = hours;
+        _healthReport = report;
+        RenderHealthReport(report, weekly);
+        ApplyHealthBadge(weekly.Anomalies.Count + _currentProtectionSuggestions.Count +
+                         (RetainedShare() is { } share && HealthReportBuilder.SuggestsMoreMemory(weekly, share) ? 1 : 0));
+    }
+
+    private void RenderHealthReport(HealthReport report, HealthReport weekly)
+    {
+        var rangeText = T(report.RangeHours == 24 ? "HealthRangeText24" : "HealthRangeText7");
+        var tight = FormatHealthDuration(report.MinutesAbove85PerDay);
+        HealthHeadline.Text = !report.HasData
+            ? T("HealthHeadlineNoData")
+            : report.MinutesAbove85PerDay >= 1
+                ? report.BusiestHourOfDay is { } hour
+                    ? TF("HealthHeadlineTightFormat", rangeText, tight, hour)
+                    : TF("HealthHeadlineTightNoHourFormat", rangeText, tight)
+                : TF("HealthHeadlineCalmFormat", rangeText, report.AverageLoadPercent);
+        HealthCoverageText.Text = !report.HasData
+            ? T("HealthCoverageNone")
+            : weekly.DaysWithData >= HealthRecordingPolicy.RetentionDays
+                ? TF("HealthCoverageCompleteFormat", weekly.DaysWithData, weekly.CoveredHours)
+                : TF("HealthCoverageFormat", weekly.DaysWithData, weekly.CoveredHours,
+                    HealthRecordingPolicy.RetentionDays - weekly.DaysWithData);
+
+        HealthStatAverage.Text = report.HasData ? $"{report.AverageLoadPercent:0}%" : "--";
+        HealthStatPeak.Text = report.HasData ? $"{report.PeakLoadPercent:0}%" : "--";
+        HealthStatTight.Text = report.HasData ? tight : "--";
+        HealthStatCommit.Text = report.HasData ? $"{report.PeakCommitPercent:0}%" : "--";
+        HealthAverageMeter.Value = report.HasData ? report.AverageLoadPercent : 0;
+        HealthPeakMeter.Value = report.HasData ? report.PeakLoadPercent : 0;
+        HealthCommitMeter.Value = report.HasData ? report.PeakCommitPercent : 0;
+        // 7 days: one bar per day. 24 hours: two days would make two wide bars, so one bar per hour.
+        HealthTightBars.Values = report.RangeHours <= 24
+            ? report.HourlyTightMinutes
+            : report.DailyTight.Select(day => day.MinutesAbove85).ToArray();
+        HealthTightBars.SetResourceReference(ToolTipProperty, report.RangeHours <= 24 ? "HealthTightBarsHourlyHelp" : "HealthTightBarsHelp");
+
+        var retained = RetainedShare();
+        var anomalies = CreateShortageRows(weekly, retained)
+            .Concat(report.Anomalies.Select(CreateHealthAnomalyRow))
+            .Concat(CreateReboundAnomalyRows())
+            .ToArray();
+        HealthAnomalyList.ItemsSource = anomalies;
+        HealthAnomalyEmpty.Text = anomalies.Length > 0
+            ? string.Empty
+            : T(weekly.CoveredHours >= 24 ? "HealthAnomalyNone" : "HealthAnomalyNoneYet");
+        HealthAnomalyEmpty.Visibility = anomalies.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
+
+        HealthHeat.Days = report.Heat;
+        HealthHeat.Metric = _healthHeatMetric;
+        HealthHeatSummary.Text = report.HasData && report.PeakLoadAt is { } peakAt
+            ? TF("HealthHeatSummaryFormat", report.CoveredHours, report.HoursAbove85, report.PeakLoadPercent, peakAt.LocalDateTime)
+            : string.Empty;
+        RenderHealthTrend(report);
+        HealthTags.ItemsSource = CreateHealthTags(report, weekly);
+        RenderComposition();
+        HealthTightHoursText.Text = T(report.Heat.Count > 0 ? "HealthTightHoursDescription" : "HealthTightHoursEmpty");
+
+        HealthEffectTrim.Text = FormatMetricBytes(_cumulativeTrimBytes);
+        HealthEffectNetGain.Text = FormatMetricBytes(_cumulativeNetGainBytes);
+        HealthEffectRetained.Text = retained is { } share ? $"{share * 100:0}%" : "--";
+        HealthRetainedMeter.Value = retained is { } value ? value * 100 : 0;
+        HealthEffectSuggestions.Text = TF("HealthCountFormat", _currentProtectionSuggestions.Count);
+
+        var top = report.TopApps.Select(app => new HealthTopRow(
+                app.Key,
+                app.Name,
+                DisplayFormat.Bytes(app.AveragePrivateBytes),
+                DisplayFormat.Bytes(app.AverageWorkingSetBytes),
+                $"{app.ForegroundShare * 100:0}%",
+                app.Series,
+                T("HealthSeriesHelpPrivate")))
+            .ToArray();
+        HealthTopBars.Items = report.TopApps.Zip(top, (app, row) => new HealthRankItem(
+                app.Name,
+                app.AveragePrivateBytes,
+                row.AveragePrivate,
+                TF("HealthTopSecondaryFormat", row.AverageWorkingSet, row.ForegroundShare),
+                new[]
+                {
+                    (T("HealthAveragePrivate"), row.AveragePrivate),
+                    (T("HealthPeakPrivate"), DisplayFormat.Bytes(app.PeakPrivateBytes)),
+                    (T("HealthAverageWorkingSet"), row.AverageWorkingSet),
+                    (T("HealthForegroundShare"), row.ForegroundShare)
+                }))
+            .ToArray();
+        HealthTopBars.Height = top.Length * HealthRankBars.RowHeight;
+        // Keep the open detail when its process is still listed; otherwise close it.
+        var detailIndex = _healthDetailKey is null ? -1 : report.TopApps.ToList().FindIndex(app =>
+            string.Equals(app.Key, _healthDetailKey, StringComparison.OrdinalIgnoreCase));
+        if (detailIndex < 0) CloseHealthDetail();
+        else ShowHealthDetail(detailIndex, reveal: false);
+        HealthTopBars.Visibility = top.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        HealthTopEmpty.Text = T("HealthTopEmpty");
+        HealthTopEmpty.Visibility = top.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
+
+        _healthReportText = BuildHealthReportText(report, anomalies, top);
+    }
+
+    private static readonly string[] HealthSeriesBrushKeys =
+        { "ChartSeries1Brush", "ChartSeries2Brush", "ChartSeries3Brush", "ChartSeries4Brush", "ChartSeries5Brush" };
+
+    private System.Windows.Media.Brush HealthBrush(string key) =>
+        TryFindResource(key) as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Gray;
+
+    /// <summary>Stacked hourly private memory of the top consumers plus "other", with its legend.</summary>
+    private void RenderHealthTrend(HealthReport report)
+    {
+        var series = report.Trend.Series
+            .Select((entry, index) => new HealthChartSeries(
+                entry.IsOther ? T("HealthTrendOther") : entry.Name,
+                HealthBrush(entry.IsOther ? "ChartOtherBrush" : HealthSeriesBrushKeys[Math.Min(index, HealthSeriesBrushKeys.Length - 1)]),
+                entry.Values))
+            .ToArray();
+        HealthTrend.Hours = report.Trend.Hours;
+        HealthTrend.Series = series;
+        var focus = Math.Max(0, Array.FindIndex(series, entry => entry.Name == _healthTrendFocusName));
+        SetHealthTrendFocus(focus);
+        var empty = series.Length == 0;
+        HealthTrend.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+        HealthTrendNowCaption.Visibility = HealthTrendNowValue.Visibility = HealthTrend.Visibility;
+        HealthTrendEmpty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SetHealthTrendFocus(int focus)
+    {
+        var series = HealthTrend.Series;
+        if (series.Count == 0)
+        {
+            HealthTrendLegend.ItemsSource = Array.Empty<HealthLegendItem>();
+            return;
+        }
+        focus = Math.Clamp(focus, 0, series.Count - 1);
+        _healthTrendFocusName = series[focus].Name;
+        HealthTrend.FocusIndex = focus;
+        HealthTrendLegend.ItemsSource = series.Select((entry, index) => new HealthLegendItem(entry.Name, entry.Brush, index, index == focus)).ToArray();
+        var (_, last, _) = HealthTrendChart.Change(series[focus].Values);
+        HealthTrendNowCaption.Text = TF("HealthTrendNowFormat", series[focus].Name);
+        HealthTrendNowValue.Text = last is { } value ? DisplayFormat.Bytes((long)value) : "--";
+    }
+
+    private void HealthTrendLegend_OnMouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: int index }) SetHealthTrendFocus(index);
+    }
+
+    private void HealthDetailLegend_OnMouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: int index }) return;
+        _healthDetailFocus = index;
+        HealthDetailChart.FocusIndex = index;
+        HealthDetailLegend.ItemsSource = HealthDetailChart.Series
+            .Select((entry, position) => new HealthLegendItem(entry.Name, entry.Brush, position, position == index)).ToArray();
+    }
+
+    private void HealthHeatMetric_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ToggleButton { Tag: string tag } || !Enum.TryParse<HealthHeatMetric>(tag, out var metric)) return;
+        _healthHeatMetric = metric;
+        HealthHeat.Metric = metric;
+        SyncHealthHeatMetricButtons(animate: true);
+    }
+
+    private void SyncHealthHeatMetricButtons(bool animate)
+    {
+        var buttons = new (ToggleButton Button, HealthHeatMetric Metric)[]
+        {
+            (HealthHeatAverageButton, HealthHeatMetric.Average),
+            (HealthHeatPeakButton, HealthHeatMetric.Peak),
+            (HealthHeatCommitButton, HealthHeatMetric.Commit)
+        };
+        foreach (var (button, metric) in buttons) button.IsChecked = metric == _healthHeatMetric;
+        SegmentIndicator.MoveTo(HealthHeatMetricIndicator, buttons.First(pair => pair.Metric == _healthHeatMetric).Button, animate);
+    }
+
+    /// <summary>Clicking a ranked row opens its detail below the list; clicking it again closes it.</summary>
+    private void ToggleHealthDetail(int index)
+    {
+        if (_healthReport is not { } report || index < 0 || index >= report.TopApps.Count) return;
+        if (string.Equals(_healthDetailKey, report.TopApps[index].Key, StringComparison.OrdinalIgnoreCase))
+        {
+            CloseHealthDetail();
+            return;
+        }
+        ShowHealthDetail(index, reveal: true);
+    }
+
+    private void HealthDetailClose_OnClick(object sender, RoutedEventArgs e) => CloseHealthDetail();
+
+    private void CloseHealthDetail()
+    {
+        _healthDetailKey = null;
+        HealthTopBars.SelectedIndex = -1;
+        HealthDetailPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowHealthDetail(int index, bool reveal)
+    {
+        if (_healthReport is not { } report || _healthHours is not { } hours || index >= report.TopApps.Count) return;
+        var app = report.TopApps[index];
+        _healthDetailKey = app.Key;
+        HealthTopBars.SelectedIndex = index;
+
+        var (hourStarts, privateBytes, workingSet) = HealthReportBuilder.AppSeries(hours, report.GeneratedAt, report.RangeHours, app.Key);
+        var recordedHours = privateBytes.Count(value => value.HasValue);
+        HealthDetailTitle.Text = app.Name;
+        HealthDetailSubtitle.Text = TF("HealthDetailSubtitleFormat", recordedHours);
+
+        HealthDetailStats.Children.Clear();
+        foreach (var (label, value) in new[]
+                 {
+                     (T("HealthAveragePrivate"), DisplayFormat.Bytes(app.AveragePrivateBytes)),
+                     (T("HealthPeakPrivate"), DisplayFormat.Bytes(app.PeakPrivateBytes)),
+                     (T("HealthAverageWorkingSet"), DisplayFormat.Bytes(app.AverageWorkingSetBytes)),
+                     (T("HealthForegroundShare"), $"{app.ForegroundShare * 100:0}%")
+                 })
+        {
+            var cell = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
+            var caption = new TextBlock { Text = label, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
+            caption.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            var number = new TextBlock { Text = value, FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 3, 0, 0) };
+            number.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
+            cell.Children.Add(caption);
+            cell.Children.Add(number);
+            HealthDetailStats.Children.Add(cell);
+        }
+
+        var series = new[]
+        {
+            new HealthChartSeries(T("HealthDetailPrivate"), HealthBrush("ChartSeries1Brush"), privateBytes),
+            new HealthChartSeries(T("HealthDetailWorkingSet"), HealthBrush("ChartSeries3Brush"), workingSet)
+        };
+        HealthDetailChart.Hours = hourStarts;
+        HealthDetailChart.Series = series;
+        _healthDetailFocus = Math.Clamp(_healthDetailFocus, 0, series.Length - 1);
+        HealthDetailChart.FocusIndex = _healthDetailFocus;
+        HealthDetailLegend.ItemsSource = series.Select((entry, position) => new HealthLegendItem(entry.Name, entry.Brush, position, position == _healthDetailFocus)).ToArray();
+
+        var findings = report.Anomalies
+            .Where(anomaly => string.Equals(anomaly.Key, app.Key, StringComparison.OrdinalIgnoreCase))
+            .Select(CreateHealthAnomalyRow)
+            .Concat(CreateReboundAnomalyRows().Where(row => string.Equals(row.Name, app.Name, StringComparison.CurrentCultureIgnoreCase)))
+            .Select(row => TF("HealthDetailFindingFormat", row.KindLabel, row.Evidence))
+            .ToArray();
+        HealthDetailFindings.Text = findings.Length == 0 ? T("HealthDetailNoFindings") : string.Join(Environment.NewLine, findings);
+
+        var wasHidden = HealthDetailPanel.Visibility != Visibility.Visible;
+        HealthDetailPanel.Visibility = Visibility.Visible;
+        if (reveal && wasHidden && IsLoaded) Reveal.Show(HealthDetailPanel, rise: 6);
+    }
+
+    /// <summary>
+    /// The machine-level finding: memory is often tight, commit nears its limit and trimming keeps
+    /// little. Only then is it reported, as one more anomaly; MuseRAM cannot fix this case.
+    /// </summary>
+    private IEnumerable<HealthAnomalyRow> CreateShortageRows(HealthReport weekly, double? retained)
+    {
+        // Without learning samples the retention rate is unknown, so no conclusion is drawn.
+        if (retained is not { } share || !HealthReportBuilder.SuggestsMoreMemory(weekly, share)) yield break;
+        yield return new HealthAnomalyRow(
+            T("HealthWholeSystem"),
+            T("HealthKindShortage"),
+            TF("HealthEvidenceShortageFormat", FormatHealthDuration(weekly.MinutesAbove85PerDay), weekly.PeakCommitPercent, (retained ?? 0) * 100),
+            T("HealthAdviceShortage"),
+            Array.Empty<double>(),
+            string.Empty);
+    }
+
+    private HealthAnomalyRow CreateHealthAnomalyRow(HealthAnomaly anomaly) => anomaly.Kind switch
+    {
+        HealthAnomalyKind.GrowingMemory => new HealthAnomalyRow(
+            anomaly.Name,
+            T("HealthKindGrowingMemory"),
+            TF("HealthEvidenceGrowingFormat", anomaly.From.LocalDateTime, anomaly.Hours,
+                DisplayFormat.Bytes(anomaly.StartValue), DisplayFormat.Bytes(anomaly.EndValue)),
+            T("HealthAdviceGrowing"),
+            anomaly.Series,
+            T("HealthSeriesHelpPrivate")),
+        HealthAnomalyKind.BusyInBackground => new HealthAnomalyRow(
+            anomaly.Name,
+            T("HealthKindBusy"),
+            // Disk I/O is only worth mentioning when it is what made the app busy.
+            anomaly.EndValue >= HealthReportBuilder.BusyIoBytesPerSecond
+                ? TF("HealthEvidenceBusyFormat", anomaly.Hours, anomaly.Rate, DisplayFormat.Bytes(anomaly.EndValue))
+                : TF("HealthEvidenceBusyCpuFormat", anomaly.Hours, anomaly.Rate),
+            T("HealthAdviceBusy"),
+            anomaly.Series,
+            T("HealthSeriesHelpCpu")),
+        HealthAnomalyKind.GrowingHandles => new HealthAnomalyRow(
+            anomaly.Name,
+            T("HealthKindHandles"),
+            TF("HealthEvidenceHandlesFormat", anomaly.Hours, anomaly.StartValue, anomaly.EndValue),
+            T("HealthAdviceHandles"),
+            anomaly.Series,
+            T("HealthSeriesHelpHandles")),
+        _ => new HealthAnomalyRow(
+            anomaly.Name,
+            T("HealthKindLarger"),
+            TF("HealthEvidenceLargerFormat", DisplayFormat.Bytes(anomaly.EndValue), DisplayFormat.Bytes(anomaly.StartValue), anomaly.Rate),
+            T("HealthAdviceLarger"),
+            anomaly.Series,
+            T("HealthSeriesHelpPrivate"))
+    };
+
+    /// <summary>"Trimmed but comes right back": the existing protection suggestions, not a new rule.</summary>
+    private IEnumerable<HealthAnomalyRow> CreateReboundAnomalyRows() => _currentProtectionSuggestions
+        .GroupBy(suggestion => suggestion.FamilyKey, StringComparer.OrdinalIgnoreCase)
+        .Select(group =>
+        {
+            var suggestion = group.OrderByDescending(item => item.SampleCount).First();
+            var name = _families.FirstOrDefault(family =>
+                           string.Equals(family.Key, group.Key, StringComparison.OrdinalIgnoreCase))?.DisplayName ??
+                       (string.IsNullOrWhiteSpace(suggestion.ExecutablePath)
+                           ? T("UnknownApplication")
+                           : Path.GetFileNameWithoutExtension(suggestion.ExecutablePath));
+            return new HealthAnomalyRow(
+                name,
+                T("HealthKindRebound"),
+                TF("HealthEvidenceReboundFormat", suggestion.AverageReboundPercent, suggestion.BackoffTriggerCount),
+                T("HealthAdviceRebound"),
+                Array.Empty<double>(),
+                string.Empty);
+        });
+
+    /// <summary>Share of trimmed memory still free 120 s later, from benefit learning; null without samples.</summary>
+    private double? RetainedShare()
+    {
+        double released = 0, retained = 0;
+        foreach (var record in _applicationBackoffTracker.LearningRecords)
+        {
+            if (record.ValidSampleCount <= 0 || record.AverageReleasedBytes <= 0) continue;
+            released += (double)record.AverageReleasedBytes * record.ValidSampleCount;
+            retained += (double)Math.Clamp(record.AverageRetainedBytes, 0, record.AverageReleasedBytes) * record.ValidSampleCount;
+        }
+        return released > 0 ? retained / released : null;
+    }
+
+    private string FormatHealthDuration(double minutes) => minutes >= 60
+        ? TF("HealthHoursFormat", minutes / 60)
+        : TF("HealthMinutesFormat", Math.Round(minutes));
+
+    /// <summary>Plain text for sharing: names and numbers only, no window titles or paths.</summary>
+    private string BuildHealthReportText(
+        HealthReport report,
+        IReadOnlyList<HealthAnomalyRow> anomalies,
+        IReadOnlyList<HealthTopRow> top)
+    {
+        var text = new StringBuilder();
+        text.AppendLine($"{T("HealthReportTextTitle")} · MuseRAM {AppVersion.Current} · {report.GeneratedAt.LocalDateTime:yyyy-MM-dd HH:mm}");
+        text.AppendLine(HealthHeadline.Text);
+        text.AppendLine(HealthCoverageText.Text);
+        text.AppendLine();
+        text.AppendLine($"{T("HealthAverageLoad")}: {HealthStatAverage.Text}  {T("HealthPeakLoad")}: {HealthStatPeak.Text}  " +
+                        $"{T("HealthTightTime")}: {HealthStatTight.Text}  {T("HealthPeakCommit")}: {HealthStatCommit.Text}");
+        if (_currentMemory.TotalPhysicalBytes > 0)
+            text.AppendLine($"{T("PhysicalMemory")}: {DisplayFormat.Bytes(_currentMemory.TotalPhysicalBytes)}");
+        text.AppendLine();
+        text.AppendLine($"[{T("HealthAnomaliesTitle")}]");
+        if (anomalies.Count == 0) text.AppendLine(HealthAnomalyEmpty.Text);
+        foreach (var anomaly in anomalies)
+            text.AppendLine($"- {anomaly.Name} · {anomaly.KindLabel}: {anomaly.Evidence}");
+        text.AppendLine();
+        text.AppendLine($"[{T("HealthTopAppsTitle")}]");
+        foreach (var app in top)
+            text.AppendLine($"- {app.Name}: {T("HealthAveragePrivate")} {app.AveragePrivate}, {T("HealthAverageWorkingSet")} {app.AverageWorkingSet}, {T("HealthForegroundShare")} {app.ForegroundShare}");
+        text.AppendLine();
+        text.AppendLine($"[{T("HealthEffectTitle")}]");
+        text.AppendLine($"{T("CumulativeTrim")}: {HealthEffectTrim.Text}  {T("CumulativeNetGain")}: {HealthEffectNetGain.Text}  {T("HealthRetainedShare")}: {HealthEffectRetained.Text}");
+        return text.ToString();
+    }
+
+    private void CopyHealthReport_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrEmpty(_healthReportText)) return;
+        try
+        {
+            Clipboard.SetText(_healthReportText);
+            ShowToast(T("HealthReportCopied"), kind: ToastKind.Success);
+        }
+        catch (Exception exception) when (exception is System.Runtime.InteropServices.ExternalException)
+        {
+            ShowToast(T("HealthReportCopyFailed"), kind: ToastKind.Warning);
+        }
+    }
+
+    private void ClearHealthData_OnClick(object sender, RoutedEventArgs e)
+    {
+        var confirmation = ShowThemedMessage(
+            T("HealthClearData"),
+            T("HealthClearDataConfirm"),
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question,
+            affirmativeText: T("DialogClear"),
+            negativeText: T("Cancel"),
+            destructiveAffirmative: true);
+        if (confirmation != MessageBoxResult.Yes) return;
+        RunHealthStore(store => store.Clear(), "clear");
+        _healthAccumulator.Reset();
+        _state.Status = T("HealthDataCleared");
+        RefreshHealthReport();
+        RefreshHealthBadge();
+    }
+}

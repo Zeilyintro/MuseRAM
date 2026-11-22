@@ -256,6 +256,7 @@ public partial class MainWindow : Window
         InitializeCustomTitleBar();
         InitializeSelfTrim();
         InitializeMemoryCaps();
+        InitializeHealth();
         ProtectionPage.IsVisibleChanged += (_, _) =>
         {
             if (ProtectionPage.IsVisible && _protectedListStale) RefreshProtectedList();
@@ -417,6 +418,7 @@ public partial class MainWindow : Window
             _lastProcessCaptureDiagnostics = capture.Diagnostics;
             PruneLastTrimHistory(processes, DateTimeOffset.UtcNow);
             _families = ApplicationFamilyGrouper.Group(processes);
+            ObserveHealth();
             UpdateMemoryCaps(processes);
             var applicationRules = ApplicationOptimizationRuleSettings.Resolve(_settings);
             SynchronizeApplicationRuleStates(applicationRules);
@@ -7311,7 +7313,7 @@ public partial class MainWindow : Window
     private void Nav_OnClick(object sender, RoutedEventArgs e)
     {
         if (sender is not ToggleButton button || button.Tag is not string targetName || FindName(targetName) is not Grid page) return;
-        var title = targetName switch { "OverviewPage" => "概览", "ProcessesPage" => "进程", "ProtectionPage" => "保护", "ApplicationRulesPage" => "应用优化规则", "HistoryPage" => "历史与分析", "CustomPage" => "自定义", "SettingsPage" => "设置", _ => "MuseRAM" };
+        var title = targetName switch { "OverviewPage" => "概览", "ProcessesPage" => "进程", "ProtectionPage" => "保护", "ApplicationRulesPage" => "应用优化规则", "HistoryPage" => "历史与分析", "CustomPage" => "自定义", "SettingsPage" => "设置", "HealthPage" => "内存体检", _ => "MuseRAM" };
         if (page == HistoryPage) _historyAnalysisTab = "Activity";
         SelectNavigation(page, title);
         if (page == CustomPage) ResetCustomPageEntryState();
@@ -7337,10 +7339,10 @@ public partial class MainWindow : Window
     {
         _currentPageName = page.Name;
         var pageChanged = page.Visibility != Visibility.Visible;
-        foreach (var candidate in new[] { OverviewPage, ProcessesPage, ProtectionPage, ApplicationRulesPage, HistoryPage, CustomPage, SettingsPage })
+        foreach (var candidate in new[] { OverviewPage, ProcessesPage, ProtectionPage, ApplicationRulesPage, HistoryPage, CustomPage, SettingsPage, HealthPage })
             candidate.Visibility = candidate == page ? Visibility.Visible : Visibility.Collapsed;
         if (pageChanged && IsLoaded) Reveal.Show(page, rise: 6);
-        foreach (var navigation in new[] { OverviewNav, ProcessesNav, ProtectionNav, ApplicationRulesNav, HistoryNav, CustomNav, SettingsNav })
+        foreach (var navigation in NavigationButtons)
             navigation.IsChecked = string.Equals(navigation.Tag as string, _currentPageName, StringComparison.Ordinal);
         PageTitle.Text = PageResourceKey(_currentPageName) is { } key ? T(key) : title;
         UpdatePageSubtitle();
@@ -8071,6 +8073,7 @@ public partial class MainWindow : Window
         "HistoryPage" => "History",
         "CustomPage" => "Custom",
         "SettingsPage" => "Settings",
+        "HealthPage" => "HealthReport",
         _ => null
     };
 
@@ -9268,7 +9271,8 @@ public partial class MainWindow : Window
         // A minimized WPF window can still report IsVisible, so check its state separately.
         if (!BenefitLearningPanel.IsVisible || WindowState == WindowState.Minimized) return;
 
-        SynchronizeCollection(_state.BenefitLearningRows, CreateBenefitLearningRows());
+        SynchronizeCollection(_state.BenefitLearningRows, ArrangeBenefitLearningRows(CreateBenefitLearningRows()));
+        SyncLearningSortButtons(animate: true);
         ReviewProtectionSuggestionsButton.IsEnabled =
             !_state.IsBusy && (_displayedProtectionSuggestions.Count > 0 || _currentProtectionSuggestions.Count > 0);
     }
@@ -9697,6 +9701,14 @@ public partial class MainWindow : Window
                     StableSamplesHelp = stableSamplesHelp,
                     Launches = records.Max(record => record.DistinctLaunchCount),
                     LastObserved = lastObserved,
+                    // "Recent" sort: the newer of the last benefit sample and the last stable sample.
+                    RecentAt = LaterOf(records.Max(record => record.LastObservedAt),
+                        displayedStableRecord?.StableLastObservedAt ?? DateTimeOffset.MinValue),
+                    ExecutablePath = records
+                        .OrderByDescending(record => record.ValidSampleCount)
+                        .Select(record => record.ExecutablePath)
+                        .FirstOrDefault(path => !string.IsNullOrWhiteSpace(path)) ?? string.Empty,
+                    IsRunning = runningFamily is not null,
                     Suggested = suggestionFamilies.Contains(group.Key)
                 };
             })
@@ -9737,10 +9749,16 @@ public partial class MainWindow : Window
                 metric.BenefitSamples,
                 metric.StableSamples,
                 metric.StableSamplesHelp,
-                metric.LastObserved.ToString("MM-dd HH:mm", CultureInfo.CurrentCulture),
+                // The same time the "Recent" order uses, so the list reads in order.
+                metric.RecentAt.LocalDateTime.ToString("MM-dd HH:mm", CultureInfo.CurrentCulture),
                 metric.Suggested ? T("ProtectionSuggested") : T("NoProtectionSuggestion"))
             {
-                CurrentWorkingSetBytes = metric.CurrentWorkingSetBytes
+                CurrentWorkingSetBytes = metric.CurrentWorkingSetBytes,
+                LearnedWorkingSetBytes = metric.WorkingSetBytes,
+                ReboundPercent = metric.Rebound,
+                RecentAt = metric.RecentAt,
+                ExecutablePath = metric.ExecutablePath,
+                IsRunning = metric.IsRunning
             });
         return rows;
     }
@@ -12703,6 +12721,7 @@ public partial class MainWindow : Window
         SynchronizeReboundRunHistory(DateTimeOffset.Now);
         SaveReboundHistoryIfDue(DateTimeOffset.Now, force: true);
         SaveRuntimeProgressIfDue(force: true);
+        FlushHealth();
         _exitRequested = true;
         _monitorTimer.Stop();
         _memoryTimer.Stop();

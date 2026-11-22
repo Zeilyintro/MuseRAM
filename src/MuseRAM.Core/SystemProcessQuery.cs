@@ -7,7 +7,7 @@ namespace MuseRAM.Core;
 /// pinned buffer. It returns, for every process at once, what the sampler used to collect with a
 /// <see cref="System.Diagnostics.Process"/> object, a Toolhelp snapshot and four
 /// <c>OpenProcess</c> calls per process: name, parent, creation time, CPU time, working set and
-/// I/O transfer counts. <see cref="System.Diagnostics.Process.GetProcesses()"/> reads the same
+/// I/O transfer counts, plus private bytes and handle count. <see cref="System.Diagnostics.Process.GetProcesses()"/> reads the same
 /// structure, so the values are the same; this only skips the per-call array, the per-thread
 /// objects and the extra handles.
 /// </summary>
@@ -98,7 +98,10 @@ internal sealed class SystemProcessQuery
                     info.WriteTransferCount,
                     nameOffset,
                     nameLength,
-                    info.PageFaultCount));
+                    info.PageFaultCount,
+                    (long)(ulong)info.PrivatePageCount,
+                    info.HandleCount,
+                    info.WorkingSetPrivateSize));
             }
             if (info.NextEntryOffset == 0) return true;
             offset += (int)info.NextEntryOffset;
@@ -115,7 +118,10 @@ internal sealed class SystemProcessQuery
         ulong WriteTransferCount,
         int NameOffset,
         int NameLength,
-        uint PageFaultCount = 0)
+        uint PageFaultCount = 0,
+        long PrivateBytes = 0,
+        uint HandleCount = 0,
+        long PrivateWorkingSetBytes = 0)
     {
         /// <summary>Null for the idle process and anything the kernel reports without a start time.</summary>
         public long? StartTimeFileTimeUtc => CreateTimeFileTimeUtc > 0 ? CreateTimeFileTimeUtc : null;

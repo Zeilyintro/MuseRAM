@@ -40,7 +40,7 @@ public partial class MainWindow
     private bool? _windowWasNarrow;
 
     private ToggleButton[] NavigationButtons =>
-        [OverviewNav, ProcessesNav, ProtectionNav, ApplicationRulesNav, HistoryNav, CustomNav, SettingsNav];
+        [OverviewNav, ProcessesNav, ProtectionNav, ApplicationRulesNav, HistoryNav, CustomNav, SettingsNav, HealthNav];
 
     private void InitializeNavigationChrome()
     {
@@ -161,6 +161,8 @@ public partial class MainWindow
         // Collapsed: every icon stays exactly where it is when expanded (muscle memory), so group
         // names only fade and their space shows a short divider; the memory meter keeps its percent.
         var fades = new FrameworkElement[] { SidebarMonitorLabel, SidebarManageLabel, SidebarSystemLabel, SidebarMemoryLabel, SidebarMemoryDetail };
+        // The memory card's last row swaps its text for the report icon, so the card never changes height.
+        var shows = new FrameworkElement[] { SidebarHealthIcon };
         var dividers = new FrameworkElement[] { SidebarManageDivider, SidebarSystemDivider };
         foreach (var divider in dividers) divider.Visibility = Visibility.Visible;
         SidebarResizeGrip.Visibility = collapse ? Visibility.Collapsed : Visibility.Visible;
@@ -168,17 +170,19 @@ public partial class MainWindow
         {
             AnimateOverlay(Sidebar, WidthProperty, width, 220);
             foreach (var element in fades) AnimateOverlay(element, OpacityProperty, opacity, 140);
+            foreach (var element in shows) AnimateOverlay(element, OpacityProperty, 1 - opacity, 140);
             foreach (var element in dividers) AnimateOverlay(element, OpacityProperty, collapse ? 0.45 : 0, 180);
         }
         else
         {
             SetOverlayValue(Sidebar, WidthProperty, width);
             foreach (var element in fades) SetOverlayValue(element, OpacityProperty, opacity);
+            foreach (var element in shows) SetOverlayValue(element, OpacityProperty, 1 - opacity);
             foreach (var element in dividers) SetOverlayValue(element, OpacityProperty, collapse ? 0.45 : 0);
         }
         _ = Dispatcher.BeginInvoke(() => UpdateNavSelectionIndicator(animate: false), System.Windows.Threading.DispatcherPriority.Loaded);
         SidebarMemoryPercent.HorizontalAlignment = collapse ? System.Windows.HorizontalAlignment.Center : System.Windows.HorizontalAlignment.Right;
-        SidebarMemory.Padding = collapse ? new Thickness(4, 9, 4, 9) : new Thickness(10, 9, 10, 9);
+        HealthNav.Padding = collapse ? new Thickness(4, 9, 4, 9) : new Thickness(10, 9, 10, 9);
     }
 
     private void SidebarResizeGrip_OnDragDelta(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)

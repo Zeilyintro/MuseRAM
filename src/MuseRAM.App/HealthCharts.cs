@@ -1,0 +1,1154 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using MuseRAM.Core;
+using Brush = System.Windows.Media.Brush;
+using Brushes = System.Windows.Media.Brushes;
+using Color = System.Windows.Media.Color;
+using FontFamily = System.Windows.Media.FontFamily;
+using Pen = System.Windows.Media.Pen;
+using SystemFonts = System.Windows.SystemFonts;
+using MediaFlowDirection = System.Windows.FlowDirection;
+using Point = System.Windows.Point;
+using Size = System.Windows.Size;
+
+namespace MuseRAM.App;
+
+internal static class HealthChartText
+{
+    public static FormattedText Format(Visual visual, FrameworkElement owner, string text, Brush brush, double size, bool semiBold = false) => new(
+        text,
+        CultureInfo.CurrentUICulture,
+        MediaFlowDirection.LeftToRight,
+        new Typeface(
+            owner.TryFindResource("UiFontFamily") as FontFamily ?? SystemFonts.MessageFontFamily,
+            FontStyles.Normal,
+            semiBold ? FontWeights.SemiBold : FontWeights.Normal,
+            FontStretches.Normal),
+        size,
+        brush,
+        VisualTreeHelper.GetDpi(visual).PixelsPerDip);
+}
+
+public enum HealthHeatMetric
+{
+    Average,
+    Peak,
+    Commit
+}
+
+/// <summary>
+/// Memory load per clock hour, one row for every day of the range, drawn as a contribution-style
+/// grid: square cells in four steps of one hue (calm → tight) and a filled neutral square where
+/// the hour was not recorded; hours still to come are left blank. Hovering a cell shows a card
+/// with the hour's average and peak load, commit and the app that held the most memory.
+/// </summary>
+public sealed class HealthHeatStrip : HoverChart
+{
+    private const double LabelWidth = 46;
+    private const double AxisHeight = 20;
+    private const double Gap = 4;
+    private const double MaxCell = 18;
+    private const double MinCell = 8;
+
+    /// <summary>Opacity of each step, shared with the legend so both always match.</summary>
+    public static readonly double[] LevelOpacity = { 0.28, 0.5, 0.75, 1 };
+
+    public static readonly DependencyProperty MetricProperty = DependencyProperty.Register(
+        nameof(Metric), typeof(HealthHeatMetric), typeof(HealthHeatStrip),
+        new FrameworkPropertyMetadata(HealthHeatMetric.Average, FrameworkPropertyMetadataOptions.AffectsRender, (owner, _) => ((HealthHeatStrip)owner).RefreshHover()));
+    public static readonly DependencyProperty DaysProperty = DependencyProperty.Register(
+        nameof(Days), typeof(IReadOnlyList<HealthHeatDay>), typeof(HealthHeatStrip),
+        new FrameworkPropertyMetadata(Array.Empty<HealthHeatDay>(), FrameworkPropertyMetadataOptions.AffectsMeasure | FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty CellBrushProperty = RegisterBrush<HealthHeatStrip>(nameof(CellBrush));
+    public static readonly DependencyProperty EmptyBrushProperty = RegisterBrush<HealthHeatStrip>(nameof(EmptyBrush));
+    public static readonly DependencyProperty LabelBrushProperty = RegisterBrush<HealthHeatStrip>(nameof(LabelBrush));
+    public static readonly DependencyProperty HighlightBrushProperty = RegisterBrush<HealthHeatStrip>(nameof(HighlightBrush));
+    /// <summary>Card title: {0} date, {1} hour start, {2} hour end.</summary>
+    public static readonly DependencyProperty TitleFormatProperty = RegisterText<HealthHeatStrip>(nameof(TitleFormat));
+    public static readonly DependencyProperty AverageLabelProperty = RegisterText<HealthHeatStrip>(nameof(AverageLabel));
+    public static readonly DependencyProperty PeakLabelProperty = RegisterText<HealthHeatStrip>(nameof(PeakLabel));
+    public static readonly DependencyProperty CommitLabelProperty = RegisterText<HealthHeatStrip>(nameof(CommitLabel));
+    public static readonly DependencyProperty TopAppLabelProperty = RegisterText<HealthHeatStrip>(nameof(TopAppLabel));
+    public static readonly DependencyProperty NoDataLabelProperty = RegisterText<HealthHeatStrip>(nameof(NoDataLabel));
+
+    public IReadOnlyList<HealthHeatDay> Days { get => (IReadOnlyList<HealthHeatDay>)GetValue(DaysProperty); set => SetValue(DaysProperty, value); }
+    /// <summary>Which hourly figure the colour shows; the hover card always lists all three.</summary>
+    public HealthHeatMetric Metric { get => (HealthHeatMetric)GetValue(MetricProperty); set => SetValue(MetricProperty, value); }
+
+    private double MetricValue(HealthHeatCell cell) => Metric switch
+    {
+        HealthHeatMetric.Peak => cell.PeakLoadPercent,
+        HealthHeatMetric.Commit => cell.AverageCommitPercent,
+        _ => cell.AverageLoadPercent
+    };
+    public Brush CellBrush { get => (Brush)GetValue(CellBrushProperty); set => SetValue(CellBrushProperty, value); }
+    public Brush EmptyBrush { get => (Brush)GetValue(EmptyBrushProperty); set => SetValue(EmptyBrushProperty, value); }
+    public Brush LabelBrush { get => (Brush)GetValue(LabelBrushProperty); set => SetValue(LabelBrushProperty, value); }
+    public Brush HighlightBrush { get => (Brush)GetValue(HighlightBrushProperty); set => SetValue(HighlightBrushProperty, value); }
+    public string TitleFormat { get => (string)GetValue(TitleFormatProperty); set => SetValue(TitleFormatProperty, value); }
+    public string AverageLabel { get => (string)GetValue(AverageLabelProperty); set => SetValue(AverageLabelProperty, value); }
+    public string PeakLabel { get => (string)GetValue(PeakLabelProperty); set => SetValue(PeakLabelProperty, value); }
+    public string CommitLabel { get => (string)GetValue(CommitLabelProperty); set => SetValue(CommitLabelProperty, value); }
+    public string TopAppLabel { get => (string)GetValue(TopAppLabelProperty); set => SetValue(TopAppLabelProperty, value); }
+    public string NoDataLabel { get => (string)GetValue(NoDataLabelProperty); set => SetValue(NoDataLabelProperty, value); }
+
+    /// <summary>Step 0–3 for an hour's average load: under 50%, 50–70%, 70–85%, 85% and up (tight).</summary>
+    public static int Level(double load) => load switch
+    {
+        >= 85 => 3,
+        >= 70 => 2,
+        >= 50 => 1,
+        _ => 0
+    };
+
+    private static double Cell(double width) => Math.Clamp((width - LabelWidth - Gap * 23) / 24, MinCell, MaxCell);
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        base.MeasureOverride(availableSize);
+        var width = double.IsInfinity(availableSize.Width) ? 520 : availableSize.Width;
+        var cell = Cell(width);
+        var rows = Math.Max(1, Days.Count);
+        return new Size(Math.Min(width, LabelWidth + 24 * cell + 23 * Gap), rows * (cell + Gap) + AxisHeight);
+    }
+
+    private Rect CellRect(int dayIndex, int hour, double cell) =>
+        new(LabelWidth + hour * (cell + Gap), dayIndex * (cell + Gap), cell, cell);
+
+    protected override void OnRender(DrawingContext context)
+    {
+        context.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
+        var cell = Cell(ActualWidth);
+        var hover = HoverIndex;
+        for (var dayIndex = 0; dayIndex < Days.Count; dayIndex++)
+        {
+            var day = Days[dayIndex];
+            var label = HealthChartText.Format(this, this, day.Date.ToString("MM-dd", CultureInfo.InvariantCulture), LabelBrush, 11);
+            context.DrawText(label, new Point(0, dayIndex * (cell + Gap) + (cell - label.Height) / 2));
+            for (var hour = 0; hour < Math.Min(24, day.FirstFutureHour); hour++)
+            {
+                var rect = CellRect(dayIndex, hour, cell);
+                if (day.Cells[hour] is { } value)
+                {
+                    context.PushOpacity(LevelOpacity[Level(MetricValue(value))]);
+                    context.DrawRoundedRectangle(CellBrush, null, rect, 3, 3);
+                    context.Pop();
+                }
+                else
+                {
+                    context.DrawRoundedRectangle(EmptyBrush, null, rect, 3, 3);
+                }
+            }
+        }
+        // Hovered cell: a ring just outside it, so the colour itself stays readable.
+        // A hover left over from the previous range may point past the new rows.
+        if (hover >= 0 && hover / 24 < Days.Count && hover % 24 < Days[hover / 24].FirstFutureHour)
+        {
+            var rect = CellRect(hover / 24, hover % 24, cell);
+            rect.Inflate(1.5, 1.5);
+            context.DrawRoundedRectangle(null, new Pen(HighlightBrush, 1.5), rect, 4, 4);
+        }
+        var axisTop = Days.Count * (cell + Gap) + 2;
+        foreach (var hour in new[] { 0, 6, 12, 18, 23 })
+        {
+            var text = HealthChartText.Format(this, this, hour.ToString("00", CultureInfo.InvariantCulture), LabelBrush, 11);
+            context.DrawText(text, new Point(LabelWidth + hour * (cell + Gap) + (cell - text.Width) / 2, axisTop));
+        }
+    }
+
+    protected override (int Index, string? Title, IReadOnlyList<ChartTooltipRow> Rows, Point? Anchor)? FindHover(Point position)
+    {
+        var cell = Cell(ActualWidth);
+        var hour = (int)Math.Floor((position.X - LabelWidth) / (cell + Gap));
+        var dayIndex = (int)Math.Floor(position.Y / (cell + Gap));
+        if (hour is < 0 or >= 24 || dayIndex < 0 || dayIndex >= Days.Count) return null;
+        var day = Days[dayIndex];
+        if (hour >= day.FirstFutureHour) return null;
+        var rect = CellRect(dayIndex, hour, cell);
+        var title = string.Format(CultureInfo.CurrentCulture, TitleFormat, day.Date.ToDateTime(TimeOnly.MinValue), hour, (hour + 1) % 24);
+        var anchor = new Point(rect.Right, rect.Top + rect.Height / 2);
+        if (day.Cells[hour] is not { } value)
+            return (dayIndex * 24 + hour, title, new[] { new ChartTooltipRow(EmptyBrush, NoDataLabel, string.Empty) }, anchor);
+        var level = LevelBrush(MetricValue(value));
+        var rows = new List<ChartTooltipRow>
+        {
+            new(Metric == HealthHeatMetric.Average ? level : Brushes.Transparent, AverageLabel, $"{value.AverageLoadPercent:0}%", Metric == HealthHeatMetric.Average),
+            new(Metric == HealthHeatMetric.Peak ? level : Brushes.Transparent, PeakLabel, $"{value.PeakLoadPercent:0}%", Metric == HealthHeatMetric.Peak),
+            new(Metric == HealthHeatMetric.Commit ? level : Brushes.Transparent, CommitLabel, $"{value.AverageCommitPercent:0}%", Metric == HealthHeatMetric.Commit)
+        };
+        if (!string.IsNullOrEmpty(value.TopAppName))
+            rows.Add(new ChartTooltipRow(Brushes.Transparent, TopAppLabel, $"{value.TopAppName} · {DisplayFormat.Bytes(value.TopAppPrivateBytes)}"));
+        return (dayIndex * 24 + hour, title, rows, anchor);
+    }
+
+    private Brush LevelBrush(double load)
+    {
+        var brush = CellBrush.CloneCurrentValue();
+        brush.Opacity = LevelOpacity[Level(load)];
+        brush.Freeze();
+        return brush;
+    }
+}
+
+/// <summary>One bar of <see cref="HealthRankBars"/>; <paramref name="Details"/> fill the hover card.</summary>
+public sealed record HealthRankItem(
+    string Name,
+    double Value,
+    string ValueText,
+    string SecondaryText,
+    IReadOnlyList<(string Label, string Value)> Details);
+
+/// <summary>
+/// A ranked list as rounded horizontal bars (name · bar · value · secondary value), scaled to
+/// the largest item. Bars grow in when the data changes; hovering a row highlights it and
+/// shows its details in the shared chart card.
+/// </summary>
+public sealed class HealthRankBars : HoverChart
+{
+    public const double RowHeight = 40;
+    private const double BarHeight = 8;
+    private const double ValueWidth = 76;
+    private const double SecondaryWidth = 170;
+
+    public static readonly DependencyProperty ItemsProperty = DependencyProperty.Register(
+        nameof(Items), typeof(IReadOnlyList<HealthRankItem>), typeof(HealthRankBars),
+        new FrameworkPropertyMetadata(Array.Empty<HealthRankItem>(), FrameworkPropertyMetadataOptions.AffectsMeasure | FrameworkPropertyMetadataOptions.AffectsRender, OnItemsChanged));
+    public static readonly DependencyProperty BarBrushProperty = RegisterBrush<HealthRankBars>(nameof(BarBrush));
+    public static readonly DependencyProperty TrackBrushProperty = RegisterBrush<HealthRankBars>(nameof(TrackBrush));
+    public static readonly DependencyProperty TextBrushProperty = RegisterBrush<HealthRankBars>(nameof(TextBrush));
+    public static readonly DependencyProperty MutedBrushProperty = RegisterBrush<HealthRankBars>(nameof(MutedBrush));
+    public static readonly DependencyProperty CursorBrushProperty = RegisterBrush<HealthRankBars>(nameof(CursorBrush));
+    public static readonly DependencyProperty SelectedBrushProperty = RegisterBrush<HealthRankBars>(nameof(SelectedBrush));
+    public static readonly DependencyProperty SelectedIndexProperty = DependencyProperty.Register(
+        nameof(SelectedIndex), typeof(int), typeof(HealthRankBars),
+        new FrameworkPropertyMetadata(-1, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    private static readonly DependencyProperty ProgressProperty = DependencyProperty.Register(
+        "Progress", typeof(double), typeof(HealthRankBars),
+        new FrameworkPropertyMetadata(1d, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public IReadOnlyList<HealthRankItem> Items { get => (IReadOnlyList<HealthRankItem>)GetValue(ItemsProperty); set => SetValue(ItemsProperty, value); }
+    public Brush BarBrush { get => (Brush)GetValue(BarBrushProperty); set => SetValue(BarBrushProperty, value); }
+    public Brush TrackBrush { get => (Brush)GetValue(TrackBrushProperty); set => SetValue(TrackBrushProperty, value); }
+    public Brush TextBrush { get => (Brush)GetValue(TextBrushProperty); set => SetValue(TextBrushProperty, value); }
+    public Brush MutedBrush { get => (Brush)GetValue(MutedBrushProperty); set => SetValue(MutedBrushProperty, value); }
+    public Brush CursorBrush { get => (Brush)GetValue(CursorBrushProperty); set => SetValue(CursorBrushProperty, value); }
+    public Brush SelectedBrush { get => (Brush)GetValue(SelectedBrushProperty); set => SetValue(SelectedBrushProperty, value); }
+    /// <summary>The row whose details are open below the list; -1 for none.</summary>
+    public int SelectedIndex { get => (int)GetValue(SelectedIndexProperty); set => SetValue(SelectedIndexProperty, value); }
+
+    /// <summary>Raised when a row is clicked, with the row index.</summary>
+    public event EventHandler<int>? ItemActivated;
+
+    public HealthRankBars() => Cursor = System.Windows.Input.Cursors.Hand;
+
+    protected override void OnMouseLeftButtonUp(System.Windows.Input.MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonUp(e);
+        var index = (int)Math.Floor(e.GetPosition(this).Y / RowHeight);
+        if (index < 0 || index >= Items.Count) return;
+        e.Handled = true;
+        ItemActivated?.Invoke(this, index);
+    }
+
+    private static void OnItemsChanged(DependencyObject owner, DependencyPropertyChangedEventArgs e)
+    {
+        var bars = (HealthRankBars)owner;
+        if (MotionPolicy.Current.IsEnabled && bars.IsLoaded && bars.IsVisible)
+        {
+            bars.BeginAnimation(ProgressProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(520))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+        }
+        else
+        {
+            bars.BeginAnimation(ProgressProperty, null);
+            bars.SetValue(ProgressProperty, 1d);
+        }
+        bars.RefreshHover();
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        base.MeasureOverride(availableSize);
+        var width = double.IsInfinity(availableSize.Width) ? 600 : availableSize.Width;
+        return new Size(width, Items.Count * RowHeight);
+    }
+
+    private (double NameWidth, double TrackLeft, double TrackWidth) Columns()
+    {
+        var nameWidth = Math.Clamp(ActualWidth * 0.2, 110, 190);
+        var trackLeft = nameWidth + 12;
+        var trackWidth = Math.Max(40, ActualWidth - trackLeft - 16 - ValueWidth - SecondaryWidth);
+        return (nameWidth, trackLeft, trackWidth);
+    }
+
+    protected override void OnRender(DrawingContext context)
+    {
+        context.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
+        var items = Items;
+        if (items.Count == 0 || ActualWidth <= 1) return;
+        var (nameWidth, trackLeft, trackWidth) = Columns();
+        var max = Math.Max(items.Max(item => item.Value), double.Epsilon);
+        var progress = (double)GetValue(ProgressProperty);
+        for (var index = 0; index < items.Count; index++)
+        {
+            var item = items[index];
+            var top = index * RowHeight;
+            if (index == SelectedIndex)
+                context.DrawRoundedRectangle(SelectedBrush, null, new Rect(-8, top + 2, ActualWidth + 16, RowHeight - 4), 8, 8);
+            else if (index == HoverIndex)
+                context.DrawRoundedRectangle(CursorBrush, null, new Rect(-8, top + 2, ActualWidth + 16, RowHeight - 4), 8, 8);
+            var middle = top + RowHeight / 2;
+
+            var name = HealthChartText.Format(this, this, item.Name, TextBrush, 13, semiBold: true);
+            name.MaxTextWidth = nameWidth;
+            name.MaxLineCount = 1;
+            name.Trimming = TextTrimming.CharacterEllipsis;
+            context.DrawText(name, new Point(0, middle - name.Height / 2));
+
+            var track = new Rect(trackLeft, middle - BarHeight / 2, trackWidth, BarHeight);
+            context.DrawRoundedRectangle(TrackBrush, null, track, BarHeight / 2, BarHeight / 2);
+            var fillWidth = Math.Max(BarHeight, trackWidth * item.Value / max * progress);
+            context.DrawRoundedRectangle(BarBrush, null, new Rect(trackLeft, track.Top, fillWidth, BarHeight), BarHeight / 2, BarHeight / 2);
+
+            var value = HealthChartText.Format(this, this, item.ValueText, TextBrush, 13, semiBold: true);
+            context.DrawText(value, new Point(trackLeft + trackWidth + 16 + ValueWidth - value.Width, middle - value.Height / 2));
+            var secondary = HealthChartText.Format(this, this, item.SecondaryText, MutedBrush, 12);
+            secondary.MaxTextWidth = SecondaryWidth - 8;
+            secondary.MaxLineCount = 1;
+            secondary.Trimming = TextTrimming.CharacterEllipsis;
+            context.DrawText(secondary, new Point(ActualWidth - Math.Min(secondary.Width, SecondaryWidth - 8), middle - secondary.Height / 2));
+        }
+    }
+
+    protected override (int Index, string? Title, IReadOnlyList<ChartTooltipRow> Rows, Point? Anchor)? FindHover(Point position)
+    {
+        var index = (int)Math.Floor(position.Y / RowHeight);
+        if (index < 0 || index >= Items.Count || position.X < 0 || position.X > ActualWidth) return null;
+        var item = Items[index];
+        var (_, trackLeft, trackWidth) = Columns();
+        var max = Math.Max(Items.Max(entry => entry.Value), double.Epsilon);
+        var rows = item.Details
+            .Select((detail, row) => new ChartTooltipRow(row == 0 ? BarBrush : Brushes.Transparent, detail.Label, detail.Value))
+            .ToArray();
+        // The card sits at the end of the hovered bar.
+        var anchor = new Point(trackLeft + Math.Max(BarHeight, trackWidth * item.Value / max), index * RowHeight + RowHeight / 2);
+        return (index, item.Name, rows, anchor);
+    }
+}
+
+/// <summary>
+/// A thin rounded gauge for a percentage, optionally with a threshold tick; the fill turns to
+/// <see cref="WarningBrush"/> at or past the threshold. The value eases to its new position.
+/// </summary>
+public sealed class HealthMeter : FrameworkElement
+{
+    public static readonly DependencyProperty ValueProperty = DependencyProperty.Register(
+        nameof(Value), typeof(double), typeof(HealthMeter),
+        new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender, OnValueChanged));
+    public static readonly DependencyProperty ThresholdProperty = DependencyProperty.Register(
+        nameof(Threshold), typeof(double), typeof(HealthMeter),
+        new FrameworkPropertyMetadata(double.NaN, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty CautionThresholdProperty = DependencyProperty.Register(
+        nameof(CautionThreshold), typeof(double), typeof(HealthMeter),
+        new FrameworkPropertyMetadata(double.NaN, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty DangerBrushProperty = DependencyProperty.Register(
+        nameof(DangerBrush), typeof(Brush), typeof(HealthMeter), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty FillBrushProperty = DependencyProperty.Register(
+        nameof(FillBrush), typeof(Brush), typeof(HealthMeter), new FrameworkPropertyMetadata(Brushes.SteelBlue, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty WarningBrushProperty = DependencyProperty.Register(
+        nameof(WarningBrush), typeof(Brush), typeof(HealthMeter), new FrameworkPropertyMetadata(Brushes.Orange, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty TrackBrushProperty = DependencyProperty.Register(
+        nameof(TrackBrush), typeof(Brush), typeof(HealthMeter), new FrameworkPropertyMetadata(Brushes.LightGray, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty TickBrushProperty = DependencyProperty.Register(
+        nameof(TickBrush), typeof(Brush), typeof(HealthMeter), new FrameworkPropertyMetadata(Brushes.Gray, FrameworkPropertyMetadataOptions.AffectsRender));
+    private static readonly DependencyProperty ShownProperty = DependencyProperty.Register(
+        "Shown", typeof(double), typeof(HealthMeter), new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public double Value { get => (double)GetValue(ValueProperty); set => SetValue(ValueProperty, value); }
+    public double Threshold { get => (double)GetValue(ThresholdProperty); set => SetValue(ThresholdProperty, value); }
+    public Brush FillBrush { get => (Brush)GetValue(FillBrushProperty); set => SetValue(FillBrushProperty, value); }
+    /// <summary>With a caution level the fill has three tiers: below it, up to <see cref="Threshold"/>, and at or past it.</summary>
+    public double CautionThreshold { get => (double)GetValue(CautionThresholdProperty); set => SetValue(CautionThresholdProperty, value); }
+    public Brush? DangerBrush { get => (Brush?)GetValue(DangerBrushProperty); set => SetValue(DangerBrushProperty, value); }
+
+    /// <summary>0 normal, 1 caution, 2 at or past the threshold.</summary>
+    public static int Tier(double value, double caution, double threshold) =>
+        !double.IsNaN(threshold) && value >= threshold ? 2
+        : !double.IsNaN(caution) && value >= caution ? 1
+        : 0;
+    public Brush WarningBrush { get => (Brush)GetValue(WarningBrushProperty); set => SetValue(WarningBrushProperty, value); }
+    public Brush TrackBrush { get => (Brush)GetValue(TrackBrushProperty); set => SetValue(TrackBrushProperty, value); }
+    public Brush TickBrush { get => (Brush)GetValue(TickBrushProperty); set => SetValue(TickBrushProperty, value); }
+
+    public HealthMeter() => Height = 10;
+
+    private static void OnValueChanged(DependencyObject owner, DependencyPropertyChangedEventArgs e)
+    {
+        var meter = (HealthMeter)owner;
+        var target = Math.Clamp((double)e.NewValue, 0, 100);
+        if (MotionPolicy.Current.IsEnabled && meter.IsLoaded && meter.IsVisible)
+        {
+            meter.BeginAnimation(ShownProperty, new DoubleAnimation(target, TimeSpan.FromMilliseconds(480))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            }, HandoffBehavior.SnapshotAndReplace);
+        }
+        else
+        {
+            meter.BeginAnimation(ShownProperty, null);
+            meter.SetValue(ShownProperty, target);
+        }
+    }
+
+    protected override void OnRender(DrawingContext context)
+    {
+        var width = ActualWidth;
+        if (width <= 4) return;
+        const double bar = 6;
+        var top = (ActualHeight - bar) / 2;
+        context.DrawRoundedRectangle(TrackBrush, null, new Rect(0, top, width, bar), bar / 2, bar / 2);
+        var shown = (double)GetValue(ShownProperty);
+        if (shown > 0)
+        {
+            var tier = Tier(Value, CautionThreshold, Threshold);
+            // Two tiers (no caution level): past the threshold is a warning. Three tiers: caution is
+            // the warning colour and past the threshold is danger.
+            var fill = tier switch
+            {
+                2 when !double.IsNaN(CautionThreshold) && DangerBrush is not null => DangerBrush,
+                2 => WarningBrush,
+                1 => WarningBrush,
+                _ => FillBrush
+            };
+            context.DrawRoundedRectangle(fill, null,
+                new Rect(0, top, Math.Max(bar, width * shown / 100), bar), bar / 2, bar / 2);
+        }
+        if (!double.IsNaN(Threshold))
+        {
+            var x = Math.Round(width * Threshold / 100) + 0.5;
+            context.DrawLine(new Pen(TickBrush, 1.5), new Point(x, 0), new Point(x, ActualHeight));
+        }
+    }
+}
+
+/// <summary>
+/// One small bar per day (minutes at high load), scaled to at least an hour so a calm week stays
+/// low; a day without high load still shows a short neutral stub.
+/// </summary>
+public sealed class HealthMiniBars : FrameworkElement
+{
+    public static readonly DependencyProperty ValuesProperty = DependencyProperty.Register(
+        nameof(Values), typeof(IReadOnlyList<double>), typeof(HealthMiniBars),
+        new FrameworkPropertyMetadata(Array.Empty<double>(), FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty BarBrushProperty = DependencyProperty.Register(
+        nameof(BarBrush), typeof(Brush), typeof(HealthMiniBars), new FrameworkPropertyMetadata(Brushes.SteelBlue, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty EmptyBrushProperty = DependencyProperty.Register(
+        nameof(EmptyBrush), typeof(Brush), typeof(HealthMiniBars), new FrameworkPropertyMetadata(Brushes.LightGray, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public IReadOnlyList<double> Values { get => (IReadOnlyList<double>)GetValue(ValuesProperty); set => SetValue(ValuesProperty, value); }
+    public Brush BarBrush { get => (Brush)GetValue(BarBrushProperty); set => SetValue(BarBrushProperty, value); }
+    public Brush EmptyBrush { get => (Brush)GetValue(EmptyBrushProperty); set => SetValue(EmptyBrushProperty, value); }
+
+    public HealthMiniBars() => Height = 22;
+
+    protected override void OnRender(DrawingContext context)
+    {
+        var values = Values;
+        if (values.Count == 0 || ActualWidth <= 4) return;
+        const double gap = 3;
+        var width = (ActualWidth - gap * (values.Count - 1)) / values.Count;
+        // At least an hour of high load fills a daily bar; an hourly bar is full at 60 minutes.
+        var scale = Math.Max(60, values.Max());
+        for (var index = 0; index < values.Count; index++)
+        {
+            var height = values[index] <= 0 ? 3 : Math.Max(3, ActualHeight * values[index] / scale);
+            context.DrawRoundedRectangle(values[index] <= 0 ? EmptyBrush : BarBrush, null,
+                new Rect(index * (width + gap), ActualHeight - height, width, height), 2, 2);
+        }
+    }
+}
+
+/// <summary>One coloured series of <see cref="HealthTrendChart"/>; null values are unrecorded hours (gaps).</summary>
+public sealed record HealthChartSeries(string Name, Brush Brush, IReadOnlyList<double?> Values);
+
+/// <summary>
+/// Hourly bytes over the selected range as smooth lines, one of which is in focus: the focused
+/// line is drawn solid over a soft fade, with a glowing marker at its peak and its change from
+/// the first to the latest reading at the end; the others stay thin and faint for context.
+/// No value axis: a dashed baseline, the first and last hour and the peak hour; values come from
+/// the hover card, which follows a thin cursor line. Unrecorded hours break the lines.
+/// </summary>
+public sealed class HealthTrendChart : HoverChart
+{
+    private const double AxisHeight = 22;
+    private const double TopPad = 34;
+    private const double SidePad = 6;
+    private const double EndPad = 50;
+
+    public static readonly DependencyProperty HoursProperty = DependencyProperty.Register(
+        nameof(Hours), typeof(IReadOnlyList<DateTimeOffset>), typeof(HealthTrendChart),
+        new FrameworkPropertyMetadata(Array.Empty<DateTimeOffset>(), FrameworkPropertyMetadataOptions.AffectsRender, (owner, _) => ((HealthTrendChart)owner).RebuildSlots()));
+    public static readonly DependencyProperty SeriesProperty = DependencyProperty.Register(
+        nameof(Series), typeof(IReadOnlyList<HealthChartSeries>), typeof(HealthTrendChart),
+        new FrameworkPropertyMetadata(Array.Empty<HealthChartSeries>(), FrameworkPropertyMetadataOptions.AffectsRender, OnSeriesChanged));
+    public static readonly DependencyProperty FocusIndexProperty = DependencyProperty.Register(
+        nameof(FocusIndex), typeof(int), typeof(HealthTrendChart),
+        new FrameworkPropertyMetadata(0, FrameworkPropertyMetadataOptions.AffectsRender, (owner, _) => ((HealthTrendChart)owner).RefreshHover()));
+    public static readonly DependencyProperty BaselineBrushProperty = RegisterBrush<HealthTrendChart>(nameof(BaselineBrush));
+    public static readonly DependencyProperty LabelBrushProperty = RegisterBrush<HealthTrendChart>(nameof(LabelBrush));
+    public static readonly DependencyProperty CursorBrushProperty = RegisterBrush<HealthTrendChart>(nameof(CursorBrush));
+    public static readonly DependencyProperty SurfaceBrushProperty = RegisterBrush<HealthTrendChart>(nameof(SurfaceBrush));
+    public static readonly DependencyProperty UpBrushProperty = RegisterBrush<HealthTrendChart>(nameof(UpBrush));
+    public static readonly DependencyProperty DownBrushProperty = RegisterBrush<HealthTrendChart>(nameof(DownBrush));
+    /// <summary>Card title: {0} the hour start.</summary>
+    public static readonly DependencyProperty TitleFormatProperty = RegisterText<HealthTrendChart>(nameof(TitleFormat));
+    /// <summary>Peak marker label: {0} the value.</summary>
+    public static readonly DependencyProperty PeakFormatProperty = RegisterText<HealthTrendChart>(nameof(PeakFormat));
+    public static readonly DependencyProperty NoDataLabelProperty = RegisterText<HealthTrendChart>(nameof(NoDataLabel));
+
+    private static readonly DependencyProperty ProgressProperty = DependencyProperty.Register(
+        "Progress", typeof(double), typeof(HealthTrendChart),
+        new FrameworkPropertyMetadata(1d, FrameworkPropertyMetadataOptions.AffectsRender));
+    private static readonly DashStyle BaselineDash = new(new[] { 3d, 4d }, 0);
+    // Fractional hour index the cursor line and dots are drawn at; eases toward the hovered hour
+    // so the cursor glides with the card instead of jumping from hour to hour.
+    private static readonly DependencyProperty CursorPositionProperty = DependencyProperty.Register(
+        "CursorPosition", typeof(double), typeof(HealthTrendChart),
+        new FrameworkPropertyMetadata(-1d, FrameworkPropertyMetadataOptions.AffectsRender));
+    private bool _cursorShown;
+    // Hour indexes that have a reading in any series. The x axis runs over these only, so the
+    // time MuseRAM was not running (PC off, app closed) is skipped instead of drawn as a gap.
+    private int[] _slots = Array.Empty<int>();
+
+    public IReadOnlyList<DateTimeOffset> Hours { get => (IReadOnlyList<DateTimeOffset>)GetValue(HoursProperty); set => SetValue(HoursProperty, value); }
+    public IReadOnlyList<HealthChartSeries> Series { get => (IReadOnlyList<HealthChartSeries>)GetValue(SeriesProperty); set => SetValue(SeriesProperty, value); }
+    /// <summary>The highlighted series; the others are drawn faint.</summary>
+    public int FocusIndex { get => (int)GetValue(FocusIndexProperty); set => SetValue(FocusIndexProperty, value); }
+    public Brush BaselineBrush { get => (Brush)GetValue(BaselineBrushProperty); set => SetValue(BaselineBrushProperty, value); }
+    public Brush LabelBrush { get => (Brush)GetValue(LabelBrushProperty); set => SetValue(LabelBrushProperty, value); }
+    public Brush CursorBrush { get => (Brush)GetValue(CursorBrushProperty); set => SetValue(CursorBrushProperty, value); }
+    public Brush SurfaceBrush { get => (Brush)GetValue(SurfaceBrushProperty); set => SetValue(SurfaceBrushProperty, value); }
+    /// <summary>Change label colour for growth (more memory is the bad direction).</summary>
+    public Brush UpBrush { get => (Brush)GetValue(UpBrushProperty); set => SetValue(UpBrushProperty, value); }
+    public Brush DownBrush { get => (Brush)GetValue(DownBrushProperty); set => SetValue(DownBrushProperty, value); }
+    public string TitleFormat { get => (string)GetValue(TitleFormatProperty); set => SetValue(TitleFormatProperty, value); }
+    public string PeakFormat { get => (string)GetValue(PeakFormatProperty); set => SetValue(PeakFormatProperty, value); }
+    public string NoDataLabel { get => (string)GetValue(NoDataLabelProperty); set => SetValue(NoDataLabelProperty, value); }
+
+    private static void OnSeriesChanged(DependencyObject owner, DependencyPropertyChangedEventArgs e)
+    {
+        var chart = (HealthTrendChart)owner;
+        chart.RebuildSlots();
+        if (MotionPolicy.Current.IsEnabled && chart.IsLoaded && chart.IsVisible)
+        {
+            chart.BeginAnimation(ProgressProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(560))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+        }
+        else
+        {
+            chart.BeginAnimation(ProgressProperty, null);
+            chart.SetValue(ProgressProperty, 1d);
+        }
+        chart.RefreshHover();
+    }
+
+    protected override void OnHoverChanged()
+    {
+        var target = HoverIndex;
+        if (target < 0)
+        {
+            _cursorShown = false;
+            BeginAnimation(CursorPositionProperty, null);
+            SetValue(CursorPositionProperty, -1d);
+            return;
+        }
+        if (!_cursorShown || !MotionPolicy.Current.IsEnabled)
+        {
+            _cursorShown = true;
+            BeginAnimation(CursorPositionProperty, null);
+            SetValue(CursorPositionProperty, (double)target);
+            return;
+        }
+        BeginAnimation(CursorPositionProperty, new DoubleAnimation(target, TimeSpan.FromMilliseconds(160))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        }, HandoffBehavior.SnapshotAndReplace);
+    }
+
+    /// <summary>A series' value at a fractional hour: interpolated between recorded neighbours, else the nearest recorded hour.</summary>
+    private double? ValueAtPosition(int series, double position)
+    {
+        var lower = (int)Math.Floor(position);
+        var upper = Math.Min(SlotCount - 1, lower + 1);
+        var a = lower >= 0 ? ValueAt(series, lower) : null;
+        var b = ValueAt(series, upper);
+        if (a is { } left && b is { } right) return left + (right - left) * (position - lower);
+        var nearest = (int)Math.Round(position);
+        return nearest >= 0 && nearest < SlotCount ? ValueAt(series, nearest) : null;
+    }
+
+    /// <summary>First and latest recorded values of a series, and their change in percent (null when undefined).</summary>
+    public static (double? First, double? Last, double? ChangePercent) Change(IReadOnlyList<double?> values)
+    {
+        var first = values.FirstOrDefault(value => value.HasValue);
+        var last = values.LastOrDefault(value => value.HasValue);
+        double? change = first is > 0 && last is { } end ? (end - first.Value) / first.Value * 100 : null;
+        return (first, last, change);
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        base.MeasureOverride(availableSize);
+        return new Size(double.IsInfinity(availableSize.Width) ? 600 : availableSize.Width, double.IsInfinity(availableSize.Height) ? 200 : availableSize.Height);
+    }
+
+    private Rect Plot => new(SidePad, TopPad, Math.Max(10, ActualWidth - SidePad - EndPad), Math.Max(10, ActualHeight - TopPad - AxisHeight));
+
+    private void RebuildSlots() => _slots = Enumerable.Range(0, Hours.Count)
+        .Where(hour => Series.Any(series => hour < series.Values.Count && series.Values[hour].HasValue))
+        .ToArray();
+
+    /// <summary>Recorded hours shown on the axis.</summary>
+    private int SlotCount => _slots.Length;
+
+    private DateTimeOffset SlotHour(int slot) => Hours[_slots[slot]];
+
+    /// <summary>
+    /// Slots where recording resumed after a pause: the hour before it has no reading. These get a
+    /// faint separator, so the joined line does not hide that time was skipped there.
+    /// </summary>
+    public static IReadOnlyList<int> Resumptions(IReadOnlyList<int> slots)
+    {
+        var result = new List<int>();
+        for (var slot = 1; slot < slots.Count; slot++)
+        {
+            if (slots[slot] - slots[slot - 1] > 1) result.Add(slot);
+        }
+        return result;
+    }
+
+    private double X(int slot, Rect plot) => SlotCount <= 1
+        ? plot.Left + plot.Width / 2
+        : plot.Left + plot.Width * slot / (SlotCount - 1);
+
+    private int Focus => Series.Count == 0 ? -1 : Math.Clamp(FocusIndex, 0, Series.Count - 1);
+
+    private double? ValueAt(int series, int slot)
+    {
+        var hour = _slots[slot];
+        return hour < Series[series].Values.Count ? Series[series].Values[hour] : null;
+    }
+
+    // Day and hour once the range spans more than one day.
+    private string HourText(DateTimeOffset hour) =>
+        hour.ToString(Hours.Count > 0 && (Hours[^1] - Hours[0]).TotalHours > 30 ? "MM-dd HH:00" : "HH:00", CultureInfo.InvariantCulture);
+
+    protected override void OnRender(DrawingContext context)
+    {
+        context.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
+        if (SlotCount == 0 || Series.Count == 0 || ActualWidth <= 80) return;
+        var plot = Plot;
+        var focus = Focus;
+        // The scale follows the focused series so it fills the chart, as the one line a reader is
+        // looking at; larger context lines are clipped at the top (the card gives their values).
+        var max = Series[focus].Values.Where(value => value.HasValue).Select(value => value!.Value).DefaultIfEmpty(0).Max();
+        max = Math.Max(max * 1.12, 1);
+        var progress = (double)GetValue(ProgressProperty);
+        double Y(double value) => plot.Bottom - plot.Height * value / max * progress;
+        var focusBrush = Series[focus].Brush;
+
+        context.DrawLine(new Pen(BaselineBrush, 1) { DashStyle = BaselineDash },
+            new Point(plot.Left, Math.Round(plot.Bottom) + 0.5), new Point(plot.Right + EndPad - SidePad, Math.Round(plot.Bottom) + 0.5));
+
+        // Where recording resumed after a pause: a faint dotted divider between the two slots.
+        var resumptions = Resumptions(_slots);
+        var dividerPen = new Pen(BaselineBrush, 1) { DashStyle = BaselineDash };
+        foreach (var slot in resumptions)
+        {
+            var x = Math.Round((X(slot - 1, plot) + X(slot, plot)) / 2) + 0.5;
+            context.DrawLine(dividerPen, new Point(x, plot.Top), new Point(x, plot.Bottom));
+        }
+
+        var cursor = (double)GetValue(CursorPositionProperty);
+        double CursorX() => SlotCount <= 1 ? plot.Left + plot.Width / 2 : plot.Left + plot.Width * cursor / (SlotCount - 1);
+        var cursorVisible = HoverIndex >= 0 && cursor >= 0 && cursor <= SlotCount - 1;
+        if (cursorVisible)
+        {
+            var x = CursorX();
+            context.DrawLine(new Pen(CursorBrush, 1), new Point(x, plot.Top - 6), new Point(x, plot.Bottom));
+        }
+
+        // Context lines first, faint and clipped to the plot; then the focused line over its fade.
+        context.PushClip(new RectangleGeometry(new Rect(plot.Left - 4, plot.Top - 12, plot.Width + 8, plot.Height + 14)));
+        for (var series = Series.Count - 1; series >= 0; series--)
+        {
+            if (series == focus) continue;
+            context.PushOpacity(0.38);
+            foreach (var run in Runs(series)) DrawLine(context, Points(series, run, plot, Y), Series[series].Brush, 1.5, fill: false, plot);
+            context.Pop();
+        }
+        context.Pop();
+        foreach (var run in Runs(focus)) DrawLine(context, Points(focus, run, plot, Y), focusBrush, 2.2, fill: true, plot);
+
+        // Peak marker with a soft glow and its value above.
+        var peakIndex = -1;
+        double peak = double.MinValue;
+        for (var hour = 0; hour < SlotCount; hour++)
+        {
+            if (ValueAt(focus, hour) is { } value && value > peak)
+            {
+                peak = value;
+                peakIndex = hour;
+            }
+        }
+        var (_, last, change) = Change(Series[focus].Values);
+        var lastIndex = -1;
+        for (var hour = SlotCount - 1; hour >= 0; hour--)
+        {
+            if (ValueAt(focus, hour).HasValue) { lastIndex = hour; break; }
+        }
+        if (peakIndex >= 0 && peakIndex != lastIndex)
+        {
+            var point = new Point(X(peakIndex, plot), Y(peak));
+            var glow = focusBrush.CloneCurrentValue();
+            glow.Opacity = 0.22;
+            glow.Freeze();
+            context.DrawEllipse(glow, null, point, 9, 9);
+            context.DrawEllipse(focusBrush, new Pen(SurfaceBrush, 2), point, 4.5, 4.5);
+            var label = HealthChartText.Format(this, this, string.Format(CultureInfo.CurrentCulture, PeakFormat, DisplayFormat.Bytes((long)peak)), focusBrush, 12, semiBold: true);
+            var labelX = Math.Clamp(point.X - label.Width / 2, plot.Left, plot.Right + EndPad - SidePad - label.Width);
+            context.DrawText(label, new Point(labelX, Math.Max(0, point.Y - 16 - label.Height)));
+        }
+
+        // Latest reading: a dot and the change since the first reading in the range.
+        if (lastIndex >= 0 && last is { } lastValue)
+        {
+            var point = new Point(X(lastIndex, plot), Y(lastValue));
+            context.DrawEllipse(focusBrush, new Pen(SurfaceBrush, 1.5), point, 3.5, 3.5);
+            if (change is { } percent && Math.Abs(percent) >= 1)
+            {
+                var brush = percent >= 5 ? UpBrush : percent <= -5 ? DownBrush : LabelBrush;
+                var text = HealthChartText.Format(this, this, (percent > 0 ? "+" : string.Empty) + percent.ToString("0", CultureInfo.InvariantCulture) + "%", brush, 12, semiBold: true);
+                var textX = Math.Clamp(point.X - text.Width / 2, plot.Left, ActualWidth - text.Width);
+                context.DrawText(text, new Point(textX, Math.Max(0, point.Y - 10 - text.Height)));
+            }
+        }
+
+        // Hover dots on every line at the cursor.
+        if (cursorVisible)
+        {
+            var x = CursorX();
+            for (var series = 0; series < Series.Count; series++)
+            {
+                if (ValueAtPosition(series, cursor) is not { } value || Y(value) < plot.Top - 12) continue;
+                context.DrawEllipse(Series[series].Brush, new Pen(SurfaceBrush, 2), new Point(x, Y(value)), series == focus ? 4.5 : 3.5, series == focus ? 4.5 : 3.5);
+            }
+        }
+
+        // Hour labels: first and last, the peak hour in the line's colour, then the times
+        // recording resumed, each only where it does not collide with one already placed.
+        var taken = new List<(double From, double To)>();
+        void Label(string text, Brush brush, bool semiBold, double centre, double? left = null)
+        {
+            var formatted = HealthChartText.Format(this, this, text, brush, 11, semiBold);
+            var x = left ?? Math.Clamp(centre - formatted.Width / 2, plot.Left, ActualWidth - formatted.Width);
+            if (taken.Any(span => x < span.To + 8 && x + formatted.Width > span.From - 8)) return;
+            taken.Add((x, x + formatted.Width));
+            context.DrawText(formatted, new Point(x, plot.Bottom + 5));
+        }
+        Label(HourText(SlotHour(0)), LabelBrush, false, 0, plot.Left);
+        var endText = HealthChartText.Format(this, this, HourText(SlotHour(SlotCount - 1)), LabelBrush, 11);
+        Label(HourText(SlotHour(SlotCount - 1)), LabelBrush, false, 0, ActualWidth - endText.Width);
+        if (peakIndex >= 0 && peakIndex != lastIndex)
+            Label(HourText(SlotHour(peakIndex)), focusBrush, true, X(peakIndex, plot));
+        foreach (var slot in resumptions)
+            Label(HourText(SlotHour(slot)), LabelBrush, false, (X(slot - 1, plot) + X(slot, plot)) / 2);
+    }
+
+    private void DrawLine(DrawingContext context, Point[] points, Brush brush, double thickness, bool fill, Rect plot)
+    {
+        if (points.Length == 0) return;
+        if (points.Length == 1)
+        {
+            context.DrawEllipse(brush, null, points[0], thickness + 0.8, thickness + 0.8);
+            return;
+        }
+        if (fill)
+        {
+            var color = brush is SolidColorBrush solid ? solid.Color : Colors.SteelBlue;
+            var (top, bottom) = FadeAlpha(color, SurfaceBrush is SolidColorBrush surface ? surface.Color : Colors.Black);
+            var fade = new LinearGradientBrush(
+                Color.FromArgb(top, color.R, color.G, color.B),
+                Color.FromArgb(bottom, color.R, color.G, color.B),
+                90);
+            fade.Freeze();
+            var area = new StreamGeometry();
+            using (var stream = area.Open())
+            {
+                stream.BeginFigure(new Point(points[0].X, plot.Bottom), true, true);
+                stream.LineTo(points[0], false, false);
+                HealthSparkline.AddMonotoneCurve(stream, points);
+                stream.LineTo(new Point(points[^1].X, plot.Bottom), false, false);
+            }
+            area.Freeze();
+            context.DrawGeometry(fade, null, area);
+        }
+        var line = new StreamGeometry();
+        using (var stream = line.Open())
+        {
+            stream.BeginFigure(points[0], false, false);
+            HealthSparkline.AddMonotoneCurve(stream, points);
+        }
+        line.Freeze();
+        context.DrawGeometry(null, new Pen(brush, thickness) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, line);
+    }
+
+    /// <summary>
+    /// Opacity of the fade under the focused line. On dark surfaces one strength suits every hue;
+    /// on light ones pale hues (orange, aqua, yellow, pink) vanish at the strength that suits blue,
+    /// so lighter colours get a stronger fade and the bottom keeps a trace of colour.
+    /// </summary>
+    public static (byte Top, byte Bottom) FadeAlpha(Color line, Color surface)
+    {
+        static double Luminance(Color color) => (0.2126 * color.R + 0.7152 * color.G + 0.0722 * color.B) / 255;
+        if (Luminance(surface) < 0.5) return (72, 0);
+        var top = Math.Clamp(0.2 + Luminance(line) * 0.5, 0.3, 0.55);
+        return ((byte)Math.Round(top * 255), 12);
+    }
+
+    /// <summary>Consecutive recorded hours of one series; each run is its own line so gaps stay gaps.</summary>
+    private IEnumerable<(int From, int To)> Runs(int series)
+    {
+        var start = -1;
+        for (var hour = 0; hour <= SlotCount; hour++)
+        {
+            var present = hour < SlotCount && ValueAt(series, hour).HasValue;
+            if (present && start < 0) start = hour;
+            if (!present && start >= 0)
+            {
+                yield return (start, hour - 1);
+                start = -1;
+            }
+        }
+    }
+
+    private Point[] Points(int series, (int From, int To) run, Rect plot, Func<double, double> y)
+    {
+        var points = new Point[run.To - run.From + 1];
+        for (var hour = run.From; hour <= run.To; hour++) points[hour - run.From] = new Point(X(hour, plot), y(ValueAt(series, hour)!.Value));
+        return points;
+    }
+
+    protected override (int Index, string? Title, IReadOnlyList<ChartTooltipRow> Rows, Point? Anchor)? FindHover(Point position)
+    {
+        if (SlotCount == 0 || Series.Count == 0) return null;
+        var plot = Plot;
+        if (position.X < plot.Left - 6 || position.X > plot.Right + 6) return null;
+        var index = SlotCount <= 1 ? 0 : (int)Math.Round((position.X - plot.Left) / plot.Width * (SlotCount - 1));
+        index = Math.Clamp(index, 0, SlotCount - 1);
+        var title = string.Format(CultureInfo.CurrentCulture, TitleFormat, SlotHour(index).LocalDateTime);
+        var focus = Focus;
+        // Largest first; the focused line is emphasised.
+        var rows = Enumerable.Range(0, Series.Count)
+            .Where(series => ValueAt(series, index).HasValue)
+            .OrderByDescending(series => ValueAt(series, index))
+            .Select(series => new ChartTooltipRow(Series[series].Brush, Series[series].Name, DisplayFormat.Bytes((long)ValueAt(series, index)!.Value), series == focus))
+            .ToList();
+        if (rows.Count == 0) rows.Add(new ChartTooltipRow(Brushes.Transparent, NoDataLabel, string.Empty));
+        return (index, title, rows, new Point(X(index, plot), position.Y));
+    }
+}
+
+/// <summary>One part of <see cref="HealthCompositionBar"/>; the key keeps a part's width animating smoothly across updates.</summary>
+public sealed record HealthCompositionPart(string Key, string Name, long Bytes, Brush Brush, string Description)
+{
+    /// <summary>Extra label/value rows for the hover card (a process's two sizes, what "other" holds).</summary>
+    public IReadOnlyList<(string Label, string Value)> Details { get; init; } = Array.Empty<(string, string)>();
+}
+
+/// <summary>
+/// Physical memory as one rounded bar split into parts (processes, kernel, compression, shared,
+/// modified, standby, free), with a thin gap between parts. Widths glide to new values on each
+/// update; hovering a part dims the others and shows its size, share and meaning.
+/// </summary>
+public sealed class HealthCompositionBar : HoverChart
+{
+    private const double BarHeight = 16;
+    private const double Gap = 2;
+
+    public static readonly DependencyProperty PartsProperty = DependencyProperty.Register(
+        nameof(Parts), typeof(IReadOnlyList<HealthCompositionPart>), typeof(HealthCompositionBar),
+        new FrameworkPropertyMetadata(Array.Empty<HealthCompositionPart>(), FrameworkPropertyMetadataOptions.AffectsRender, OnPartsChanged));
+    public static readonly DependencyProperty SizeLabelProperty = RegisterText<HealthCompositionBar>(nameof(SizeLabel));
+    public static readonly DependencyProperty ShareLabelProperty = RegisterText<HealthCompositionBar>(nameof(ShareLabel));
+
+    private static readonly DependencyProperty ProgressProperty = DependencyProperty.Register(
+        "Progress", typeof(double), typeof(HealthCompositionBar),
+        new FrameworkPropertyMetadata(1d, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    // Shares (of the total) the animation starts from, by part key.
+    private Dictionary<string, double> _from = new();
+
+    public IReadOnlyList<HealthCompositionPart> Parts { get => (IReadOnlyList<HealthCompositionPart>)GetValue(PartsProperty); set => SetValue(PartsProperty, value); }
+    public string SizeLabel { get => (string)GetValue(SizeLabelProperty); set => SetValue(SizeLabelProperty, value); }
+    public string ShareLabel { get => (string)GetValue(ShareLabelProperty); set => SetValue(ShareLabelProperty, value); }
+
+    private static void OnPartsChanged(DependencyObject owner, DependencyPropertyChangedEventArgs e)
+    {
+        var bar = (HealthCompositionBar)owner;
+        var previous = (IReadOnlyList<HealthCompositionPart>?)e.OldValue ?? Array.Empty<HealthCompositionPart>();
+        // Start from what is on screen now, mid-animation included.
+        bar._from = bar.ShownShares(previous);
+        if (MotionPolicy.Current.IsEnabled && bar.IsLoaded && bar.IsVisible && previous.Count > 0)
+        {
+            bar.BeginAnimation(ProgressProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(420))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+        }
+        else
+        {
+            bar.BeginAnimation(ProgressProperty, null);
+            bar.SetValue(ProgressProperty, 1d);
+        }
+        bar.RefreshHover();
+    }
+
+    public static Dictionary<string, double> Shares(IReadOnlyList<HealthCompositionPart> parts)
+    {
+        var total = Math.Max(1d, parts.Sum(part => (double)Math.Max(0, part.Bytes)));
+        var shares = new Dictionary<string, double>();
+        foreach (var part in parts) shares[part.Key] = Math.Max(0, part.Bytes) / total;
+        return shares;
+    }
+
+    private Dictionary<string, double> ShownShares(IReadOnlyList<HealthCompositionPart> parts)
+    {
+        var target = Shares(parts);
+        var progress = (double)GetValue(ProgressProperty);
+        var result = new Dictionary<string, double>();
+        foreach (var key in target.Keys.Union(_from.Keys))
+        {
+            var from = _from.TryGetValue(key, out var start) ? start : target.GetValueOrDefault(key);
+            result[key] = from + (target.GetValueOrDefault(key) - from) * progress;
+        }
+        return result;
+    }
+
+    /// <summary>Shown share of each current part, interpolated from the previous update and normalised.</summary>
+    private double[] Displayed()
+    {
+        var target = Shares(Parts);
+        var progress = (double)GetValue(ProgressProperty);
+        var shares = Parts.Select(part =>
+        {
+            var to = target[part.Key];
+            var from = _from.TryGetValue(part.Key, out var start) ? start : to;
+            return Math.Max(0, from + (to - from) * progress);
+        }).ToArray();
+        var sum = shares.Sum();
+        return sum <= 0 ? shares : shares.Select(share => share / sum).ToArray();
+    }
+
+    private Rect[] Segments()
+    {
+        var shares = Displayed();
+        var rects = new Rect[shares.Length];
+        var shown = shares.Count(share => share * ActualWidth > 0.5);
+        var usable = Math.Max(0, ActualWidth - Gap * Math.Max(0, shown - 1));
+        var x = 0d;
+        var top = (ActualHeight - BarHeight) / 2;
+        for (var index = 0; index < shares.Length; index++)
+        {
+            var width = usable * shares[index];
+            rects[index] = new Rect(x, top, width, BarHeight);
+            if (share(index) * ActualWidth > 0.5) x += width + Gap;
+        }
+        return rects;
+
+        double share(int index) => shares[index];
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        base.MeasureOverride(availableSize);
+        return new Size(double.IsInfinity(availableSize.Width) ? 600 : availableSize.Width, BarHeight + 8);
+    }
+
+    protected override void OnRender(DrawingContext context)
+    {
+        context.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
+        if (Parts.Count == 0 || ActualWidth <= 4) return;
+        var rects = Segments();
+        // One rounded outline for the whole bar; inner edges stay square, separated by gaps.
+        context.PushClip(new RectangleGeometry(new Rect(0, rects[0].Top, ActualWidth, BarHeight), BarHeight / 2, BarHeight / 2));
+        for (var index = 0; index < rects.Length; index++)
+        {
+            if (rects[index].Width <= 0.5) continue;
+            context.PushOpacity(HoverIndex >= 0 && HoverIndex != index ? 0.4 : 1);
+            context.DrawRectangle(Parts[index].Brush, null, rects[index]);
+            context.Pop();
+        }
+        context.Pop();
+    }
+
+    protected override (int Index, string? Title, IReadOnlyList<ChartTooltipRow> Rows, Point? Anchor)? FindHover(Point position)
+    {
+        if (Parts.Count == 0) return null;
+        var rects = Segments();
+        var total = Math.Max(1d, Parts.Sum(entry => (double)Math.Max(0, entry.Bytes)));
+        for (var index = 0; index < rects.Length; index++)
+        {
+            var rect = rects[index];
+            if (rect.Width <= 0.5 || position.X < rect.Left - Gap / 2 || position.X > rect.Right + Gap / 2) continue;
+            var part = Parts[index];
+            var rows = new List<ChartTooltipRow>
+            {
+                new(part.Brush, SizeLabel, DisplayFormat.Bytes(part.Bytes)),
+                new(Brushes.Transparent, ShareLabel, (part.Bytes / total * 100).ToString("0.#", CultureInfo.CurrentCulture) + "%")
+            };
+            rows.AddRange(part.Details.Select(detail => new ChartTooltipRow(Brushes.Transparent, detail.Label, detail.Value)));
+            if (!string.IsNullOrEmpty(part.Description)) rows.Add(new ChartTooltipRow(Brushes.Transparent, part.Description, string.Empty));
+            return (index, part.Name, rows, new Point(rect.Left + rect.Width / 2, rect.Bottom));
+        }
+        return null;
+    }
+}
+
+/// <summary>
+/// A single-series trend: a smooth 1.5px curve (monotone, so it never overshoots the data)
+/// over a soft fade of the same hue, with a small dot on the latest value. No axes; the row's
+/// text carries the numbers.
+/// </summary>
+public sealed class HealthSparkline : FrameworkElement
+{
+    public static readonly DependencyProperty ValuesProperty = DependencyProperty.Register(
+        nameof(Values), typeof(IReadOnlyList<double>), typeof(HealthSparkline),
+        new FrameworkPropertyMetadata(Array.Empty<double>(), FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty StrokeProperty = DependencyProperty.Register(
+        nameof(Stroke), typeof(Brush), typeof(HealthSparkline),
+        new FrameworkPropertyMetadata(Brushes.SteelBlue, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public IReadOnlyList<double> Values { get => (IReadOnlyList<double>)GetValue(ValuesProperty); set => SetValue(ValuesProperty, value); }
+    public Brush Stroke { get => (Brush)GetValue(StrokeProperty); set => SetValue(StrokeProperty, value); }
+
+    protected override void OnRender(DrawingContext context)
+    {
+        if (Values is null || Values.Count < 2 || ActualWidth <= 12 || ActualHeight <= 10) return;
+        // About one point per 6px: denser data only draws stair-steps, so it is averaged first.
+        var values = Downsample(Values, Math.Max(8, (int)(ActualWidth / 6)));
+        const double padX = 4;
+        const double padTop = 5;
+        const double padBottom = 3;
+        var width = ActualWidth - padX * 2;
+        var height = ActualHeight - padTop - padBottom;
+        var min = values.Min();
+        var max = values.Max();
+        var span = max - min;
+        // A nearly flat series stays a calm line in the middle instead of magnifying noise.
+        var flat = span <= Math.Max(Math.Abs(max) * 0.02, double.Epsilon);
+        var points = new Point[values.Count];
+        for (var index = 0; index < values.Count; index++)
+        {
+            points[index] = new Point(
+                padX + width * index / (values.Count - 1),
+                padTop + (flat ? height / 2 : height - (values[index] - min) / span * height));
+        }
+
+        var line = new StreamGeometry();
+        using (var stream = line.Open())
+        {
+            stream.BeginFigure(points[0], false, false);
+            AddMonotoneCurve(stream, points);
+        }
+        line.Freeze();
+
+        var area = new StreamGeometry();
+        var bottom = padTop + height + padBottom;
+        using (var stream = area.Open())
+        {
+            stream.BeginFigure(new Point(points[0].X, bottom), true, true);
+            stream.LineTo(points[0], false, false);
+            AddMonotoneCurve(stream, points);
+            stream.LineTo(new Point(points[^1].X, bottom), false, false);
+        }
+        area.Freeze();
+
+        var color = Stroke is SolidColorBrush solid ? solid.Color : Colors.SteelBlue;
+        var fade = new LinearGradientBrush(
+            Color.FromArgb(56, color.R, color.G, color.B),
+            Color.FromArgb(0, color.R, color.G, color.B),
+            90);
+        fade.Freeze();
+        context.DrawGeometry(fade, null, area);
+        var pen = new Pen(Stroke, 1.5) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        pen.Freeze();
+        context.DrawGeometry(null, pen, line);
+        context.DrawEllipse(Stroke, null, points[^1], 2.5, 2.5);
+    }
+
+    /// <summary>Averages consecutive values into at most <paramref name="maximum"/> buckets; the last value is kept as is.</summary>
+    public static IReadOnlyList<double> Downsample(IReadOnlyList<double> values, int maximum)
+    {
+        if (values.Count <= maximum) return values;
+        var result = new double[maximum];
+        for (var bucket = 0; bucket < maximum - 1; bucket++)
+        {
+            var from = bucket * (values.Count - 1) / (maximum - 1);
+            var to = Math.Max(from + 1, (bucket + 1) * (values.Count - 1) / (maximum - 1));
+            double sum = 0;
+            for (var index = from; index < to; index++) sum += values[index];
+            result[bucket] = sum / (to - from);
+        }
+        result[^1] = values[^1];
+        return result;
+    }
+
+    /// <summary>Fritsch–Carlson monotone cubic through the points, as Bézier segments.</summary>
+    internal static void AddMonotoneCurve(StreamGeometryContext stream, IReadOnlyList<Point> points)
+    {
+        var count = points.Count;
+        var slopes = new double[count - 1];
+        for (var index = 0; index < count - 1; index++)
+            slopes[index] = (points[index + 1].Y - points[index].Y) / (points[index + 1].X - points[index].X);
+        var tangents = new double[count];
+        tangents[0] = slopes[0];
+        tangents[^1] = slopes[^1];
+        for (var index = 1; index < count - 1; index++)
+            tangents[index] = slopes[index - 1] * slopes[index] <= 0 ? 0 : (slopes[index - 1] + slopes[index]) / 2;
+        for (var index = 0; index < count - 1; index++)
+        {
+            if (slopes[index] == 0)
+            {
+                tangents[index] = tangents[index + 1] = 0;
+                continue;
+            }
+            var a = tangents[index] / slopes[index];
+            var b = tangents[index + 1] / slopes[index];
+            var length = a * a + b * b;
+            if (length <= 9) continue;
+            var scale = 3 / Math.Sqrt(length);
+            tangents[index] = scale * a * slopes[index];
+            tangents[index + 1] = scale * b * slopes[index];
+        }
+        for (var index = 0; index < count - 1; index++)
+        {
+            var start = points[index];
+            var end = points[index + 1];
+            var third = (end.X - start.X) / 3;
+            stream.BezierTo(
+                new Point(start.X + third, start.Y + tangents[index] * third),
+                new Point(end.X - third, end.Y - tangents[index + 1] * third),
+                end,
+                true,
+                true);
+        }
+    }
+}

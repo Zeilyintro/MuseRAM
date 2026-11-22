@@ -76,18 +76,34 @@
             <Grid Margin="0,14,0,0"><TextBlock x:Name="SidebarSystemLabel" Text="{DynamicResource SidebarGroupSystem}" Style="{StaticResource SidebarGroupLabelStyle}" /><Border x:Name="SidebarSystemDivider" Height="2" Width="22" CornerRadius="1" Margin="0,10" VerticalAlignment="Center" Background="{DynamicResource MutedBrush}" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" /></Grid>
             <ToggleButton x:Name="SettingsNav" Style="{StaticResource NavButtonStyle}" Tag="SettingsPage" AutomationProperties.Name="{DynamicResource Settings}" Click="Nav_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconSettings}" /><TextBlock Text="{DynamicResource Settings}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
           </StackPanel>
-          <!-- Footer: a glanceable memory meter instead of an action you have to reach for. -->
-          <Border x:Name="SidebarMemory" Grid.Row="2" Padding="10,9" CornerRadius="10" Background="{DynamicResource SurfaceRaisedBrush}"
-                  ToolTip="{Binding PhysicalMemorySummary}">
-            <StackPanel>
+          <!-- Footer: a glanceable memory meter that is also the way into the memory health report.
+               It is a navigation entry, so the sliding highlight moves onto it when the report is open. -->
+          <ToggleButton x:Name="HealthNav" Grid.Row="2" Style="{StaticResource SidebarMemoryCardStyle}" Tag="HealthPage"
+                        AutomationProperties.Name="{DynamicResource HealthReport}" Click="Nav_OnClick"
+                        ToolTip="{Binding PhysicalMemorySummary}">
+            <Grid>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
               <Grid>
                 <TextBlock x:Name="SidebarMemoryLabel" Text="{DynamicResource PhysicalMemory}" Style="{StaticResource CaptionStyle}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,0,34,0" />
-                <TextBlock x:Name="SidebarMemoryPercent" Text="{Binding MemoryLoadPercent, StringFormat={}{0:0}%}" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Right" />
+                <TextBlock x:Name="SidebarMemoryPercent" Text="{Binding MemoryLoadPercent, StringFormat={}{0:0}%}" FontSize="12.5" FontWeight="SemiBold" HorizontalAlignment="Right" Foreground="{DynamicResource TextBrush}" />
               </Grid>
-              <ProgressBar Style="{StaticResource MemoryBarStyle}" Height="4" Margin="0,7,0,0" Value="{Binding MemoryLoadPercent}" AutomationProperties.Name="{DynamicResource PhysicalMemory}" />
-              <TextBlock x:Name="SidebarMemoryDetail" Style="{StaticResource CaptionStyle}" FontSize="11.5" Margin="0,6,0,0" TextTrimming="CharacterEllipsis"><Run Text="{DynamicResource ChartAvailable}" /><Run Text=" " /><Run Text="{Binding AvailableMemory, Mode=OneWay}" /></TextBlock>
-            </StackPanel>
-          </Border>
+              <ProgressBar Grid.Row="1" Style="{StaticResource MemoryBarStyle}" Height="4" Margin="0,7,0,0" Value="{Binding MemoryLoadPercent}" AutomationProperties.Name="{DynamicResource PhysicalMemory}" />
+              <!-- Expanded: available memory and the report hint. Collapsed: the same row shows only the
+                   report icon, so the card keeps its height and nothing below it moves. -->
+              <Grid x:Name="SidebarMemoryDetail" Grid.Row="2" Height="16" Margin="0,6,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Style="{StaticResource CaptionStyle}" FontSize="11.5" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"><Run Text="{DynamicResource ChartAvailable}" /><Run Text=" " /><Run Text="{Binding AvailableMemory, Mode=OneWay}" /></TextBlock>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0" VerticalAlignment="Center">
+                  <TextBlock x:Name="SidebarHealthHint" Text="{DynamicResource HealthReportShort}" Style="{StaticResource CaptionStyle}" FontSize="11.5" VerticalAlignment="Center" />
+                  <Path Style="{StaticResource LucideIconPathStyle}" Stroke="{Binding Foreground, ElementName=SidebarHealthHint}" Width="10" Height="10" Margin="2,1,0,0" VerticalAlignment="Center" Data="{StaticResource IconChevronRight}" />
+                </StackPanel>
+              </Grid>
+              <Grid x:Name="SidebarHealthIcon" Grid.Row="2" Margin="0,6,0,0" Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0" IsHitTestVisible="False">
+                <Path Style="{StaticResource LucideIconPathStyle}" Stroke="{DynamicResource MutedBrush}" Width="14" Height="14" Data="{StaticResource IconActivity}" />
+                <Ellipse x:Name="SidebarHealthDot" Width="6" Height="6" Fill="{DynamicResource WarningBrush}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-3,0" Visibility="Collapsed" />
+              </Grid>
+            </Grid>
+          </ToggleButton>
         </Grid>
       </Border>
 
@@ -973,17 +989,50 @@
             </Grid>
 
             <Border x:Name="BenefitLearningPanel" Grid.Row="2" Style="{StaticResource CardStyle}" Visibility="Collapsed">
-              <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <StackPanel>
                     <TextBlock Text="{DynamicResource BenefitLearningAnalysisTitle}" FontSize="18" FontWeight="SemiBold" />
                     <TextBlock Text="{Binding BenefitLearningStatus}" Style="{StaticResource CaptionStyle}" Margin="0,4,0,0" />
                   </StackPanel>
                   <Button x:Name="ReviewProtectionSuggestionsButton" Grid.Column="1" Style="{StaticResource ButtonStyle}" MinWidth="128" Margin="16,0,0,0"
                           Content="{DynamicResource ReviewProtectionSuggestions}" IsEnabled="False" Click="ReviewProtectionSuggestions_OnClick" />
+                  <!-- Removing old-version records is rare and destructive, so it lives behind the "more" menu. -->
+                  <Button Grid.Column="2" Style="{StaticResource GhostIconButtonStyle}" Margin="6,0,0,0" VerticalAlignment="Center"
+                          ToolTip="{DynamicResource MoreActions}" AutomationProperties.Name="{DynamicResource MoreActions}" Click="MoreMenuButton_OnClick">
+                    <Path Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16" Data="{StaticResource IconMoreHorizontal}" StrokeThickness="2.6" />
+                    <Button.ContextMenu>
+                      <ContextMenu Style="{StaticResource ThemedContextMenuStyle}" Opened="LearningMoreMenu_OnOpened">
+                        <MenuItem x:Name="ClearStaleLearningMenuItem" Style="{StaticResource DangerMenuItemStyle}"
+                                  Header="{DynamicResource ClearStaleLearning}" Click="ClearStaleLearning_OnClick" />
+                      </ContextMenu>
+                    </Button.ContextMenu>
+                  </Button>
                 </Grid>
                 <TextBlock Grid.Row="1" Text="{DynamicResource BenefitLearningDataScopeNotice}" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" Margin="0,12,0,0" />
-                <Grid Grid.Row="2" Margin="0,16,17,9">
+                <Grid Grid.Row="2" Margin="0,14,0,0">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <Border Padding="3" CornerRadius="11" Background="{DynamicResource SurfaceRaisedBrush}" VerticalAlignment="Center">
+                    <Grid>
+                      <Border x:Name="LearningSortIndicator" Style="{StaticResource SegmentIndicatorStyle}" />
+                      <StackPanel Orientation="Horizontal">
+                        <ToggleButton x:Name="LearningSortRecentButton" Style="{StaticResource SegmentTabToggleStyle}" MinWidth="72" Height="30" Tag="Recent" Content="{DynamicResource LearningSortRecent}" Click="LearningSort_OnClick" />
+                        <ToggleButton x:Name="LearningSortWorkingSetButton" Style="{StaticResource SegmentTabToggleStyle}" MinWidth="72" Height="30" Margin="3,0,0,0" Tag="WorkingSet" Content="{DynamicResource LearningSortWorkingSet}" Click="LearningSort_OnClick" />
+                        <ToggleButton x:Name="LearningSortReboundButton" Style="{StaticResource SegmentTabToggleStyle}" MinWidth="72" Height="30" Margin="3,0,0,0" Tag="Rebound" Content="{DynamicResource LearningSortRebound}" Click="LearningSort_OnClick" />
+                        <ToggleButton x:Name="LearningSortNameButton" Style="{StaticResource SegmentTabToggleStyle}" MinWidth="72" Height="30" Margin="3,0,0,0" Tag="Name" Content="{DynamicResource LearningSortName}" Click="LearningSort_OnClick" />
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                  <Grid Grid.Column="2" Width="240">
+                    <TextBox x:Name="LearningSearchBox" Style="{StaticResource EditorTextBoxStyle}" Padding="30,0,10,0" VerticalContentAlignment="Center"
+                             AutomationProperties.Name="{DynamicResource SearchApplications}" TextChanged="LearningSearchBox_OnTextChanged" />
+                    <Path Style="{StaticResource LucideIconPathStyle}" Stroke="{DynamicResource MutedBrush}" Width="14" Height="14" Margin="11,0,0,0"
+                          HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" Data="{StaticResource IconSearch}" />
+                    <TextBlock Text="{DynamicResource SearchApplications}" Style="{StaticResource CaptionStyle}" Margin="32,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                               Visibility="{Binding Text.IsEmpty, ElementName=LearningSearchBox, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                  </Grid>
+                </Grid>
+                <Grid Grid.Row="3" Margin="0,16,17,9">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="160"/><ColumnDefinition Width="*"/><ColumnDefinition Width="112"/><ColumnDefinition Width="150"/><ColumnDefinition Width="112"/><ColumnDefinition Width="52"/></Grid.ColumnDefinitions>
                   <TextBlock Text="{DynamicResource Application}" Style="{StaticResource AnalysisHeaderTextStyle}" />
                   <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -996,7 +1045,7 @@
                   <TextBlock Grid.Column="5" Text="{DynamicResource LearningActions}" Style="{StaticResource AnalysisHeaderTextStyle}" HorizontalAlignment="Stretch" TextAlignment="Center" />
                 </Grid>
                 <!-- Virtualized: only the rows on screen are built (one row per learned app; 150+ is common). -->
-                <ItemsControl x:Name="BenefitLearningList" Grid.Row="3" ItemsSource="{Binding BenefitLearningRows}"
+                <ItemsControl x:Name="BenefitLearningList" Grid.Row="4" ItemsSource="{Binding BenefitLearningRows}"
                               VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                               VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True">
                     <ItemsControl.Template>
@@ -1013,16 +1062,30 @@
                     <ItemsControl.ItemTemplate>
                       <DataTemplate>
                         <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,10" MinHeight="92">
+                          <!-- Old-version records stay readable but recede. -->
+                          <Border.Style>
+                            <Style TargetType="Border">
+                              <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsStale}" Value="True"><Setter Property="Opacity" Value="0.55" /></DataTrigger>
+                              </Style.Triggers>
+                            </Style>
+                          </Border.Style>
                           <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition Width="160"/><ColumnDefinition Width="*"/><ColumnDefinition Width="112"/><ColumnDefinition Width="150"/><ColumnDefinition Width="112"/><ColumnDefinition Width="52"/></Grid.ColumnDefinitions>
+                            <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center">
                             <StackPanel x:Name="StableAnchorApplicationCell" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
-                              <TextBlock Text="{Binding Application}" MaxWidth="124" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Text="{Binding Application}" MaxWidth="124" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding ExecutablePath}" />
                               <Button x:Name="StableAnchorSettingsButton" Tag="{Binding}" Style="{StaticResource StableAnchorSettingsButtonStyle}"
                                       VerticalAlignment="Center"
                                       IsEnabled="{Binding CanConfigureAnchor}" ToolTip="{Binding StableAnchorSettingsHelp}" ToolTipService.ShowOnDisabled="True"
                                       AutomationProperties.Name="{DynamicResource StableAnchorSettings}" PreviewMouseLeftButtonDown="StableAnchorSettings_OnPreviewMouseLeftButtonDown" Click="StableAnchorSettings_OnClick">
                                 <Path Style="{StaticResource ButtonIconPathStyle}" Width="15" Height="15" Data="{StaticResource IconSettings}" VerticalAlignment="Center" />
                               </Button>
+                            </StackPanel>
+                            <!-- Only when another row has the same name: which folder, or that this is an old version. -->
+                            <TextBlock Text="{Binding NameHint}" Style="{StaticResource CaptionStyle}" FontSize="11.5" MaxWidth="150" Margin="0,2,0,0"
+                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding ExecutablePath}"
+                                       Visibility="{Binding HasNameHint, Converter={StaticResource BooleanToVisibilityConverter}}" />
                             </StackPanel>
                             <Grid Grid.Column="1" Margin="0,0,10,0">
                               <Grid.RowDefinitions><RowDefinition Height="18"/><RowDefinition Height="4"/><RowDefinition Height="8"/><RowDefinition Height="12"/><RowDefinition Height="18"/><RowDefinition Height="4"/><RowDefinition Height="8"/></Grid.RowDefinitions>
@@ -1143,6 +1206,371 @@
                 </Popup>
               </Grid>
             </Border>
+          </Grid>
+
+          <!-- Memory health report: built from the hourly summaries (health\) and existing learning data,
+               computed only while this page is open. -->
+          <Grid x:Name="HealthPage" Visibility="Collapsed">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="12"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <Border Padding="3" CornerRadius="11" Background="{DynamicResource SurfaceRaisedBrush}">
+                <Grid>
+                  <Border x:Name="HealthRangeIndicator" Style="{StaticResource SegmentIndicatorStyle}" />
+                  <StackPanel Orientation="Horizontal">
+                    <ToggleButton x:Name="HealthRange24Button" Style="{StaticResource SegmentTabToggleStyle}" Tag="24" Content="{DynamicResource HealthRange24Hours}" Click="HealthRange_OnClick" />
+                    <ToggleButton x:Name="HealthRange7Button" Style="{StaticResource SegmentTabToggleStyle}" Margin="3,0,0,0" Tag="168" IsChecked="True" Content="{DynamicResource HealthRange7Days}" Click="HealthRange_OnClick" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="CopyHealthReportButton" Style="{StaticResource ToolbarButtonStyle}" Click="CopyHealthReport_OnClick" AutomationProperties.Name="{DynamicResource HealthCopyReport}">
+                  <StackPanel Orientation="Horizontal"><Path Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16" Margin="0,0,10,0" Data="{StaticResource IconFile}"/><TextBlock Text="{DynamicResource HealthCopyReport}" VerticalAlignment="Center"/></StackPanel>
+                </Button>
+                <!-- Clearing the collected data is rare and destructive, so it lives behind the "more" menu. -->
+                <Button Style="{StaticResource GhostIconButtonStyle}" Margin="6,0,0,0" ToolTip="{DynamicResource MoreActions}" AutomationProperties.Name="{DynamicResource MoreActions}" Click="MoreMenuButton_OnClick">
+                  <Path Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16" Data="{StaticResource IconMoreHorizontal}" StrokeThickness="2.6" />
+                  <Button.ContextMenu>
+                    <ContextMenu Style="{StaticResource ThemedContextMenuStyle}">
+                      <MenuItem Style="{StaticResource DangerMenuItemStyle}" Header="{DynamicResource HealthClearData}" Click="ClearHealthData_OnClick" />
+                    </ContextMenu>
+                  </Button.ContextMenu>
+                </Button>
+              </StackPanel>
+            </Grid>
+
+            <ScrollViewer x:Name="HealthScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+              <StackPanel Margin="0,0,4,0">
+                <Border Style="{StaticResource CardStyle}">
+                  <StackPanel>
+                    <TextBlock x:Name="HealthHeadline" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock x:Name="HealthCoverageText" Style="{StaticResource CaptionStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                    <!-- Short characteristic tags summarising the machine at a glance. -->
+                    <ItemsControl x:Name="HealthTags" Margin="0,10,0,0" Focusable="False">
+                      <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Border CornerRadius="12" Padding="10,4,12,4" Margin="0,0,8,6" ToolTip="{Binding Help}">
+                            <Border.Style>
+                              <Style TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+                                <Style.Triggers>
+                                  <DataTrigger Binding="{Binding Kind}" Value="Good"><Setter Property="Background" Value="{DynamicResource SuccessSoftBrush}" /></DataTrigger>
+                                  <DataTrigger Binding="{Binding Kind}" Value="Warning"><Setter Property="Background" Value="{DynamicResource WarningSoftBrush}" /></DataTrigger>
+                                </Style.Triggers>
+                              </Style>
+                            </Border.Style>
+                            <StackPanel Orientation="Horizontal">
+                              <Ellipse Width="6" Height="6" VerticalAlignment="Center">
+                                <Ellipse.Style>
+                                  <Style TargetType="Ellipse">
+                                    <Setter Property="Fill" Value="{DynamicResource MutedBrush}" />
+                                    <Style.Triggers>
+                                      <DataTrigger Binding="{Binding Kind}" Value="Good"><Setter Property="Fill" Value="{DynamicResource SuccessBrush}" /></DataTrigger>
+                                      <DataTrigger Binding="{Binding Kind}" Value="Warning"><Setter Property="Fill" Value="{DynamicResource WarningBrush}" /></DataTrigger>
+                                    </Style.Triggers>
+                                  </Style>
+                                </Ellipse.Style>
+                              </Ellipse>
+                              <TextBlock Margin="7,0,0,0" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center" Text="{Binding Text}">
+                                <TextBlock.Style>
+                                  <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                                    <Style.Triggers>
+                                      <DataTrigger Binding="{Binding Kind}" Value="Good"><Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" /></DataTrigger>
+                                      <DataTrigger Binding="{Binding Kind}" Value="Warning"><Setter Property="Foreground" Value="{DynamicResource WarningBrush}" /></DataTrigger>
+                                    </Style.Triggers>
+                                  </Style>
+                                </TextBlock.Style>
+                              </TextBlock>
+                            </StackPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <UniformGrid Columns="4" Margin="-4,14,-4,0">
+                      <Border Margin="4,0" Padding="14,11,14,12" CornerRadius="10" Background="{DynamicResource SurfaceRaisedBrush}">
+                        <StackPanel>
+                          <TextBlock Text="{DynamicResource HealthAverageLoad}" Style="{StaticResource CaptionStyle}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                          <TextBlock x:Name="HealthStatAverage" FontSize="20" FontWeight="SemiBold" Margin="0,4,0,8" Text="--"/>
+                          <local:HealthMeter x:Name="HealthAverageMeter" Height="14" CautionThreshold="60" Threshold="85" FillBrush="{DynamicResource SuccessBrush}" WarningBrush="{DynamicResource WarningBrush}"
+                                              DangerBrush="{DynamicResource DangerBrush}" TrackBrush="{DynamicResource BorderBrush}" TickBrush="{DynamicResource MutedBrush}"
+                                              ToolTip="{DynamicResource HealthMeterTierHelp}" />
+                        </StackPanel>
+                      </Border>
+                      <Border Margin="4,0" Padding="14,11,14,12" CornerRadius="10" Background="{DynamicResource SurfaceRaisedBrush}">
+                        <StackPanel>
+                          <TextBlock Text="{DynamicResource HealthPeakLoad}" Style="{StaticResource CaptionStyle}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                          <TextBlock x:Name="HealthStatPeak" FontSize="20" FontWeight="SemiBold" Margin="0,4,0,8" Text="--"/>
+                          <local:HealthMeter x:Name="HealthPeakMeter" Height="14" CautionThreshold="60" Threshold="85" FillBrush="{DynamicResource SuccessBrush}" WarningBrush="{DynamicResource WarningBrush}"
+                                              DangerBrush="{DynamicResource DangerBrush}" TrackBrush="{DynamicResource BorderBrush}" TickBrush="{DynamicResource MutedBrush}"
+                                              ToolTip="{DynamicResource HealthMeterTierHelp}" />
+                        </StackPanel>
+                      </Border>
+                      <Border Margin="4,0" Padding="14,11,14,12" CornerRadius="10" Background="{DynamicResource SurfaceRaisedBrush}">
+                        <StackPanel>
+                          <TextBlock Text="{DynamicResource HealthTightTime}" Style="{StaticResource CaptionStyle}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip="{DynamicResource HealthTightTimeHelp}"/>
+                          <TextBlock x:Name="HealthStatTight" FontSize="20" FontWeight="SemiBold" Margin="0,4,0,8" Text="--"/>
+                          <local:HealthMiniBars x:Name="HealthTightBars" Height="14" BarBrush="{DynamicResource WarningBrush}" EmptyBrush="{DynamicResource BorderBrush}" ToolTip="{DynamicResource HealthTightBarsHelp}" />
+                        </StackPanel>
+                      </Border>
+                      <Border Margin="4,0" Padding="14,11,14,12" CornerRadius="10" Background="{DynamicResource SurfaceRaisedBrush}">
+                        <StackPanel>
+                          <TextBlock Text="{DynamicResource HealthPeakCommit}" Style="{StaticResource CaptionStyle}" FontSize="12" TextTrimming="CharacterEllipsis" ToolTip="{DynamicResource HealthPeakCommitHelp}"/>
+                          <TextBlock x:Name="HealthStatCommit" FontSize="20" FontWeight="SemiBold" Margin="0,4,0,8" Text="--"/>
+                          <local:HealthMeter x:Name="HealthCommitMeter" Height="14" CautionThreshold="60" Threshold="85" FillBrush="{DynamicResource SuccessBrush}" WarningBrush="{DynamicResource WarningBrush}"
+                                              DangerBrush="{DynamicResource DangerBrush}" TrackBrush="{DynamicResource BorderBrush}" TickBrush="{DynamicResource MutedBrush}"
+                                              ToolTip="{DynamicResource HealthMeterTierHelp}" />
+                        </StackPanel>
+                      </Border>
+                    </UniformGrid>
+                  </StackPanel>
+                </Border>
+
+                <!-- Where physical memory is right now (live while visible) or on average over the range.
+                     Raised above the following cards so the bar's hover card is never covered. -->
+                <Border Style="{StaticResource CardStyle}" Margin="0,12,0,0" Panel.ZIndex="2">
+                  <StackPanel>
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <StackPanel>
+                        <TextBlock Text="{DynamicResource HealthCompositionTitle}" FontSize="16" FontWeight="SemiBold" />
+                        <TextBlock x:Name="HealthCompositionDescription" Style="{StaticResource CaptionStyle}" Margin="0,4,12,0" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <Border Grid.Column="1" Padding="3" CornerRadius="10" Background="{DynamicResource SurfaceRaisedBrush}" VerticalAlignment="Top">
+                        <Grid>
+                          <Border x:Name="HealthCompositionModeIndicator" Style="{StaticResource SegmentIndicatorStyle}" />
+                          <StackPanel Orientation="Horizontal">
+                            <ToggleButton x:Name="HealthCompositionLiveButton" Style="{StaticResource SegmentTabToggleStyle}" MinWidth="0" Height="28" Padding="12,0" FontSize="12" Tag="Live" IsChecked="True" Content="{DynamicResource HealthCompositionLive}" Click="HealthCompositionMode_OnClick" />
+                            <ToggleButton x:Name="HealthCompositionAverageButton" Style="{StaticResource SegmentTabToggleStyle}" MinWidth="0" Height="28" Padding="12,0" FontSize="12" Margin="2,0,0,0" Tag="Average" Content="{DynamicResource HealthCompositionAverage}" Click="HealthCompositionMode_OnClick" />
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </Grid>
+                    <UniformGrid Columns="3" Margin="0,14,0,0">
+                      <StackPanel>
+                        <TextBlock Text="{DynamicResource HealthCompositionInUse}" Style="{StaticResource CaptionStyle}" FontSize="12" ToolTip="{DynamicResource HealthCompositionInUseHelp}" />
+                        <TextBlock x:Name="HealthCompositionInUse" FontSize="20" FontWeight="SemiBold" Margin="0,3,0,0" Text="--" />
+                      </StackPanel>
+                      <StackPanel>
+                        <TextBlock Text="{DynamicResource HealthCompositionCache}" Style="{StaticResource CaptionStyle}" FontSize="12" ToolTip="{DynamicResource HealthCompositionCacheHelp}" />
+                        <TextBlock x:Name="HealthCompositionCache" FontSize="20" FontWeight="SemiBold" Margin="0,3,0,0" Text="--" />
+                      </StackPanel>
+                      <StackPanel>
+                        <TextBlock Text="{DynamicResource HealthCompositionFree}" Style="{StaticResource CaptionStyle}" FontSize="12" />
+                        <TextBlock x:Name="HealthCompositionFree" FontSize="20" FontWeight="SemiBold" Margin="0,3,0,0" Text="--" />
+                      </StackPanel>
+                    </UniformGrid>
+                    <local:HealthCompositionBar x:Name="HealthComposition" Height="24" Margin="0,12,0,0" Panel.ZIndex="1"
+                                                SizeLabel="{DynamicResource HealthCompositionSize}" ShareLabel="{DynamicResource HealthCompositionShare}" />
+                    <ItemsControl x:Name="HealthCompositionLegend" Margin="0,8,0,0" Focusable="False">
+                      <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <StackPanel Orientation="Horizontal" Margin="0,0,16,4" ToolTip="{Binding Help}">
+                            <Border Width="10" Height="10" CornerRadius="3" Background="{Binding Brush}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding Name}" Style="{StaticResource CaptionStyle}" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center" MaxWidth="160" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Share}" FontSize="12" FontWeight="SemiBold" Margin="5,0,0,0" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock x:Name="HealthCompositionEmpty" Style="{StaticResource CaptionStyle}" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
+                  </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CardStyle}" Margin="0,12,0,0">
+                  <StackPanel>
+                    <TextBlock Text="{DynamicResource HealthAnomaliesTitle}" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock Text="{DynamicResource HealthAnomaliesDescription}" Style="{StaticResource CaptionStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                    <ItemsControl x:Name="HealthAnomalyList" Margin="0,8,0,0" Focusable="False">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,4">
+                            <Grid>
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="150"/></Grid.ColumnDefinitions>
+                              <Border Width="22" Height="22" CornerRadius="6" Background="{DynamicResource WarningSoftBrush}" VerticalAlignment="Top" HorizontalAlignment="Left">
+                                <Path Style="{StaticResource LucideIconPathStyle}" Stroke="{DynamicResource WarningBrush}" Width="13" Height="13" Data="{StaticResource IconAlertTriangle}" />
+                              </Border>
+                              <StackPanel Grid.Column="1">
+                                <StackPanel Orientation="Horizontal">
+                                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="320" />
+                                  <TextBlock Text="{Binding KindLabel}" Foreground="{DynamicResource WarningBrush}" Margin="10,0,0,0" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding Evidence}" Style="{StaticResource CaptionStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Advice}" Style="{StaticResource CaptionStyle}" Foreground="{DynamicResource TextBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                              </StackPanel>
+                              <local:HealthSparkline Grid.Column="3" Height="40" VerticalAlignment="Top" Values="{Binding Series}" Stroke="{DynamicResource WarningBrush}"
+                                                     Visibility="{Binding HasSeries, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{Binding SeriesHelp}" />
+                            </Grid>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock x:Name="HealthAnomalyEmpty" Style="{StaticResource CaptionStyle}" Margin="0,12,0,0" TextWrapping="Wrap" />
+                  </StackPanel>
+                </Border>
+
+                <Grid Margin="0,12,0,0">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="300"/></Grid.ColumnDefinitions>
+                  <Border Style="{StaticResource CardStyle}">
+                    <StackPanel>
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel>
+                          <TextBlock Text="{DynamicResource HealthTightHoursTitle}" FontSize="16" FontWeight="SemiBold" />
+                          <TextBlock x:Name="HealthTightHoursText" Style="{StaticResource CaptionStyle}" Margin="0,4,12,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <!-- Which hourly figure the squares show. -->
+                        <Border Grid.Column="1" Padding="3" CornerRadius="10" Background="{DynamicResource SurfaceRaisedBrush}" VerticalAlignment="Top">
+                          <Grid>
+                            <Border x:Name="HealthHeatMetricIndicator" Style="{StaticResource SegmentIndicatorStyle}" />
+                            <StackPanel Orientation="Horizontal">
+                              <ToggleButton x:Name="HealthHeatAverageButton" Style="{StaticResource SegmentTabToggleStyle}" MinWidth="0" Height="28" Padding="10,0" FontSize="12" Tag="Average" IsChecked="True" Content="{DynamicResource HealthAverageLoad}" Click="HealthHeatMetric_OnClick" />
+                              <ToggleButton x:Name="HealthHeatPeakButton" Style="{StaticResource SegmentTabToggleStyle}" MinWidth="0" Height="28" Padding="10,0" FontSize="12" Margin="2,0,0,0" Tag="Peak" Content="{DynamicResource HealthPeakLoad}" Click="HealthHeatMetric_OnClick" />
+                              <ToggleButton x:Name="HealthHeatCommitButton" Style="{StaticResource SegmentTabToggleStyle}" MinWidth="0" Height="28" Padding="10,0" FontSize="12" Margin="2,0,0,0" Tag="Commit" Content="{DynamicResource HealthHeatCommit}" Click="HealthHeatMetric_OnClick" />
+                            </StackPanel>
+                          </Grid>
+                        </Border>
+                      </Grid>
+                      <local:HealthHeatStrip x:Name="HealthHeat" Margin="0,16,0,0" HorizontalAlignment="Left" CellBrush="{DynamicResource AccentBrush}" EmptyBrush="{DynamicResource SurfaceRaisedBrush}"
+                                             LabelBrush="{DynamicResource MutedBrush}" HighlightBrush="{DynamicResource TextBrush}"
+                                             TitleFormat="{DynamicResource HealthHeatTitleFormat}" AverageLabel="{DynamicResource HealthAverageLoad}"
+                                             PeakLabel="{DynamicResource HealthPeakLoad}" CommitLabel="{DynamicResource HealthHeatCommit}"
+                                             TopAppLabel="{DynamicResource HealthHeatTopApp}" NoDataLabel="{DynamicResource HealthHeatNoRecord}" />
+                      <!-- Same four steps as the grid (HealthHeatStrip.LevelOpacity), plus the unrecorded square. -->
+                      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,10,0,0" ToolTip="{DynamicResource HealthHeatLegendHelp}">
+                        <TextBlock Text="{DynamicResource HealthHeatLow}" Style="{StaticResource CaptionStyle}" FontSize="11.5" VerticalAlignment="Center"/>
+                        <Border Width="12" Height="12" CornerRadius="3" Margin="8,0,3,0" Background="{DynamicResource SurfaceRaisedBrush}"/>
+                        <Border Width="12" Height="12" CornerRadius="3" Margin="0,0,3,0" Background="{DynamicResource AccentBrush}" Opacity="0.28"/>
+                        <Border Width="12" Height="12" CornerRadius="3" Margin="0,0,3,0" Background="{DynamicResource AccentBrush}" Opacity="0.5"/>
+                        <Border Width="12" Height="12" CornerRadius="3" Margin="0,0,3,0" Background="{DynamicResource AccentBrush}" Opacity="0.75"/>
+                        <Border Width="12" Height="12" CornerRadius="3" Margin="0,0,8,0" Background="{DynamicResource AccentBrush}"/>
+                        <TextBlock Text="{DynamicResource HealthHeatHigh}" Style="{StaticResource CaptionStyle}" FontSize="11.5" VerticalAlignment="Center"/>
+                      </StackPanel>
+                      <TextBlock x:Name="HealthHeatSummary" Style="{StaticResource CaptionStyle}" Margin="0,12,0,0" TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" />
+                    </StackPanel>
+                  </Border>
+                  <Border Grid.Column="2" Style="{StaticResource CardStyle}">
+                    <StackPanel>
+                      <TextBlock Text="{DynamicResource HealthEffectTitle}" FontSize="16" FontWeight="SemiBold" />
+                      <TextBlock Text="{DynamicResource HealthEffectDescription}" Style="{StaticResource CaptionStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                      <Grid Margin="0,14,0,0">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <TextBlock Text="{DynamicResource CumulativeTrim}" Style="{StaticResource CaptionStyle}" />
+                        <TextBlock x:Name="HealthEffectTrim" Grid.Column="1" FontWeight="SemiBold" Text="--" />
+                        <TextBlock Grid.Row="1" Text="{DynamicResource CumulativeNetGain}" Style="{StaticResource CaptionStyle}" Margin="0,10,0,0" />
+                        <TextBlock x:Name="HealthEffectNetGain" Grid.Row="1" Grid.Column="1" FontWeight="SemiBold" Margin="0,10,0,0" Text="--" />
+                        <TextBlock Grid.Row="2" Text="{DynamicResource HealthRetainedShare}" Style="{StaticResource CaptionStyle}" Margin="0,10,0,0" ToolTip="{DynamicResource HealthRetainedShareHelp}" />
+                        <TextBlock x:Name="HealthEffectRetained" Grid.Row="2" Grid.Column="1" FontWeight="SemiBold" Margin="0,10,0,0" Text="--" />
+                        <local:HealthMeter x:Name="HealthRetainedMeter" Grid.Row="3" Grid.ColumnSpan="2" Margin="0,4,0,0" FillBrush="{DynamicResource SuccessBrush}"
+                                           TrackBrush="{DynamicResource BorderBrush}" />
+                        <TextBlock Grid.Row="4" Text="{DynamicResource HealthSuggestedProtection}" Style="{StaticResource CaptionStyle}" Margin="0,10,0,0" />
+                        <TextBlock x:Name="HealthEffectSuggestions" Grid.Row="4" Grid.Column="1" FontWeight="SemiBold" Margin="0,10,0,0" Text="--" />
+                      </Grid>
+                    </StackPanel>
+                  </Border>
+                </Grid>
+
+                <Border Style="{StaticResource CardStyle}" Margin="0,12,0,0">
+                  <StackPanel>
+                    <TextBlock Text="{DynamicResource HealthTrendTitle}" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock Text="{DynamicResource HealthTrendDescription}" Style="{StaticResource CaptionStyle}" Margin="0,4,0,12" TextWrapping="Wrap" />
+                    <ItemsControl x:Name="HealthTrendLegend" Focusable="False">
+                      <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                          <!-- Click a series to bring it into focus; the others fade. -->
+                          <Border Background="Transparent" Cursor="Hand" Padding="0,2,16,4" Tag="{Binding Index}" MouseLeftButtonUp="HealthTrendLegend_OnMouseLeftButtonUp">
+                            <Border.Style>
+                              <Style TargetType="Border">
+                                <Setter Property="Opacity" Value="1" />
+                                <Style.Triggers>
+                                  <DataTrigger Binding="{Binding IsFocused}" Value="False"><Setter Property="Opacity" Value="0.5" /></DataTrigger>
+                                </Style.Triggers>
+                              </Style>
+                            </Border.Style>
+                            <StackPanel Orientation="Horizontal">
+                              <Border Width="10" Height="10" CornerRadius="3" Background="{Binding Brush}" VerticalAlignment="Center" />
+                              <TextBlock Text="{Binding Name}" Style="{StaticResource CaptionStyle}" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center" MaxWidth="180" TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <!-- The focused series right now, large, as in a usage dashboard. -->
+                    <StackPanel Margin="0,10,0,0">
+                      <TextBlock x:Name="HealthTrendNowCaption" Style="{StaticResource CaptionStyle}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                      <TextBlock x:Name="HealthTrendNowValue" FontSize="26" FontWeight="SemiBold" Margin="0,2,0,0" />
+                    </StackPanel>
+                    <local:HealthTrendChart x:Name="HealthTrend" Height="220" Margin="0,4,0,0" BaselineBrush="{DynamicResource BorderBrush}" LabelBrush="{DynamicResource MutedBrush}"
+                                            CursorBrush="{DynamicResource BorderBrush}" SurfaceBrush="{DynamicResource SurfaceBrush}"
+                                            UpBrush="{DynamicResource WarningBrush}" DownBrush="{DynamicResource SuccessBrush}" PeakFormat="{DynamicResource HealthTrendPeakFormat}"
+                                            TitleFormat="{DynamicResource HealthTrendTitleFormat}" NoDataLabel="{DynamicResource HealthHeatNoRecord}" />
+                    <TextBlock x:Name="HealthTrendEmpty" Style="{StaticResource CaptionStyle}" Margin="0,8,0,0" Text="{DynamicResource HealthTopEmpty}" Visibility="Collapsed" />
+                  </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource CardStyle}" Margin="0,12,0,0">
+                  <StackPanel>
+                    <TextBlock Text="{DynamicResource HealthTopAppsTitle}" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock Text="{DynamicResource HealthTopAppsDescription}" Style="{StaticResource CaptionStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                    <!-- Ranked bars: name, average private memory as a bar and value, working set and foreground share on the right. -->
+                    <local:HealthRankBars x:Name="HealthTopBars" Margin="0,12,0,0" BarBrush="{DynamicResource AccentBrush}" TrackBrush="{DynamicResource SurfaceRaisedBrush}"
+                                          TextBrush="{DynamicResource TextBrush}" MutedBrush="{DynamicResource MutedBrush}" CursorBrush="{DynamicResource SurfaceRaisedBrush}"
+                                          SelectedBrush="{DynamicResource AccentSoftBrush}" />
+                    <TextBlock x:Name="HealthTopEmpty" Style="{StaticResource CaptionStyle}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                    <!-- Drill-down: opens under the list when a row is clicked; clicking the row again closes it. -->
+                    <Border x:Name="HealthDetailPanel" Margin="0,14,0,0" Padding="16,14" CornerRadius="10" Background="{DynamicResource SurfaceRaisedBrush}" Visibility="Collapsed">
+                      <StackPanel>
+                        <Grid>
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                          <StackPanel>
+                            <TextBlock x:Name="HealthDetailTitle" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="HealthDetailSubtitle" Style="{StaticResource CaptionStyle}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                          <Button Grid.Column="1" Style="{StaticResource GhostIconButtonStyle}" VerticalAlignment="Top" ToolTip="{DynamicResource HealthDetailClose}"
+                                  AutomationProperties.Name="{DynamicResource HealthDetailClose}" Click="HealthDetailClose_OnClick">
+                            <Path Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Data="{StaticResource IconClose}" />
+                          </Button>
+                        </Grid>
+                        <UniformGrid x:Name="HealthDetailStats" Columns="4" Margin="0,12,0,0" />
+                        <ItemsControl x:Name="HealthDetailLegend" Focusable="False" Margin="0,12,0,0">
+                          <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <!-- Click a series to bring it into focus; the others fade. -->
+                              <Border Background="Transparent" Cursor="Hand" Padding="0,2,16,4" Tag="{Binding Index}" MouseLeftButtonUp="HealthDetailLegend_OnMouseLeftButtonUp">
+                                <Border.Style>
+                                  <Style TargetType="Border">
+                                    <Setter Property="Opacity" Value="1" />
+                                    <Style.Triggers>
+                                      <DataTrigger Binding="{Binding IsFocused}" Value="False"><Setter Property="Opacity" Value="0.5" /></DataTrigger>
+                                    </Style.Triggers>
+                                  </Style>
+                                </Border.Style>
+                                <StackPanel Orientation="Horizontal">
+                                  <Border Width="10" Height="10" CornerRadius="3" Background="{Binding Brush}" VerticalAlignment="Center" />
+                                  <TextBlock Text="{Binding Name}" Style="{StaticResource CaptionStyle}" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center" MaxWidth="180" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <local:HealthTrendChart x:Name="HealthDetailChart" Height="180" Margin="0,4,0,0" BaselineBrush="{DynamicResource BorderBrush}" LabelBrush="{DynamicResource MutedBrush}"
+                                                CursorBrush="{DynamicResource BorderBrush}" SurfaceBrush="{DynamicResource SurfaceRaisedBrush}"
+                                                UpBrush="{DynamicResource WarningBrush}" DownBrush="{DynamicResource SuccessBrush}" PeakFormat="{DynamicResource HealthTrendPeakFormat}"
+                                                TitleFormat="{DynamicResource HealthTrendTitleFormat}" NoDataLabel="{DynamicResource HealthHeatNoRecord}" />
+                        <TextBlock x:Name="HealthDetailFindings" Style="{StaticResource CaptionStyle}" Margin="0,10,0,0" TextWrapping="Wrap" />
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </Border>
+
+                <TextBlock Text="{DynamicResource HealthPrivacyNote}" Style="{StaticResource CaptionStyle}" Margin="4,12,4,4" TextWrapping="Wrap" />
+              </StackPanel>
+            </ScrollViewer>
           </Grid>
 
           <Grid x:Name="CustomPage" Visibility="Collapsed">

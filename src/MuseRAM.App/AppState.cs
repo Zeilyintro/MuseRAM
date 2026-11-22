@@ -362,6 +362,16 @@ public sealed record BenefitLearningRow(
     string Suggestion)
 {
     public long CurrentWorkingSetBytes { get; init; }
+    public long LearnedWorkingSetBytes { get; init; }
+    public double ReboundPercent { get; init; }
+    public DateTimeOffset RecentAt { get; init; }
+    public string ExecutablePath { get; init; } = string.Empty;
+    public bool IsRunning { get; init; }
+    /// <summary>Second line under the name, only when another row has the same name.</summary>
+    public string NameHint { get; init; } = string.Empty;
+    /// <summary>An old version: its program is gone, it has not run for a while, and a newer one with the same name exists.</summary>
+    public bool IsStale { get; init; }
+    public bool HasNameHint => NameHint.Length > 0;
 }
 
 public sealed class ProtectedApplicationGroup : INotifyPropertyChanged

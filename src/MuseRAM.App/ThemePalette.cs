@@ -232,7 +232,21 @@ public static class ThemePalette
         ["TierLiteBrush"] = "#16A34A",
         ["TierTurboBrush"] = "#EA580C",
         ["TierUltimateBrush"] = "#DC2626",
-        ["ShadowBrush"] = "#18181B"
+        ["ShadowBrush"] = "#18181B",
+        // Categorical chart series, fixed order (validated: adjacent CVD ΔE ≥ 9.1, normal ≥ 19.6).
+        ["ChartSeries1Brush"] = "#2A78D6",
+        ["ChartSeries2Brush"] = "#EB6834",
+        ["ChartSeries3Brush"] = "#1BAF7A",
+        ["ChartSeries4Brush"] = "#EDA100",
+        ["ChartSeries5Brush"] = "#E87BA4",
+        ["ChartOtherBrush"] = "#A1A1AA",
+        // Memory composition parts that are not processes: structural, quieter than the series.
+        ["CompositionKernelBrush"] = "#52525B",
+        ["CompositionCompressionBrush"] = "#6250D6",
+        ["CompositionSharedBrush"] = "#D4D4D8",
+        ["CompositionModifiedBrush"] = "#B07D62",
+        ["CompositionStandbyBrush"] = "#B9D3F5",
+        ["CompositionFreeBrush"] = "#E4E4E7"
     };
 
     private static readonly IReadOnlyDictionary<string, string> BlueDark = new Dictionary<string, string>
@@ -281,6 +295,19 @@ public static class ThemePalette
         ["TierLiteBrush"] = "#16A34A",
         ["TierTurboBrush"] = "#EA580C",
         ["TierUltimateBrush"] = "#DC2626",
-        ["ShadowBrush"] = "#000000"
+        ["ShadowBrush"] = "#000000",
+        // Same hues stepped for dark surfaces (validated: adjacent CVD ΔE ≥ 8.4, all ≥ 3:1).
+        ["ChartSeries1Brush"] = "#3987E5",
+        ["ChartSeries2Brush"] = "#D95926",
+        ["ChartSeries3Brush"] = "#199E70",
+        ["ChartSeries4Brush"] = "#C98500",
+        ["ChartSeries5Brush"] = "#D55181",
+        ["ChartOtherBrush"] = "#52525B",
+        ["CompositionKernelBrush"] = "#A1A1AA",
+        ["CompositionCompressionBrush"] = "#9085E9",
+        ["CompositionSharedBrush"] = "#3F3F46",
+        ["CompositionModifiedBrush"] = "#A87B63",
+        ["CompositionStandbyBrush"] = "#2B4A73",
+        ["CompositionFreeBrush"] = "#27272A"
     };
 }
