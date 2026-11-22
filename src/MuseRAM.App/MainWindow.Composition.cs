@@ -16,6 +16,50 @@ public sealed record HealthTag(string Text, string Kind, string Help);
 public partial class MainWindow
 {
     private readonly MemoryCompositionReader _compositionReader = new();
+    // Product names read from the executables, by family key (null when there is none).
+    private readonly Dictionary<string, string?> _productNames = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The program's own product name (e.g. "Claude Code"), read once while it runs; null when unknown.</summary>
+    private string? HealthProductName(string key)
+    {
+        if (_productNames.TryGetValue(key, out var cached)) return cached;
+        var path = _families
+            .FirstOrDefault(family => string.Equals(family.Key, key, StringComparison.OrdinalIgnoreCase))?
+            .Processes.Select(process => process.ExecutablePath)
+            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
+        if (path is null) return null; // not running now; try again when it is
+        string? name = null;
+        try
+        {
+            var info = System.Diagnostics.FileVersionInfo.GetVersionInfo(path);
+            name = string.IsNullOrWhiteSpace(info.ProductName) ? info.FileDescription : info.ProductName;
+        }
+        catch (Exception exception) when (exception is System.IO.IOException or UnauthorizedAccessException or ArgumentException)
+        {
+        }
+        _productNames[key] = string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+        return _productNames[key];
+    }
+
+    /// <summary>
+    /// Display names for every program the report page can show (report, trend, heat cells, and
+    /// what is running now), resolved together so a program reads the same everywhere.
+    /// </summary>
+    private IReadOnlyDictionary<string, string> HealthPageNames(HealthReport? report, IEnumerable<(string Key, string Name)>? extra = null)
+    {
+        var entries = new List<(string Key, string Name)>();
+        if (report is not null)
+        {
+            entries.AddRange(report.TopApps.Select(app => (app.Key, app.Name)));
+            entries.AddRange(report.Trend.Series.Where(series => !series.IsOther).Select(series => (series.Key, series.Name)));
+            entries.AddRange(report.Anomalies.Select(anomaly => (anomaly.Key, anomaly.Name)));
+            entries.AddRange(report.Heat.SelectMany(day => day.Cells)
+                .Where(cell => cell is { TopAppKey: not null, TopAppName: not null })
+                .Select(cell => (cell!.TopAppKey!, cell.TopAppName!)));
+        }
+        if (extra is not null) entries.AddRange(extra);
+        return HealthNames.Resolve(entries, HealthProductName, T("HealthNameSuffixFormat"));
+    }
     private MemoryComposition? _currentComposition;
     private bool _compositionAverage;
 
@@ -73,7 +117,8 @@ public partial class MainWindow
             }
             (processes, kernel, compression, shared, modified, standby, free, hasLists) =
                 (average.Processes, average.Kernel, average.Compression, average.SharedOther, average.Modified, average.Standby, average.Free, average.HasLists);
-            top.AddRange(topApps.Select(app => (app.Key, app.Name, app.AveragePrivateWorkingSetBytes,
+            var averageNames = HealthPageNames(_healthReport);
+            top.AddRange(topApps.Select(app => (app.Key, averageNames.GetValueOrDefault(app.Key, app.Name), app.AveragePrivateWorkingSetBytes,
                 (IReadOnlyList<(string, string)>)new[]
                 {
                     (T("HealthCompositionPrivateWorkingSet"), DisplayFormat.Bytes(app.AveragePrivateWorkingSetBytes)),
@@ -96,6 +141,9 @@ public partial class MainWindow
                 .Where(entry => entry.Private > 0)
                 .OrderByDescending(entry => entry.Private)
                 .ToArray();
+            var shown = ranked.Take(11).ToArray();
+            var names = HealthPageNames(_healthReport, shown.Select(entry => (entry.Key, entry.DisplayName)));
+            ranked = ranked.Select(entry => entry with { DisplayName = names.GetValueOrDefault(entry.Key, entry.DisplayName) }).ToArray();
             top.AddRange(ranked.Take(5).Select(entry => (entry.Key, entry.DisplayName, entry.Private,
                 (IReadOnlyList<(string, string)>)new[]
                 {

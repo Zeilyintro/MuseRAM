@@ -24,7 +24,7 @@ public static class BenefitLearningListView
     {
         "program files", "program files (x86)", "programdata", "users", "appdata", "local", "roaming",
         "locallow", "windows", "system32", "syswow64", "windowsapps", "common files", "bin", "app",
-        "application", "apps", "programs", "temp", "x64", "x86", "win64", "current", "resources"
+        "application", "apps", "programs", "packages", "temp", "x64", "x86", "win64", "current", "resources"
     };
 
     public static BenefitLearningSort ParseSort(string? value) =>

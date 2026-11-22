@@ -237,8 +237,10 @@ public partial class MainWindow
         HealthTightBars.SetResourceReference(ToolTipProperty, report.RangeHours <= 24 ? "HealthTightBarsHourlyHelp" : "HealthTightBarsHelp");
 
         var retained = RetainedShare();
+        var names = HealthPageNames(report);
+        string Name(string key, string fallback) => names.TryGetValue(key, out var name) ? name : fallback;
         var anomalies = CreateShortageRows(weekly, retained)
-            .Concat(report.Anomalies.Select(CreateHealthAnomalyRow))
+            .Concat(report.Anomalies.Select(anomaly => CreateHealthAnomalyRow(anomaly with { Name = Name(anomaly.Key, anomaly.Name) })))
             .Concat(CreateReboundAnomalyRows())
             .ToArray();
         HealthAnomalyList.ItemsSource = anomalies;
@@ -247,7 +249,12 @@ public partial class MainWindow
             : T(weekly.CoveredHours >= 24 ? "HealthAnomalyNone" : "HealthAnomalyNoneYet");
         HealthAnomalyEmpty.Visibility = anomalies.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
 
-        HealthHeat.Days = report.Heat;
+        HealthHeat.Days = report.Heat
+            .Select(day => day with
+            {
+                Cells = day.Cells.Select(cell => cell is { TopAppKey: { } key } ? cell with { TopAppName = Name(key, cell.TopAppName ?? key) } : cell).ToArray()
+            })
+            .ToArray();
         HealthHeat.Metric = _healthHeatMetric;
         HealthHeatSummary.Text = report.HasData && report.PeakLoadAt is { } peakAt
             ? TF("HealthHeatSummaryFormat", report.CoveredHours, report.HoursAbove85, report.PeakLoadPercent, peakAt.LocalDateTime)
@@ -265,7 +272,7 @@ public partial class MainWindow
 
         var top = report.TopApps.Select(app => new HealthTopRow(
                 app.Key,
-                app.Name,
+                Name(app.Key, app.Name),
                 DisplayFormat.Bytes(app.AveragePrivateBytes),
                 DisplayFormat.Bytes(app.AverageWorkingSetBytes),
                 $"{app.ForegroundShare * 100:0}%",
@@ -273,7 +280,7 @@ public partial class MainWindow
                 T("HealthSeriesHelpPrivate")))
             .ToArray();
         HealthTopBars.Items = report.TopApps.Zip(top, (app, row) => new HealthRankItem(
-                app.Name,
+                row.Name,
                 app.AveragePrivateBytes,
                 row.AveragePrivate,
                 TF("HealthTopSecondaryFormat", row.AverageWorkingSet, row.ForegroundShare),
@@ -309,7 +316,7 @@ public partial class MainWindow
     {
         var series = report.Trend.Series
             .Select((entry, index) => new HealthChartSeries(
-                entry.IsOther ? T("HealthTrendOther") : entry.Name,
+                entry.IsOther ? T("HealthTrendOther") : HealthPageNames(report).GetValueOrDefault(entry.Key, entry.Name),
                 HealthBrush(entry.IsOther ? "ChartOtherBrush" : HealthSeriesBrushKeys[Math.Min(index, HealthSeriesBrushKeys.Length - 1)]),
                 entry.Values))
             .ToArray();
@@ -404,7 +411,7 @@ public partial class MainWindow
 
         var (hourStarts, privateBytes, workingSet) = HealthReportBuilder.AppSeries(hours, report.GeneratedAt, report.RangeHours, app.Key);
         var recordedHours = privateBytes.Count(value => value.HasValue);
-        HealthDetailTitle.Text = app.Name;
+        HealthDetailTitle.Text = HealthPageNames(report).GetValueOrDefault(app.Key, app.Name);
         HealthDetailSubtitle.Text = TF("HealthDetailSubtitleFormat", recordedHours);
 
         HealthDetailStats.Children.Clear();

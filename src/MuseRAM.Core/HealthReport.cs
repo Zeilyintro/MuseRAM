@@ -699,7 +699,11 @@ public sealed record HealthHeatCell(
     double AverageCommitPercent,
     double PeakCommitPercent,
     string? TopAppName,
-    long TopAppPrivateBytes);
+    long TopAppPrivateBytes)
+{
+    /// <summary>Family key of <see cref="TopAppName"/>, so the page can tell same-named programs apart.</summary>
+    public string? TopAppKey { get; init; }
+}
 
 /// <summary>
 /// One row of the heat grid. Every day of the range has a row, recorded or not; a null cell
@@ -883,7 +887,10 @@ public static class HealthReportBuilder
                         hour.System.AverageCommitPercent,
                         hour.System.PeakCommitPercent,
                         top?.Name,
-                        top?.AveragePrivateBytes ?? 0);
+                        top?.AveragePrivateBytes ?? 0)
+                    {
+                        TopAppKey = top?.Key
+                    };
                 }
                 return new HealthHeatDay(date, cells, date == today ? localNow.Hour + 1 : 24);
             })
