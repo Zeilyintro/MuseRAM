@@ -5,7 +5,7 @@ namespace MuseRAM.Core;
 // Background memory cap (experimental, off by default; design agreed 2026-11-19).
 //
 // A program that keeps holding more than it needs in the background gets a hard working-set
-// maximum at "anchor upper limit + headroom" instead of being trimmed again and again. Pages above
+// maximum at "anchor + max(24 MB, 50%)" instead of being trimmed again and again. Pages above
 // the cap are pushed out by Windows while the program keeps what it actually uses.
 //
 // Proof of concept (MuseRAM-DevTools/poc/HardCapPoc, TECHNICAL-NOTES): a cap above the real need
@@ -18,9 +18,13 @@ public sealed record MemoryCapSettings
 {
     public static MemoryCapSettings Default { get; } = new();
 
-    /// <summary>Headroom above the anchor upper limit: the larger of these two.</summary>
-    public long MinimumHeadroomBytes { get; init; } = 64L * 1024 * 1024;
-    public double RelativeHeadroom { get; init; } = 0.25d;
+    /// <summary>
+    /// Headroom above the anchor: the larger of these two. Proportional since 2026-11-22: the first
+    /// version used "anchor upper limit + max(64 MB, 25%)", i.e. anchor + 160 MB for small programs,
+    /// and never capped anything on the user's machine (single-process programs stay far below that).
+    /// </summary>
+    public long MinimumHeadroomBytes { get; init; } = 24L * 1024 * 1024;
+    public double RelativeHeadroom { get; init; } = 0.5d;
     /// <summary>Reductions larger than this are made in halving steps.</summary>
     public long StepThresholdBytes { get; init; } = 200L * 1024 * 1024;
     /// <summary>How long a background program must stay above its target before it is capped.</summary>
@@ -34,6 +38,15 @@ public sealed record MemoryCapSettings
     /// at 1 s each, 32 ms per pass over the hot set, back to normal within 1 s after the lift).
     /// </summary>
     public int FaultGuardSamples { get; init; } = 2;
+    /// <summary>
+    /// Milder, longer guard for caps that are slightly too tight: faults/s above
+    /// max(multiplier x own baseline, minimum) for this many consecutive samples (about 30 s at 3 s).
+    /// A proportional cap sits much closer to the anchor, and an anchor learned right after a trim
+    /// can be below what the program touches while idle.
+    /// </summary>
+    public double SustainedFaultMultiplier { get; init; } = 5d;
+    public double SustainedFaultMinimumPerSecond { get; init; } = 2_000d;
+    public int SustainedFaultSamples { get; init; } = 10;
     /// <summary>After a fault storm the component is not capped again for this long.</summary>
     public TimeSpan IncompatibleFor { get; init; } = TimeSpan.FromHours(6);
     /// <summary>Soft maximum set when lifting: current working set plus this (never the small defaults).</summary>
@@ -50,8 +63,7 @@ public sealed record MemoryCapCandidate(
     string ComponentKey,
     string DisplayName,
     ProcessSnapshot Process,
-    long AnchorBytes,
-    long AnchorUpperLimitBytes);
+    long AnchorBytes);
 
 public enum MemoryCapLiftReason
 {
@@ -59,6 +71,7 @@ public enum MemoryCapLiftReason
     VisibleWindow,
     Activity,
     FaultStorm,
+    SustainedFaults,
     NoLongerEligible,
     Disabled,
     ProcessGone,
@@ -102,11 +115,11 @@ public interface IWorkingSetLimiter
 
 public static class MemoryCapPolicy
 {
-    public static long TargetBytes(long anchorBytes, long anchorUpperLimitBytes, MemoryCapSettings settings)
+    public static long TargetBytes(long anchorBytes, MemoryCapSettings settings)
     {
-        var headroom = Math.Max(settings.MinimumHeadroomBytes, (long)Math.Round(Math.Max(0, anchorBytes) * settings.RelativeHeadroom));
-        var upper = Math.Max(Math.Max(0, anchorBytes), Math.Max(0, anchorUpperLimitBytes));
-        return upper > long.MaxValue - headroom ? long.MaxValue : upper + headroom;
+        var anchor = Math.Max(0, anchorBytes);
+        var headroom = Math.Max(settings.MinimumHeadroomBytes, (long)Math.Round(anchor * settings.RelativeHeadroom));
+        return anchor > long.MaxValue - headroom ? long.MaxValue : anchor + headroom;
     }
 
     /// <summary>Next cap on the way from <paramref name="from"/> down to <paramref name="target"/>.</summary>
@@ -192,11 +205,13 @@ public sealed class BackgroundMemoryCapController
                 var guard = Math.Max(state.FaultBaselinePerSecond * _settings.FaultGuardMultiplier,
                     _settings.FaultGuardMinimumPerSecond);
                 state.FaultStormSamples = rate > guard ? state.FaultStormSamples + 1 : 0;
-                if (state.FaultStormSamples >= _settings.FaultGuardSamples)
-                {
-                    lift = MemoryCapLiftReason.FaultStorm;
-                    _incompatibleUntil[key] = now + _settings.IncompatibleFor;
-                }
+                var sustainedGuard = Math.Max(state.FaultBaselinePerSecond * _settings.SustainedFaultMultiplier,
+                    _settings.SustainedFaultMinimumPerSecond);
+                state.SustainedFaultSamples = rate > sustainedGuard ? state.SustainedFaultSamples + 1 : 0;
+                lift = state.FaultStormSamples >= _settings.FaultGuardSamples ? MemoryCapLiftReason.FaultStorm
+                    : state.SustainedFaultSamples >= _settings.SustainedFaultSamples ? MemoryCapLiftReason.SustainedFaults
+                    : null;
+                if (lift is not null) _incompatibleUntil[key] = now + _settings.IncompatibleFor;
             }
             if (lift is { } reason)
             {
@@ -227,7 +242,7 @@ public sealed class BackgroundMemoryCapController
                 if (until > now) continue;
                 _incompatibleUntil.Remove(key);
             }
-            var target = MemoryCapPolicy.TargetBytes(candidate.AnchorBytes, candidate.AnchorUpperLimitBytes, _settings);
+            var target = MemoryCapPolicy.TargetBytes(candidate.AnchorBytes, _settings);
             var quietBackground = !process.IsForeground && !process.HasVisibleWindow &&
                                   !MemoryCapPolicy.IsActive(process, _settings) &&
                                   process.StartTimeFileTimeUtc.HasValue;
@@ -316,6 +331,7 @@ public sealed class BackgroundMemoryCapController
         public CappedProcess Info { get; set; } = info;
         public double FaultBaselinePerSecond { get; init; }
         public int FaultStormSamples { get; set; }
+        public int SustainedFaultSamples { get; set; }
     }
 
     private readonly record struct FaultSample(uint Count, DateTimeOffset At, long? StartTime);

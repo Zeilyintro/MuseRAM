@@ -123,8 +123,7 @@ public partial class MainWindow
                     componentKey,
                     family.DisplayName,
                     componentProcesses.First(),
-                    anchor.Value,
-                    StableStateSuppressionPolicy.CalculateSuppressionLimit(anchor.Value, suppression)));
+                    anchor.Value));
             }
         }
         return candidates;

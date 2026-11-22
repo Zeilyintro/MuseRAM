@@ -7,10 +7,68 @@ public sealed class BackgroundMemoryCapTests
     private static readonly MemoryCapSettings Settings = MemoryCapSettings.Default;
 
     [Fact]
-    public void TargetIsAnchorUpperLimitPlusTheLargerHeadroom()
+    public void TargetIsAnchorPlusTheLargerOfHalfTheAnchorAndTheMinimumHeadroom()
     {
-        Assert.Equal(132 * Mb + 64 * Mb, MemoryCapPolicy.TargetBytes(100 * Mb, 132 * Mb, Settings));
-        Assert.Equal(1300 * Mb + 250 * Mb, MemoryCapPolicy.TargetBytes(1000 * Mb, 1300 * Mb, Settings));
+        Assert.Equal(150 * Mb, MemoryCapPolicy.TargetBytes(100 * Mb, Settings));
+        Assert.Equal(44 * Mb, MemoryCapPolicy.TargetBytes(20 * Mb, Settings));
+        Assert.Equal(1500 * Mb, MemoryCapPolicy.TargetBytes(1000 * Mb, Settings));
+    }
+
+    [Fact]
+    public void SmallProgramWellAboveItsAnchorIsCapped()
+    {
+        // 2026-11-22 machine data: verge-mihomo anchor 49 MB, 82 MB in the background. The first
+        // version's target (49 + 96 + 64 = 209 MB) never capped it.
+        var limiter = new FakeLimiter();
+        var controller = new BackgroundMemoryCapController(limiter);
+        var now = DateTimeOffset.UtcNow;
+        var candidate = new MemoryCapCandidate("mihomo|component:main", "mihomo", Process(82 * Mb), 49 * Mb);
+
+        controller.Update(new[] { candidate.Process }, new[] { candidate }, true, now);
+        var applied = Assert.Single(controller.Update(new[] { candidate.Process }, new[] { candidate }, true, now.AddMinutes(3)));
+
+        Assert.Equal(MemoryCapPolicy.TargetBytes(49 * Mb, Settings), applied.CapBytes); // 73.5 MB
+    }
+
+    [Fact]
+    public void SustainedModerateFaultingLiftsTheCapAndKeepsTheComponentUncapped()
+    {
+        var limiter = new FakeLimiter();
+        var (controller, candidate, now) = Capped(limiter);
+        uint faults = 1000;
+        var lifts = new List<MemoryCapAction>();
+        for (var second = 3; second <= 60 && lifts.Count == 0; second += 3)
+        {
+            faults += 15_000; // 5k faults/s: below the storm guard (20k/s), above the sustained guard (2k/s)
+            var process = Process(150 * Mb, faults: faults);
+            lifts.AddRange(controller.Update(new[] { process }, new[] { candidate with { Process = process } }, true,
+                    now.AddMinutes(10).AddSeconds(second))
+                .Where(action => action.Kind == MemoryCapActionKind.Lifted));
+        }
+
+        var lifted = Assert.Single(lifts);
+        Assert.Equal(MemoryCapLiftReason.SustainedFaults, lifted.Reason);
+        var again = Candidate(Process(1000 * Mb, faults: faults));
+        for (var minute = 11; minute <= 60; minute += 5)
+            controller.Update(new[] { again.Process }, new[] { again }, true, now.AddMinutes(minute));
+        Assert.Empty(controller.CappedComponentKeys);
+    }
+
+    [Fact]
+    public void BriefModerateFaultingDoesNotLiftTheCap()
+    {
+        var limiter = new FakeLimiter();
+        var (controller, candidate, now) = Capped(limiter);
+        uint faults = 1000;
+        for (var second = 3; second <= 120; second += 3)
+        {
+            faults += second % 30 < 15 ? 15_000u : 300u; // bursts of 5 samples, then quiet
+            var process = Process(150 * Mb, faults: faults);
+            Assert.DoesNotContain(controller.Update(new[] { process }, new[] { candidate with { Process = process } }, true,
+                    now.AddMinutes(10).AddSeconds(second)),
+                action => action.Kind == MemoryCapActionKind.Lifted);
+        }
+        Assert.Single(controller.CappedProcesses);
     }
 
     [Fact]
@@ -28,7 +86,7 @@ public sealed class BackgroundMemoryCapTests
         var controller = new BackgroundMemoryCapController(limiter);
         var now = DateTimeOffset.UtcNow;
         var candidate = Candidate(Process(1000 * Mb));
-        var target = MemoryCapPolicy.TargetBytes(100 * Mb, 132 * Mb, Settings); // 196 MB
+        var target = MemoryCapPolicy.TargetBytes(100 * Mb, Settings); // 150 MB
 
         Assert.Empty(controller.Update(new[] { candidate.Process }, new[] { candidate }, true, now));
         Assert.Empty(controller.Update(new[] { candidate.Process }, new[] { candidate }, true, now.AddMinutes(2)));
@@ -183,7 +241,7 @@ public sealed class BackgroundMemoryCapTests
     }
 
     private static MemoryCapCandidate Candidate(ProcessSnapshot process, string key = "app|component:main") =>
-        new(key, "App", process, 100 * Mb, 132 * Mb);
+        new(key, "App", process, 100 * Mb);
 
     private static ProcessSnapshot Process(
         long workingSet,
