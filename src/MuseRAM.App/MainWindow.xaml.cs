@@ -11167,6 +11167,14 @@ public partial class MainWindow : Window
             .ThenBy(group => group.Path, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         if (ProtectedGroupsEqual(_state.ProtectedApplications, orderedGroups)) return;
+        // Usually only sizes and PIDs move between rounds: update the existing rows instead of
+        // re-templating every group (~150 ms of UI thread every 3 s, 2026-11-23).
+        if (ProtectedGroupsEqual(_state.ProtectedApplications, orderedGroups, compareSizes: false))
+        {
+            for (var index = 0; index < orderedGroups.Length; index++)
+                _state.ProtectedApplications[index].UpdateFrom(orderedGroups[index]);
+            return;
+        }
 
         var verticalOffset = ProtectedGroupsScrollViewer.VerticalOffset;
         ReplaceCollection(_state.ProtectedApplications, orderedGroups);
@@ -11327,7 +11335,8 @@ public partial class MainWindow : Window
 
     private static bool ProtectedGroupsEqual(
         IReadOnlyList<ProtectedApplicationGroup> current,
-        IReadOnlyList<ProtectedApplicationGroup> updated)
+        IReadOnlyList<ProtectedApplicationGroup> updated,
+        bool compareSizes = true)
     {
         if (current.Count != updated.Count) return false;
         for (var index = 0; index < current.Count; index++)
@@ -11340,7 +11349,7 @@ public partial class MainWindow : Window
                 !string.Equals(left.Path, right.Path, StringComparison.OrdinalIgnoreCase) ||
                 left.ProtectionState != right.ProtectionState ||
                 left.InstanceCount != right.InstanceCount ||
-                left.WorkingSetBytes != right.WorkingSetBytes ||
+                (compareSizes && left.WorkingSetBytes != right.WorkingSetBytes) ||
                 left.HasApplicationRule != right.HasApplicationRule ||
                 !string.Equals(left.ApplicationRuleStatus, right.ApplicationRuleStatus, StringComparison.Ordinal) ||
                 !string.Equals(left.ApplicationRuleHistory, right.ApplicationRuleHistory, StringComparison.Ordinal) ||
@@ -11362,11 +11371,13 @@ public partial class MainWindow : Window
                     !string.Equals(leftExecutable.FamilyKey, rightExecutable.FamilyKey, StringComparison.OrdinalIgnoreCase) ||
                     !string.Equals(leftExecutable.Path, rightExecutable.Path, StringComparison.OrdinalIgnoreCase) ||
                     leftExecutable.InstanceCount != rightExecutable.InstanceCount ||
-                    leftExecutable.WorkingSetBytes != rightExecutable.WorkingSetBytes ||
+                    (compareSizes && leftExecutable.WorkingSetBytes != rightExecutable.WorkingSetBytes) ||
                     leftExecutable.Processes.Count != rightExecutable.Processes.Count)
                 {
                     return false;
                 }
+
+                if (!compareSizes) continue;
 
                 for (var processIndex = 0; processIndex < leftExecutable.Processes.Count; processIndex++)
                 {

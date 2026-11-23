@@ -146,12 +146,33 @@ public sealed class ProtectionRules
     public ProtectionContext CreateContext(IEnumerable<ProcessSnapshot> processes)
     {
         var snapshots = processes.ToArray();
+        // Callers build the context for the same sample over and over (the process list asks once
+        // per row through StableStateSuppressionPolicy.ActiveStableRecord): ~70 ms of UI thread
+        // every 3 s on the processes page (2026-11-23). The result depends only on these rules and
+        // the snapshots, which are immutable and shared within a sampling round, so the last one
+        // is reused when the same snapshot instances come back.
+        var cached = _lastContext;
+        if (cached is not null && SameSnapshots(cached.Snapshots, snapshots)) return cached.Context;
+
         var relatedProcessIds = snapshots
             .Where(MatchesProtectedSuite)
             .Select(process => process.ProcessId)
             .ToHashSet();
+        var context = new ProtectionContext(relatedProcessIds, BuildTitleTokens());
+        _lastContext = new CachedContext(snapshots, context);
+        return context;
+    }
 
-        return new ProtectionContext(relatedProcessIds, BuildTitleTokens());
+    private CachedContext? _lastContext;
+
+    private sealed record CachedContext(ProcessSnapshot[] Snapshots, ProtectionContext Context);
+
+    private static bool SameSnapshots(ProcessSnapshot[] left, ProcessSnapshot[] right)
+    {
+        if (left.Length != right.Length) return false;
+        for (var index = 0; index < left.Length; index++)
+            if (!ReferenceEquals(left[index], right[index])) return false;
+        return true;
     }
 
     public bool IsProtected(ProcessFamilySnapshot family) =>

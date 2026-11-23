@@ -47,6 +47,12 @@ public static class SmoothScroll
     public static double NextTarget(double from, int wheelDelta, double scrollableHeight) =>
         Math.Clamp(from - wheelDelta / 120d * StepPerNotch, 0, Math.Max(0, scrollableHeight));
 
+    /// <summary>
+    /// A classic wheel notch is exactly 120 (or a multiple when Windows coalesces quick turns);
+    /// anything else comes from a touchpad or a high-resolution wheel. Exposed for tests.
+    /// </summary>
+    public static bool IsPrecisionDelta(int wheelDelta) => wheelDelta != 0 && wheelDelta % 120 != 0;
+
     /// <summary>Share of the remaining distance covered in a frame of <paramref name="milliseconds"/>. Exposed for tests.</summary>
     public static double FrameShare(double milliseconds) =>
         1 - Math.Exp(-Math.Max(0, milliseconds) / SmoothingMilliseconds);
@@ -61,6 +67,15 @@ public static class SmoothScroll
 
         _lastWheel = DateTime.UtcNow;
         e.Handled = true;
+        if (IsPrecisionDelta(e.Delta))
+        {
+            // Touchpads and high-resolution wheels send many small deltas that already describe
+            // the motion; easing them as well makes the page trail behind the fingers.
+            var glidingTarget = Active.TryGetValue(viewer, out var running) ? running.Target : viewer.VerticalOffset;
+            Active.Remove(viewer);
+            viewer.ScrollToVerticalOffset(NextTarget(glidingTarget, e.Delta, viewer.ScrollableHeight));
+            return;
+        }
         var from = Active.TryGetValue(viewer, out var glide) ? glide.Target : viewer.VerticalOffset;
         var next = NextTarget(from, e.Delta, viewer.ScrollableHeight);
         if (Math.Abs(next - viewer.VerticalOffset) < 0.5) return;

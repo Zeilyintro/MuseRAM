@@ -424,7 +424,7 @@ public sealed class ProtectedApplicationGroup : INotifyPropertyChanged
     public IReadOnlyList<ProtectedExecutableEntry> Executables { get; }
     public int InstanceCount { get; }
     public int ProtectedInstanceCount => Executables.Sum(executable => executable.InstanceCount);
-    public long WorkingSetBytes { get; }
+    public long WorkingSetBytes { get; private set; }
     public long ProtectedWorkingSetBytes => Executables.Sum(executable => executable.WorkingSetBytes);
     public bool HasApplicationRule { get; }
     public string ApplicationRuleStatus { get; }
@@ -448,6 +448,23 @@ public sealed class ProtectedApplicationGroup : INotifyPropertyChanged
             _isExpanded = value;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsExpanded)));
         }
+    }
+
+    /// <summary>
+    /// Takes the sizes and process lists of a refreshed group with the same rows (same keys,
+    /// executables and counts). Updating in place keeps the row containers: replacing the whole
+    /// collection re-templated every group each sampling round (~150 ms on the UI thread every 3 s
+    /// on the protection page, 2026-11-23).
+    /// </summary>
+    public void UpdateFrom(ProtectedApplicationGroup refreshed)
+    {
+        for (var index = 0; index < Executables.Count && index < refreshed.Executables.Count; index++)
+            Executables[index].UpdateFrom(refreshed.Executables[index]);
+        if (WorkingSetBytes == refreshed.WorkingSetBytes) return;
+        WorkingSetBytes = refreshed.WorkingSetBytes;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(WorkingSetBytes)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ProtectedWorkingSetBytes)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Memory)));
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -479,9 +496,9 @@ public sealed class ProtectedExecutableEntry : INotifyPropertyChanged
     public string Name { get; }
     public string Path { get; }
     public int InstanceCount { get; }
-    public long WorkingSetBytes { get; }
+    public long WorkingSetBytes { get; private set; }
     public bool IsRunning => InstanceCount > 0;
-    public IReadOnlyList<ProtectedProcessEntry> Processes { get; }
+    public IReadOnlyList<ProtectedProcessEntry> Processes { get; private set; }
     public string Memory => DisplayFormat.Bytes(WorkingSetBytes);
     public bool HasProcesses => Processes.Count > 0;
     public bool IsExpanded
@@ -493,6 +510,20 @@ public sealed class ProtectedExecutableEntry : INotifyPropertyChanged
             _isExpanded = value;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsExpanded)));
         }
+    }
+
+    public void UpdateFrom(ProtectedExecutableEntry refreshed)
+    {
+        if (!Processes.SequenceEqual(refreshed.Processes))
+        {
+            Processes = refreshed.Processes;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Processes)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasProcesses)));
+        }
+        if (WorkingSetBytes == refreshed.WorkingSetBytes) return;
+        WorkingSetBytes = refreshed.WorkingSetBytes;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(WorkingSetBytes)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Memory)));
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

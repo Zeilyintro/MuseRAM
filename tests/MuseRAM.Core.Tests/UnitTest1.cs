@@ -2722,6 +2722,24 @@ public class ProtectionRulesTests
     private const string ProtectedPath = @"F:\Games\NovaQuest\NovaQuest.exe";
 
     [Fact]
+    public void ContextIsReusedForTheSameSnapshotsAndRebuiltForANewSample()
+    {
+        var rules = new ProtectionRules(new[] { ProtectedPath });
+        var helper = Snapshot(20, "NovaQuestHelper", @"F:\Games\NovaQuest\bin\NovaQuestHelper.exe", false, string.Empty);
+        var other = Snapshot(21, "notepad", @"C:\Windows\notepad.exe", false, string.Empty);
+        var first = rules.CreateContext(new[] { helper, other });
+
+        Assert.Same(first, rules.CreateContext(new List<ProcessSnapshot> { helper, other }));
+
+        var nextSample = new[] { helper with { WorkingSetBytes = 1 }, other };
+        var second = rules.CreateContext(nextSample);
+        Assert.NotSame(first, second);
+        var family = new ProcessFamilySnapshot("nova", "Nova", @"F:\Games\NovaQuest\bin", new[] { nextSample[0] });
+        Assert.True(rules.IsProtected(family, second));
+        Assert.NotSame(second, rules.CreateContext(new[] { other }));
+    }
+
+    [Fact]
     public void RelatedLauncherWindowIsProtectedByTitleToken()
     {
         var launcher = Snapshot(

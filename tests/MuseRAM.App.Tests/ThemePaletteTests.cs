@@ -154,6 +154,18 @@ public sealed class MotionAndHoverTests
         Assert.Equal(SmoothScroll.StepPerNotch, SmoothScroll.NextTarget(0, -120, 5000));
     }
 
+    [Theory]
+    [InlineData(120, false)]
+    [InlineData(-360, false)]
+    [InlineData(0, false)]
+    [InlineData(-12, true)]
+    [InlineData(45, true)]
+    [InlineData(150, true)]
+    public void TouchpadDeltasFollowDirectlyWhileWheelNotchesGlide(int delta, bool precision)
+    {
+        Assert.Equal(precision, SmoothScroll.IsPrecisionDelta(delta));
+    }
+
     [Fact]
     public void SliderKnobTravelsBetweenTheInsets()
     {
