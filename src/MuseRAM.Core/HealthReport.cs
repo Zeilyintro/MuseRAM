@@ -717,7 +717,20 @@ public sealed record HealthHeatDay(DateOnly Date, IReadOnlyList<HealthHeatCell?>
 public sealed record HealthDailyTight(DateOnly Date, double MinutesAbove85, double CoveredHours);
 
 /// <summary>One series of <see cref="HealthTrend"/>: average private bytes per hour; null where the hour was not recorded.</summary>
-public sealed record HealthTrendSeries(string Key, string Name, bool IsOther, IReadOnlyList<double?> Values);
+public sealed record HealthTrendSeries(string Key, string Name, bool IsOther, IReadOnlyList<double?> Values)
+{
+    /// <summary>
+    /// For "other" only: per hour (aligned with <see cref="Values"/>), the largest programs it
+    /// holds, then how many more there are and their total; null where the hour has no value.
+    /// </summary>
+    public IReadOnlyList<HealthTrendBreakdown?> Breakdown { get; init; } = Array.Empty<HealthTrendBreakdown?>();
+}
+
+/// <summary>What one hour of the "other" series holds: the largest programs, and the rest summed.</summary>
+public sealed record HealthTrendBreakdown(
+    IReadOnlyList<(string Key, string Name, double Bytes)> Largest,
+    int RestCount,
+    double RestBytes);
 
 /// <summary>Hour starts of the range (oldest first) and the series drawn over them.</summary>
 public sealed record HealthTrend(IReadOnlyList<DateTimeOffset> Hours, IReadOnlyList<HealthTrendSeries> Series)
@@ -741,6 +754,8 @@ public static class HealthReportBuilder
     public const double UsualRatio = 2;
     public const long UsualMinimumExtraBytes = 300L * 1024 * 1024;
     public const int TopAppCount = 5;
+    /// <summary>Programs named in the hover card of "other" for one hour; the rest are summed.</summary>
+    public const int TrendBreakdownCount = 5;
     public const long TopAppMinimumBytes = 10L * 1024 * 1024;
 
     public static HealthReport Build(IReadOnlyList<HealthHour> allHours, DateTimeOffset localNow, int rangeHours)
@@ -825,9 +840,28 @@ public static class HealthReportBuilder
         {
             series.Add(new HealthTrendSeries(string.Empty, string.Empty, true, starts
                 .Select(start => Value(start, entry => !topKeys.Contains(entry.Key)))
-                .ToArray()));
+                .ToArray())
+            {
+                Breakdown = starts.Select(start => OtherBreakdown(start)).ToArray()
+            });
         }
         return new HealthTrend(starts, series);
+
+        HealthTrendBreakdown? OtherBreakdown(DateTimeOffset start)
+        {
+            if (!byStart.TryGetValue(start, out var hour) || hour.System.CoverageSeconds <= 0) return null;
+            var others = hour.Apps
+                .Where(entry => !topKeys.Contains(entry.Key))
+                .OrderByDescending(entry => entry.AveragePrivateBytes)
+                .ToArray();
+            if (others.Length == 0) return null;
+            var largest = others.Take(TrendBreakdownCount).ToArray();
+            var rest = others.Skip(TrendBreakdownCount).ToArray();
+            return new HealthTrendBreakdown(
+                largest.Select(entry => (entry.Key, entry.Name, (double)entry.AveragePrivateBytes)).ToArray(),
+                rest.Length,
+                rest.Sum(entry => (double)entry.AveragePrivateBytes));
+        }
     }
 
     /// <summary>One app's hourly averages over the range, for its detail view; null where it was not recorded.</summary>

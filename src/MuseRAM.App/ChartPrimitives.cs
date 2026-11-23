@@ -17,7 +17,11 @@ namespace MuseRAM.App;
 /// <paramref name="Emphasized"/>, the others are dimmed so the hovered part stands out while
 /// the whole breakdown stays readable.
 /// </summary>
-public sealed record ChartTooltipRow(Brush Swatch, string Label, string Value, bool Emphasized = false);
+public sealed record ChartTooltipRow(Brush Swatch, string Label, string Value, bool Emphasized = false)
+{
+    /// <summary>A part of the row above it (what "other" holds): no swatch, smaller, muted.</summary>
+    public bool Nested { get; init; }
+}
 
 /// <summary>
 /// Floating card that charts show next to the hovered data. It glides between positions and
@@ -58,7 +62,7 @@ public sealed class ChartTooltip : Border
     {
         // Swatch identity is part of the key: a theme change swaps brushes under unchanged text.
         var signature = title + "|" + string.Join("|", rows.Select(row =>
-            row.Label + "=" + row.Value + (row.Emphasized ? "!" : "") + "#" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(row.Swatch)));
+            row.Label + "=" + row.Value + (row.Emphasized ? "!" : "") + (row.Nested ? "~" : "") + "#" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(row.Swatch)));
         var focused = rows.Any(row => row.Emphasized);
         if (signature == _signature) return;
         _signature = signature;
@@ -94,7 +98,17 @@ public sealed class ChartTooltip : Border
                 VerticalAlignment = VerticalAlignment.Center
             };
             value.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
-            if (focused && !row.Emphasized)
+            if (row.Nested)
+            {
+                swatch.Background = System.Windows.Media.Brushes.Transparent;
+                label.FontSize = value.FontSize = 12;
+                label.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+                value.FontWeight = FontWeights.Normal;
+                value.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+                label.Margin = value.Margin = new Thickness(0, 2, 0, 0);
+                swatch.Margin = new Thickness(0, 2, 8, 0);
+            }
+            else if (focused && !row.Emphasized)
             {
                 swatch.Opacity = 0.45;
                 label.Opacity = 0.7;

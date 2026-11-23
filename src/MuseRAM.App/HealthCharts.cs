@@ -474,12 +474,17 @@ public sealed class HealthMiniBars : FrameworkElement
 }
 
 /// <summary>One coloured series of <see cref="HealthTrendChart"/>; null values are unrecorded hours (gaps).</summary>
-public sealed record HealthChartSeries(string Name, Brush Brush, IReadOnlyList<double?> Values);
+public sealed record HealthChartSeries(string Name, Brush Brush, IReadOnlyList<double?> Values)
+{
+    /// <summary>Per hour (aligned with <see cref="Values"/>), what the value is made of, listed under its row in the hover card.</summary>
+    public IReadOnlyList<IReadOnlyList<(string Label, string Value)>?> Details { get; init; } = Array.Empty<IReadOnlyList<(string, string)>?>();
+}
 
 /// <summary>
-/// Hourly bytes over the selected range as smooth lines, one of which is in focus: the focused
-/// line is drawn solid over a soft fade, with a glowing marker at its peak and its change from
-/// the first to the latest reading at the end; the others stay thin and faint for context.
+/// Hourly bytes over the selected range as smooth lines. With no focus (FocusIndex -1) every
+/// line is drawn alike on one scale that fits them all. With a focus, the focused line is drawn
+/// solid over a soft fade, with a glowing marker at its peak and its change from the first to the
+/// latest reading at the end; the others stay thin and faint for context.
 /// No value axis: a dashed baseline, the first and last hour and the peak hour; values come from
 /// the hover card, which follows a thin cursor line. Unrecorded hours break the lines.
 /// </summary>
@@ -527,7 +532,7 @@ public sealed class HealthTrendChart : HoverChart
 
     public IReadOnlyList<DateTimeOffset> Hours { get => (IReadOnlyList<DateTimeOffset>)GetValue(HoursProperty); set => SetValue(HoursProperty, value); }
     public IReadOnlyList<HealthChartSeries> Series { get => (IReadOnlyList<HealthChartSeries>)GetValue(SeriesProperty); set => SetValue(SeriesProperty, value); }
-    /// <summary>The highlighted series; the others are drawn faint.</summary>
+    /// <summary>The highlighted series, the others drawn faint; -1 shows every line alike.</summary>
     public int FocusIndex { get => (int)GetValue(FocusIndexProperty); set => SetValue(FocusIndexProperty, value); }
     public Brush BaselineBrush { get => (Brush)GetValue(BaselineBrushProperty); set => SetValue(BaselineBrushProperty, value); }
     public Brush LabelBrush { get => (Brush)GetValue(LabelBrushProperty); set => SetValue(LabelBrushProperty, value); }
@@ -638,7 +643,7 @@ public sealed class HealthTrendChart : HoverChart
         ? plot.Left + plot.Width / 2
         : plot.Left + plot.Width * slot / (SlotCount - 1);
 
-    private int Focus => Series.Count == 0 ? -1 : Math.Clamp(FocusIndex, 0, Series.Count - 1);
+    private int Focus => Series.Count == 0 || FocusIndex < 0 ? -1 : Math.Min(FocusIndex, Series.Count - 1);
 
     private double? ValueAt(int series, int slot)
     {
@@ -656,13 +661,18 @@ public sealed class HealthTrendChart : HoverChart
         if (SlotCount == 0 || Series.Count == 0 || ActualWidth <= 80) return;
         var plot = Plot;
         var focus = Focus;
-        // The scale follows the focused series so it fills the chart, as the one line a reader is
-        // looking at; larger context lines are clipped at the top (the card gives their values).
-        var max = Series[focus].Values.Where(value => value.HasValue).Select(value => value!.Value).DefaultIfEmpty(0).Max();
+        // With a focus the scale follows the focused series so it fills the chart, as the one line
+        // a reader is looking at; larger context lines leave through the top (the card gives
+        // their values). Without one the scale fits every line.
+        var max = (focus >= 0 ? new[] { Series[focus] } : Series)
+            .SelectMany(series => series.Values)
+            .Where(value => value.HasValue)
+            .Select(value => value!.Value)
+            .DefaultIfEmpty(0)
+            .Max();
         max = Math.Max(max * 1.12, 1);
         var progress = (double)GetValue(ProgressProperty);
         double Y(double value) => plot.Bottom - plot.Height * value / max * progress;
-        var focusBrush = Series[focus].Brush;
 
         context.DrawLine(new Pen(BaselineBrush, 1) { DashStyle = BaselineDash },
             new Point(plot.Left, Math.Round(plot.Bottom) + 0.5), new Point(plot.Right + EndPad - SidePad, Math.Round(plot.Bottom) + 0.5));
@@ -685,8 +695,28 @@ public sealed class HealthTrendChart : HoverChart
             context.DrawLine(new Pen(CursorBrush, 1), new Point(x, plot.Top - 6), new Point(x, plot.Bottom));
         }
 
-        // Context lines first, faint and clipped to the plot; then the focused line over its fade.
-        context.PushClip(new RectangleGeometry(new Rect(plot.Left - 4, plot.Top - 12, plot.Width + 8, plot.Height + 14)));
+        if (focus < 0)
+        {
+            // Every line alike, the first (largest) on top.
+            for (var series = Series.Count - 1; series >= 0; series--)
+            {
+                foreach (var run in Runs(series)) DrawLine(context, Points(series, run, plot, Y), Series[series].Brush, 1.8, fill: false, plot);
+            }
+            if (cursorVisible) DrawCursorDots(context, plot, Y, CursorX(), cursor, focus);
+            DrawHourLabels(context, plot, resumptions, -1, null);
+            return;
+        }
+        var focusBrush = Series[focus].Brush;
+
+        // Context lines first, faint and clipped to the plot; those above the focused line's
+        // scale fade out over the top edge instead of ending in a hard cut.
+        context.PushClip(new RectangleGeometry(new Rect(plot.Left - 4, plot.Top, plot.Width + 8, plot.Height + 2)));
+        var edge = new LinearGradientBrush(Colors.Transparent, Colors.Black, new Point(0, plot.Top), new Point(0, plot.Top + 28))
+        {
+            MappingMode = BrushMappingMode.Absolute
+        };
+        edge.Freeze();
+        context.PushOpacityMask(edge);
         for (var series = Series.Count - 1; series >= 0; series--)
         {
             if (series == focus) continue;
@@ -694,6 +724,7 @@ public sealed class HealthTrendChart : HoverChart
             foreach (var run in Runs(series)) DrawLine(context, Points(series, run, plot, Y), Series[series].Brush, 1.5, fill: false, plot);
             context.Pop();
         }
+        context.Pop();
         context.Pop();
         foreach (var run in Runs(focus)) DrawLine(context, Points(focus, run, plot, Y), focusBrush, 2.2, fill: true, plot);
 
@@ -741,19 +772,27 @@ public sealed class HealthTrendChart : HoverChart
             }
         }
 
-        // Hover dots on every line at the cursor.
-        if (cursorVisible)
-        {
-            var x = CursorX();
-            for (var series = 0; series < Series.Count; series++)
-            {
-                if (ValueAtPosition(series, cursor) is not { } value || Y(value) < plot.Top - 12) continue;
-                context.DrawEllipse(Series[series].Brush, new Pen(SurfaceBrush, 2), new Point(x, Y(value)), series == focus ? 4.5 : 3.5, series == focus ? 4.5 : 3.5);
-            }
-        }
+        if (cursorVisible) DrawCursorDots(context, plot, Y, CursorX(), cursor, focus);
+        DrawHourLabels(context, plot, resumptions, peakIndex != lastIndex ? peakIndex : -1, focusBrush);
+    }
 
-        // Hour labels: first and last, the peak hour in the line's colour, then the times
-        // recording resumed, each only where it does not collide with one already placed.
+    /// <summary>Hover dots on every line at the cursor (not on lines above the plot).</summary>
+    private void DrawCursorDots(DrawingContext context, Rect plot, Func<double, double> y, double x, double cursor, int focus)
+    {
+        for (var series = 0; series < Series.Count; series++)
+        {
+            if (ValueAtPosition(series, cursor) is not { } value || y(value) < plot.Top) continue;
+            var radius = series == focus ? 4.5 : 3.5;
+            context.DrawEllipse(Series[series].Brush, new Pen(SurfaceBrush, 2), new Point(x, y(value)), radius, radius);
+        }
+    }
+
+    /// <summary>
+    /// Hour labels: first and last, the peak hour in the focused line's colour, then the times
+    /// recording resumed, each only where it does not collide with one already placed.
+    /// </summary>
+    private void DrawHourLabels(DrawingContext context, Rect plot, IReadOnlyList<int> resumptions, int peakIndex, Brush? peakBrush)
+    {
         var taken = new List<(double From, double To)>();
         void Label(string text, Brush brush, bool semiBold, double centre, double? left = null)
         {
@@ -766,8 +805,8 @@ public sealed class HealthTrendChart : HoverChart
         Label(HourText(SlotHour(0)), LabelBrush, false, 0, plot.Left);
         var endText = HealthChartText.Format(this, this, HourText(SlotHour(SlotCount - 1)), LabelBrush, 11);
         Label(HourText(SlotHour(SlotCount - 1)), LabelBrush, false, 0, ActualWidth - endText.Width);
-        if (peakIndex >= 0 && peakIndex != lastIndex)
-            Label(HourText(SlotHour(peakIndex)), focusBrush, true, X(peakIndex, plot));
+        if (peakIndex >= 0 && peakBrush is not null)
+            Label(HourText(SlotHour(peakIndex)), peakBrush, true, X(peakIndex, plot));
         foreach (var slot in resumptions)
             Label(HourText(SlotHour(slot)), LabelBrush, false, (X(slot - 1, plot) + X(slot, plot)) / 2);
     }
@@ -855,12 +894,17 @@ public sealed class HealthTrendChart : HoverChart
         index = Math.Clamp(index, 0, SlotCount - 1);
         var title = string.Format(CultureInfo.CurrentCulture, TitleFormat, SlotHour(index).LocalDateTime);
         var focus = Focus;
-        // Largest first; the focused line is emphasised.
-        var rows = Enumerable.Range(0, Series.Count)
-            .Where(series => ValueAt(series, index).HasValue)
-            .OrderByDescending(series => ValueAt(series, index))
-            .Select(series => new ChartTooltipRow(Series[series].Brush, Series[series].Name, DisplayFormat.Bytes((long)ValueAt(series, index)!.Value), series == focus))
-            .ToList();
+        // Largest first; the focused line is emphasised, and what a value is made of follows its row.
+        var hour = _slots[index];
+        var rows = new List<ChartTooltipRow>();
+        foreach (var series in Enumerable.Range(0, Series.Count)
+                     .Where(series => ValueAt(series, index).HasValue)
+                     .OrderByDescending(series => ValueAt(series, index)))
+        {
+            rows.Add(new ChartTooltipRow(Series[series].Brush, Series[series].Name, DisplayFormat.Bytes((long)ValueAt(series, index)!.Value), series == focus));
+            if (hour < Series[series].Details.Count && Series[series].Details[hour] is { } details)
+                rows.AddRange(details.Select(detail => new ChartTooltipRow(Brushes.Transparent, detail.Label, detail.Value) { Nested = true }));
+        }
         if (rows.Count == 0) rows.Add(new ChartTooltipRow(Brushes.Transparent, NoDataLabel, string.Empty));
         return (index, title, rows, new Point(X(index, plot), position.Y));
     }

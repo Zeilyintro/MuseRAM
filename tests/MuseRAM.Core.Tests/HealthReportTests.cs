@@ -220,6 +220,13 @@ public sealed class HealthReportTests
         Assert.True(other.IsOther);
         var hourIndex = report.Trend.Hours.ToList().IndexOf(Day.AddHours(2));
         Assert.Equal((200 + 100) * Mb, other.Values[hourIndex]);
+        // "Other" lists what it holds in each hour, largest first; unrecorded hours list nothing.
+        var held = other.Breakdown[hourIndex]!;
+        Assert.Equal(new[] { "app5", "app6" }, held.Largest.Select(app => app.Key));
+        Assert.Equal(200 * Mb, held.Largest[0].Bytes);
+        Assert.Equal(0, held.RestCount);
+        Assert.Null(other.Breakdown[0]);
+        Assert.Empty(report.Trend.Series[0].Breakdown);
         Assert.Null(report.Trend.Series[0].Values[hourIndex + 1]);
         Assert.Equal(600 * Mb, report.Trend.Series[1].Values[hourIndex + 1]);
         Assert.Equal(Day.AddHours(2), report.PeakLoadAt);

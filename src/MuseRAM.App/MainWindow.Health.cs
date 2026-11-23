@@ -314,16 +314,33 @@ public partial class MainWindow
     /// <summary>Stacked hourly private memory of the top consumers plus "other", with its legend.</summary>
     private void RenderHealthTrend(HealthReport report)
     {
+        // Programs inside "other" are named the same way as everywhere else on the page.
+        var names = HealthPageNames(report, report.Trend.Series
+            .SelectMany(entry => entry.Breakdown)
+            .Where(hour => hour is not null)
+            .SelectMany(hour => hour!.Largest.Select(app => (app.Key, app.Name))));
+        IReadOnlyList<(string Label, string Value)>? Details(HealthTrendBreakdown? hour)
+        {
+            if (hour is null) return null;
+            var rows = hour.Largest
+                .Select(app => (names.GetValueOrDefault(app.Key, app.Name), DisplayFormat.Bytes((long)app.Bytes)))
+                .ToList();
+            if (hour.RestCount > 0) rows.Add((TF("HealthTrendRestFormat", hour.RestCount), DisplayFormat.Bytes((long)hour.RestBytes)));
+            return rows;
+        }
         var series = report.Trend.Series
             .Select((entry, index) => new HealthChartSeries(
-                entry.IsOther ? T("HealthTrendOther") : HealthPageNames(report).GetValueOrDefault(entry.Key, entry.Name),
+                entry.IsOther ? T("HealthTrendOther") : names.GetValueOrDefault(entry.Key, entry.Name),
                 HealthBrush(entry.IsOther ? "ChartOtherBrush" : HealthSeriesBrushKeys[Math.Min(index, HealthSeriesBrushKeys.Length - 1)]),
-                entry.Values))
+                entry.Values)
+            {
+                Details = entry.Breakdown.Select(Details).ToArray()
+            })
             .ToArray();
         HealthTrend.Hours = report.Trend.Hours;
         HealthTrend.Series = series;
-        var focus = Math.Max(0, Array.FindIndex(series, entry => entry.Name == _healthTrendFocusName));
-        SetHealthTrendFocus(focus);
+        // No focus until a legend entry is clicked: every line is shown alike.
+        SetHealthTrendFocus(_healthTrendFocusName is null ? -1 : Array.FindIndex(series, entry => entry.Name == _healthTrendFocusName));
         var empty = series.Length == 0;
         HealthTrend.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
         HealthTrendNowCaption.Visibility = HealthTrendNowValue.Visibility = HealthTrend.Visibility;
@@ -338,18 +355,38 @@ public partial class MainWindow
             HealthTrendLegend.ItemsSource = Array.Empty<HealthLegendItem>();
             return;
         }
-        focus = Math.Clamp(focus, 0, series.Count - 1);
-        _healthTrendFocusName = series[focus].Name;
+        // -1 (or a series that is no longer there): every line alike.
+        if (focus >= series.Count) focus = -1;
+        _healthTrendFocusName = focus >= 0 ? series[focus].Name : null;
         HealthTrend.FocusIndex = focus;
-        HealthTrendLegend.ItemsSource = series.Select((entry, index) => new HealthLegendItem(entry.Name, entry.Brush, index, index == focus)).ToArray();
-        var (_, last, _) = HealthTrendChart.Change(series[focus].Values);
-        HealthTrendNowCaption.Text = TF("HealthTrendNowFormat", series[focus].Name);
-        HealthTrendNowValue.Text = last is { } value ? DisplayFormat.Bytes((long)value) : "--";
+        HealthTrendLegend.ItemsSource = series.Select((entry, index) => new HealthLegendItem(entry.Name, entry.Brush, index, focus < 0 || index == focus)).ToArray();
+        if (focus >= 0)
+        {
+            var (_, last, _) = HealthTrendChart.Change(series[focus].Values);
+            HealthTrendNowCaption.Text = TF("HealthTrendNowFormat", series[focus].Name);
+            HealthTrendNowValue.Text = last is { } value ? DisplayFormat.Bytes((long)value) : "--";
+            return;
+        }
+        // All lines: the sum of every series in the latest recorded hour.
+        var latest = Enumerable.Range(0, HealthTrend.Hours.Count)
+            .LastOrDefault(hour => series.Any(entry => hour < entry.Values.Count && entry.Values[hour].HasValue), -1);
+        HealthTrendNowCaption.Text = TF("HealthTrendNowFormat", T("HealthTrendTotal"));
+        HealthTrendNowValue.Text = latest < 0
+            ? "--"
+            : DisplayFormat.Bytes((long)series.Sum(entry => latest < entry.Values.Count ? entry.Values[latest] ?? 0 : 0));
     }
 
+    /// <summary>Clicking a legend entry focuses it; clicking the focused one again shows every line.</summary>
     private void HealthTrendLegend_OnMouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: int index }) SetHealthTrendFocus(index);
+        if (sender is FrameworkElement { Tag: int index })
+            SetHealthTrendFocus(HealthTrend.FocusIndex == index ? -1 : index);
+    }
+
+    /// <summary>Clicking the chart itself returns to every line.</summary>
+    private void HealthTrend_OnMouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (HealthTrend.FocusIndex >= 0) SetHealthTrendFocus(-1);
     }
 
     private void HealthDetailLegend_OnMouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)

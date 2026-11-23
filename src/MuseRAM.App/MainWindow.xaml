@@ -1504,7 +1504,7 @@
                       <TextBlock x:Name="HealthTrendNowCaption" Style="{StaticResource CaptionStyle}" FontSize="12" TextTrimming="CharacterEllipsis" />
                       <TextBlock x:Name="HealthTrendNowValue" FontSize="26" FontWeight="SemiBold" Margin="0,2,0,0" />
                     </StackPanel>
-                    <local:HealthTrendChart x:Name="HealthTrend" Height="220" Margin="0,4,0,0" BaselineBrush="{DynamicResource BorderBrush}" LabelBrush="{DynamicResource MutedBrush}"
+                    <local:HealthTrendChart x:Name="HealthTrend" Height="220" Margin="0,4,0,0" MouseLeftButtonUp="HealthTrend_OnMouseLeftButtonUp" BaselineBrush="{DynamicResource BorderBrush}" LabelBrush="{DynamicResource MutedBrush}"
                                             CursorBrush="{DynamicResource BorderBrush}" SurfaceBrush="{DynamicResource SurfaceBrush}"
                                             UpBrush="{DynamicResource WarningBrush}" DownBrush="{DynamicResource SuccessBrush}" PeakFormat="{DynamicResource HealthTrendPeakFormat}"
                                             TitleFormat="{DynamicResource HealthTrendTitleFormat}" NoDataLabel="{DynamicResource HealthHeatNoRecord}" />
