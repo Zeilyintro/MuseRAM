@@ -434,7 +434,8 @@ public sealed class OptimizationPlanner
         IReadOnlySet<string>? pendingReboundObservationComponents = null,
         IReadOnlySet<string>? stableSuppressedComponents = null,
         IReadOnlyList<AutomaticOptimizationThresholdOverride>? automaticThresholdOverrides = null,
-        IReadOnlySet<string>? cappedComponents = null)
+        IReadOnlySet<string>? cappedComponents = null,
+        IReadOnlySet<string>? frozenComponents = null)
     {
         var unattendedSafety = !manual || enforceUnattendedSafety;
         if (!manual && !settings.IgnoreMemoryPressureThreshold && !HasMemoryPressure(memory, settings))
@@ -560,7 +561,8 @@ public sealed class OptimizationPlanner
                 automaticThresholdOverrides?.Where(item =>
                     string.Equals(item.FamilyKey, family.Key, StringComparison.OrdinalIgnoreCase)).ToArray(),
                 cappedComponents,
-                foregroundProcessIds);
+                foregroundProcessIds,
+                frozenComponents);
             evaluations.Add(assessment.Evaluation);
             if (assessment.Candidate is not null) candidatesByPolicy.Add(assessment.Candidate);
         }
@@ -607,7 +609,8 @@ public sealed class OptimizationPlanner
         IReadOnlySet<string>? stableSuppressedComponents,
         IReadOnlyList<AutomaticOptimizationThresholdOverride>? thresholdOverrides,
         IReadOnlySet<string>? cappedComponents = null,
-        IReadOnlySet<int>? foregroundProcessIds = null)
+        IReadOnlySet<int>? foregroundProcessIds = null,
+        IReadOnlySet<string>? frozenComponents = null)
     {
         var reasons = initialReasons.ToHashSet();
         var familyHasActiveProcess = family.Processes.Any(process =>
@@ -662,7 +665,8 @@ public sealed class OptimizationPlanner
                 stableSuppressedComponents,
                 ignoreWorkingSetMinimum: overrideSatisfied,
                 cappedComponents: cappedComponents,
-                foregroundProcessIds: foregroundProcessIds);
+                foregroundProcessIds: foregroundProcessIds,
+                frozenComponents: frozenComponents);
             if (processReasons.Count == 0)
             {
                 if (overrideSatisfied) overrideTargets.Add(process);
@@ -713,10 +717,13 @@ public sealed class OptimizationPlanner
         IReadOnlySet<string>? stableSuppressedComponents,
         bool ignoreWorkingSetMinimum,
         IReadOnlySet<string>? cappedComponents = null,
-        IReadOnlySet<int>? foregroundProcessIds = null)
+        IReadOnlySet<int>? foregroundProcessIds = null,
+        IReadOnlySet<string>? frozenComponents = null)
     {
         var reasons = new List<CandidateExclusionReason>();
         var componentKey = ApplicationComponentIdentity.ForProcess(familyKey, process);
+        if (frozenComponents?.Contains(componentKey) == true)
+            reasons.Add(CandidateExclusionReason.Frozen);
         if (cappedComponents?.Contains(componentKey) == true)
             reasons.Add(CandidateExclusionReason.MemoryCapped);
         if (requireIdleConfirmation && automaticBackoffComponents?.Contains(componentKey) == true)

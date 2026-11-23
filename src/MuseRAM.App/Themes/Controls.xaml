@@ -1075,6 +1075,28 @@
       </Setter.Value>
     </Setter>
   </Style>
+  <!-- SafetyToggleStyle for rows that already sit on SurfaceRaised (rule list): a darker track keeps the pill visible. -->
+  <Style x:Key="RowToggleStyle" TargetType="CheckBox">
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="CheckBox">
+          <local:ToggleSegments x:Name="Segments"
+                                IsOn="{Binding IsChecked, RelativeSource={RelativeSource TemplatedParent}}"
+                                OffLabel="{Binding (local:ToggleLabels.Off), RelativeSource={RelativeSource TemplatedParent}}"
+                                OnLabel="{Binding (local:ToggleLabels.On), RelativeSource={RelativeSource TemplatedParent}}"
+                                DefaultOffLabel="{DynamicResource ToggleOff}" DefaultOnLabel="{DynamicResource ToggleOn}"
+                                TrackBrush="{DynamicResource NavigationPressedBrush}" SelectionBrush="{DynamicResource SurfaceBrush}"
+                                TextBrush="{DynamicResource TextBrush}" MutedBrush="{DynamicResource MutedBrush}"
+                                ShowFocus="{Binding IsKeyboardFocused, RelativeSource={RelativeSource TemplatedParent}}" />
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Segments" Property="Opacity" Value="0.5" /></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <!-- Settings page: a section is a title column on the left and a card of rows on the right. -->
   <Style x:Key="SettingsSectionStyle" TargetType="Grid">
     <Setter Property="Margin" Value="0,0,0,28" />

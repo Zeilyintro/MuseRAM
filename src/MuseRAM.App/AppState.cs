@@ -178,7 +178,8 @@ public enum ProcessRetentionIndicator
     RelationshipActivity,
     BelowIdleScore,
     CandidateReady,
-    MemoryCapped
+    MemoryCapped,
+    Frozen
 }
 
 public static class ProcessRetentionPresentation
@@ -227,6 +228,8 @@ public static class ProcessRetentionPresentation
         bool? reboundObservationPending = null,
         bool ruleObservationPending = false)
     {
+        if (exclusionReasons?.Contains(CandidateExclusionReason.Frozen) == true)
+            return ProcessRetentionIndicator.Frozen;
         if (exclusionReasons?.Contains(CandidateExclusionReason.MemoryCapped) == true)
             return ProcessRetentionIndicator.MemoryCapped;
         if (naturalStableGrowthReview) return ProcessRetentionIndicator.NaturalStableGrowthReview;

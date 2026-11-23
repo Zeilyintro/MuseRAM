@@ -51,6 +51,8 @@ public sealed class LocalSettings
     public bool LongIdleOptimizationEnabled { get; set; }
     /// <summary>Experimental background memory cap; off by default.</summary>
     public bool BackgroundMemoryCapEnabled { get; set; }
+    /// <summary>"Do not remind me" on the manual freeze confirmation.</summary>
+    public bool ManualFreezePromptSuppressed { get; set; }
     public int LongIdleOptimizationMinutes { get; set; } = LongIdleOptimizationPolicy.DefaultMinutes;
     public bool StartWithWindows { get; set; }
     public bool LightTheme { get; set; } = true;
@@ -199,6 +201,7 @@ public sealed class LocalSettings
         RuntimeProgressPersistenceEnabled = RuntimeProgressPersistenceEnabled,
         QuickCandidateSelection = QuickCandidateSelection,
         BackgroundMemoryCapEnabled = BackgroundMemoryCapEnabled,
+        ManualFreezePromptSuppressed = ManualFreezePromptSuppressed,
         CandidateDisplayLimit = CandidateDisplayLimit,
         ProtectRelatedProcesses = ProtectRelatedProcesses,
         UltimateRiskPromptSuppressed = UltimateRiskPromptSuppressed,

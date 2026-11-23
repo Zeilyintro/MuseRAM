@@ -27,6 +27,13 @@ public static class DialogChrome
     public static void Apply(Window dialog)
     {
         dialog.SetResourceReference(Control.FontFamilyProperty, UiFont.ResourceKey);
+        // A dialog is its own window and does not inherit the main window's pixel snapping and
+        // text mode. Without them text lands on fractional pixels at 125% scaling and looks
+        // blurred (screen capture 2026-11-23, MuseRAM-DevTools/poc/render/BlurProbe); the shadow
+        // effect on the card was ruled out as the cause.
+        dialog.UseLayoutRounding = true;
+        dialog.SnapsToDevicePixels = true;
+        TextOptions.SetTextFormattingMode(dialog, TextFormattingMode.Display);
         dialog.WindowStyle = WindowStyle.None;
         dialog.AllowsTransparency = true;
         dialog.Background = Brushes.Transparent;

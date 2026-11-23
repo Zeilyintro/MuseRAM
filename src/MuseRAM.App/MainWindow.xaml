@@ -654,6 +654,14 @@
                                 Style="{StaticResource ThemedMenuItemStyle}"
                                 Header="{DynamicResource OpenFileLocation}"
                                 Click="OpenSelectedApplicationLocation_OnClick" />
+                      <MenuItem x:Name="FreezeSelectedApplicationMenuItem"
+                                Style="{StaticResource ThemedMenuItemStyle}"
+                                Header="{DynamicResource FreezeThisApplication}"
+                                Click="FreezeSelectedApplication_OnClick" />
+                      <MenuItem x:Name="ThawSelectedApplicationMenuItem"
+                                Style="{StaticResource ThemedMenuItemStyle}"
+                                Header="{DynamicResource ThawThisApplication}"
+                                Click="ThawSelectedApplication_OnClick" />
                     </ContextMenu>
                   </DataGrid.ContextMenu>
                   <DataGrid.Columns>
@@ -894,10 +902,20 @@
                               <TextBlock Text="{DynamicResource ApplicationRuleLastExecutionLabel}" Style="{StaticResource CaptionStyle}" />
                               <TextBlock Text="{Binding LastExecution}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
+                            <!-- Same vocabulary as the protection rows: on/off is the settings pill, edit and
+                                 delete are quiet icon buttons (delete still confirms). -->
                             <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
-                              <Button Tag="{Binding Id}" Style="{StaticResource InlineActionButtonStyle}" ToolTip="{DynamicResource EditApplicationRule}" AutomationProperties.Name="{DynamicResource EditApplicationRule}" Content="{DynamicResource EditApplicationRule}" Click="EditApplicationRule_OnClick" />
-                              <Button Tag="{Binding Id}" Style="{StaticResource InlineActionButtonStyle}" ToolTip="{DynamicResource ToggleApplicationRule}" AutomationProperties.Name="{DynamicResource ToggleApplicationRule}" Content="{DynamicResource ToggleApplicationRule}" Click="ToggleApplicationRule_OnClick" />
-                              <Button Tag="{Binding Id}" Style="{StaticResource DestructiveActionButtonStyle}" ToolTip="{DynamicResource DeleteApplicationRule}" AutomationProperties.Name="{DynamicResource DeleteApplicationRule}" Content="{DynamicResource DeleteApplicationRule}" Click="DeleteApplicationRule_OnClick" />
+                              <CheckBox Tag="{Binding Id}" Style="{StaticResource RowToggleStyle}" VerticalAlignment="Center"
+                                        IsChecked="{Binding IsEnabled, Mode=OneWay}"
+                                        AutomationProperties.Name="{DynamicResource ToggleApplicationRule}" Click="ToggleApplicationRule_OnClick" />
+                              <Button Tag="{Binding Id}" Style="{StaticResource GhostIconButtonStyle}" Margin="10,0,0,0" VerticalAlignment="Center"
+                                      ToolTip="{DynamicResource EditApplicationRule}" AutomationProperties.Name="{DynamicResource EditApplicationRule}" Click="EditApplicationRule_OnClick">
+                                <Path Style="{StaticResource ButtonIconPathStyle}" Width="15" Height="15" Data="{StaticResource IconPencil}" />
+                              </Button>
+                              <Button Tag="{Binding Id}" Style="{StaticResource RowDeleteButtonStyle}" Margin="2,0,0,0" VerticalAlignment="Center"
+                                      ToolTip="{DynamicResource DeleteApplicationRule}" AutomationProperties.Name="{DynamicResource DeleteApplicationRule}" Click="DeleteApplicationRule_OnClick">
+                                <Path Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16" Data="{StaticResource IconTrash}" />
+                              </Button>
                             </StackPanel>
                           </Grid>
                         </Border>

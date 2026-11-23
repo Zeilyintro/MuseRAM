@@ -81,6 +81,7 @@ public partial class MainWindow : Window
     private System.Windows.Controls.ContextMenu _trayMenu = null!;
     private MenuItem _trayOpenMenuItem = null!;
     private MenuItem _trayOptimizeMenuItem = null!;
+    private MenuItem _trayThawAllMenuItem = null!;
     private MenuItem _trayExitMenuItem = null!;
     private LocalSettings _settings;
     private IReadOnlyList<ProcessFamilySnapshot> _families = Array.Empty<ProcessFamilySnapshot>();
@@ -256,6 +257,7 @@ public partial class MainWindow : Window
         InitializeCustomTitleBar();
         InitializeSelfTrim();
         InitializeMemoryCaps();
+        InitializeFreeze();
         InitializeHealth();
         ProtectionPage.IsVisibleChanged += (_, _) =>
         {
@@ -420,6 +422,7 @@ public partial class MainWindow : Window
             _families = ApplicationFamilyGrouper.Group(processes);
             ObserveHealth();
             UpdateMemoryCaps(processes);
+            ReconcileFreezes();
             var applicationRules = ApplicationOptimizationRuleSettings.Resolve(_settings);
             SynchronizeApplicationRuleStates(applicationRules);
             if (_pendingApplicationRuleProgress.Count > 0)
@@ -1185,6 +1188,8 @@ public partial class MainWindow : Window
                         FormatPendingBenefitObservationRemaining(componentKeySet, now))),
             ProcessRetentionIndicator.AutomaticBackoff =>
                 (T("ProcessStatusBackoff"), T("AutoOptimizationStatusHelp")),
+            ProcessRetentionIndicator.Frozen =>
+                (T("ProcessStatusFrozen"), FrozenStatusHelp(decisionFamily)),
             ProcessRetentionIndicator.MemoryCapped =>
                 (T("ProcessStatusMemoryCapped"), TF("ProcessStatusMemoryCappedHelp",
                     MemoryCapBytes(componentKeySet) is { } capBytes ? DisplayFormat.Bytes(capBytes) : "--")),
@@ -1343,7 +1348,8 @@ public partial class MainWindow : Window
     private IReadOnlyList<NaturalStableStateSnapshot> ExcludeMemoryCapped(
         IReadOnlyList<NaturalStableStateSnapshot> snapshots)
     {
-        var capped = _memoryCaps.CappedComponentKeys;
+        var capped = _memoryCaps.CappedComponentKeys.Concat(_freezes.FrozenComponentKeys)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (capped.Count == 0) return snapshots;
         return snapshots
             .Where(snapshot => !snapshot.ComponentKeys.Any(capped.Contains) &&
@@ -1519,6 +1525,7 @@ public partial class MainWindow : Window
                 reboundObservationPending: pendingBenefitObservation,
                 ruleObservationPending: pendingObservations.ApplicationRule);
         }
+        if (_freezes.FindFrozen(activityFamily) is not null) retentionIndicator = ProcessRetentionIndicator.Frozen;
         var (protectedText, protectionDetail) = FormatRetentionIndicator(
             retentionIndicator, activityFamily, stableComponentKeys, observationStatuses, observedAt,
             reviewSchedule, pendingGlobalReclaimObservation, hasLongTermStableReference);
@@ -1598,7 +1605,7 @@ public partial class MainWindow : Window
             ProcessRetentionIndicator.VisibleWindowWait =>
             RetentionStatusIcon.Waiting,
         ProcessRetentionIndicator.AutomaticBackoff => RetentionStatusIcon.Backoff,
-        ProcessRetentionIndicator.MemoryCapped => RetentionStatusIcon.Waiting,
+        ProcessRetentionIndicator.MemoryCapped or ProcessRetentionIndicator.Frozen => RetentionStatusIcon.Waiting,
         ProcessRetentionIndicator.Foreground or
             ProcessRetentionIndicator.IoActivity or ProcessRetentionIndicator.CpuActivity or
             ProcessRetentionIndicator.RelationshipActivity => RetentionStatusIcon.Activity,
@@ -1657,6 +1664,7 @@ public partial class MainWindow : Window
             pendingReboundObservationComponents: learningFilters.PendingComponents,
             stableSuppressedComponents: learningFilters.StableComponents,
             cappedComponents: _memoryCaps.CappedComponentKeys,
+            frozenComponents: _freezes.FrozenComponentKeys,
             automaticThresholdOverrides: ApplicationOptimizationRulePolicy.CreateAutomaticThresholdOverrides(
                 ApplicationOptimizationRuleSettings.Resolve(_settings),
                 _families,
@@ -1853,6 +1861,7 @@ public partial class MainWindow : Window
             ProtectSelectedApplicationMenuItem);
         OpenSelectedApplicationLocationMenuItem.Tag = row;
         OpenSelectedApplicationLocationMenuItem.IsEnabled = ResolveExistingExecutablePath(row) is not null;
+        UpdateFreezeMenuItems(row);
     }
 
     private void CandidatesGrid_OnPreviewMouseRightButtonDown(
@@ -2641,17 +2650,33 @@ public partial class MainWindow : Window
 
     private void ToggleApplicationRule_OnClick(object sender, RoutedEventArgs e)
     {
-        if (_state.IsBusy || (sender as FrameworkElement)?.Tag is not string ruleId) return;
+        // The pill flips itself on click; put it back when the change is not applied.
+        var toggle = sender as System.Windows.Controls.CheckBox;
+        void Revert() => toggle?.SetCurrentValue(
+            System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, toggle.IsChecked != true);
+        if (_state.IsBusy || (sender as FrameworkElement)?.Tag is not string ruleId)
+        {
+            Revert();
+            return;
+        }
         var rule = ApplicationOptimizationRuleSettings.Resolve(_settings)
             .FirstOrDefault(candidate => string.Equals(candidate.Id, ruleId, StringComparison.OrdinalIgnoreCase));
-        if (rule is null) return;
+        if (rule is null)
+        {
+            Revert();
+            return;
+        }
         rule.Enabled = !rule.Enabled;
         rule.ConfigurationRevision = Math.Max(1, rule.ConfigurationRevision + 1);
         if (!TryUpdateSettings(settings => ApplicationOptimizationRuleSettings.Replace(
                 settings,
                 ApplicationOptimizationRuleSettings.Resolve(settings)
                     .Where(candidate => !string.Equals(candidate.Id, rule.Id, StringComparison.OrdinalIgnoreCase))
-                    .Append(rule)))) return;
+                    .Append(rule))))
+        {
+            Revert();
+            return;
+        }
         if (!rule.Enabled)
         {
             _applicationRuleRuntime.ResetExecutionForRule(rule.Id);
@@ -3590,6 +3615,7 @@ public partial class MainWindow : Window
                     pendingReboundObservationComponents: learningFilters.PendingComponents,
                     stableSuppressedComponents: learningFilters.StableComponents,
             cappedComponents: _memoryCaps.CappedComponentKeys,
+            frozenComponents: _freezes.FrozenComponentKeys,
                     automaticThresholdOverrides: followAutomaticRuleOverrides);
             if (longIdle)
             {
@@ -11556,7 +11582,8 @@ public partial class MainWindow : Window
                 automaticBackoffComponents: learningFilters.BlockedComponents,
                 pendingReboundObservationComponents: learningFilters.PendingComponents,
                 stableSuppressedComponents: learningFilters.StableComponents,
-            cappedComponents: _memoryCaps.CappedComponentKeys);
+            cappedComponents: _memoryCaps.CappedComponentKeys,
+            frozenComponents: _freezes.FrozenComponentKeys);
             if (runContext.Trigger != OptimizationTriggerKind.LongIdle) return readOnlyPlan;
             var minimumIdle = TimeSpan.FromMinutes(
                 LongIdleOptimizationPolicy.NormalizeMinutes(_settings.LongIdleOptimizationMinutes));
@@ -11820,7 +11847,8 @@ public partial class MainWindow : Window
             automaticBackoffComponents: learningFilters.BlockedComponents,
             pendingReboundObservationComponents: learningFilters.PendingComponents,
             stableSuppressedComponents: learningFilters.StableComponents,
-            cappedComponents: _memoryCaps.CappedComponentKeys);
+            cappedComponents: _memoryCaps.CappedComponentKeys,
+            frozenComponents: _freezes.FrozenComponentKeys);
         var runContext = CreateOptimizationRunContext(
             _settings,
             manual: false,
@@ -11893,7 +11921,8 @@ public partial class MainWindow : Window
             automaticBackoffComponents: learningFilters.BlockedComponents,
             pendingReboundObservationComponents: learningFilters.PendingComponents,
             stableSuppressedComponents: learningFilters.StableComponents,
-            cappedComponents: _memoryCaps.CappedComponentKeys);
+            cappedComponents: _memoryCaps.CappedComponentKeys,
+            frozenComponents: _freezes.FrozenComponentKeys);
         var metric = LargeMemoryOpportunityPolicy.CreateMetric(
             runContext,
             DateTimeOffset.UtcNow,
@@ -12375,6 +12404,9 @@ public partial class MainWindow : Window
         CopyThemeResources(_trayMenu.Resources);
         _trayMenu.Items.Add(_trayOpenMenuItem);
         _trayMenu.Items.Add(_trayOptimizeMenuItem);
+        _trayThawAllMenuItem = CreateTrayMenuItem(T("ThawAllApplications"), "IconPlay");
+        _trayThawAllMenuItem.Click += (_, _) => ThawAllFromUser();
+        _trayMenu.Items.Add(_trayThawAllMenuItem);
         _trayExitMenuItem.Margin = new Thickness(0, 4, 0, 0);
         _trayMenu.Items.Add(_trayExitMenuItem);
         var icon = new Forms.NotifyIcon { Text = "MuseRAM", Icon = _applicationIcon, Visible = true };
@@ -12410,6 +12442,7 @@ public partial class MainWindow : Window
 
     private void TrayMenu_OnOpened(object sender, RoutedEventArgs e)
     {
+        _trayThawAllMenuItem.Visibility = _freezes.FrozenApplications.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         _ = Dispatcher.BeginInvoke(() =>
         {
             if (!_trayMenu.IsOpen || PresentationSource.FromVisual(_trayMenu) is not HwndSource source) return;
@@ -12468,6 +12501,7 @@ public partial class MainWindow : Window
     {
         if (_trayOpenMenuItem.Tag is TextBlock open) open.Text = T("TrayOpen");
         if (_trayOptimizeMenuItem.Tag is TextBlock optimize) optimize.Text = T("TrayOptimize");
+        if (_trayThawAllMenuItem.Tag is TextBlock thawAll) thawAll.Text = T("ThawAllApplications");
         if (_trayExitMenuItem.Tag is TextBlock exit) exit.Text = T("TrayExit");
         UpdateTrayMemoryIcon();
     }
@@ -12717,6 +12751,7 @@ public partial class MainWindow : Window
 
     private void PrepareForExit()
     {
+        ShutdownFreeze();
         ShutdownMemoryCaps();
         SynchronizeReboundRunHistory(DateTimeOffset.Now);
         SaveReboundHistoryIfDue(DateTimeOffset.Now, force: true);

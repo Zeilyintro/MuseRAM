@@ -110,6 +110,7 @@ public partial class MainWindow
         var candidates = new List<MemoryCapCandidate>();
         foreach (var family in _families)
         {
+            if (_freezes.FindFrozen(family) is not null) continue;
             var unprotected = protection.FilterUnprotectedProcesses(family, context);
             if (unprotected is null) continue;
             foreach (var (componentKey, componentProcesses) in ApplicationComponentIdentity.GroupProcesses(unprotected))
@@ -132,8 +133,10 @@ public partial class MainWindow
     private void OnForegroundChanged(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId,
         uint threadId, uint time)
     {
-        if (window == IntPtr.Zero || _memoryCaps.CappedProcesses.Count == 0) return;
+        if (window == IntPtr.Zero) return;
+        if (_memoryCaps.CappedProcesses.Count == 0 && _freezes.FrozenApplications.Count == 0) return;
         if (GetWindowThreadProcessId(window, out var processId) == 0 || processId > int.MaxValue) return;
+        ThawOnForeground((int)processId);
         var action = _memoryCaps.LiftProcess((int)processId, MemoryCapLiftReason.Foreground);
         if (action is not null) Report(new[] { action });
     }

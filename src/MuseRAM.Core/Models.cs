@@ -259,7 +259,9 @@ public enum CandidateExclusionReason
     ApplicationRuleSystemProcess,
     ApplicationRuleForegroundBlocked,
     /// <summary>Held by a background memory cap; the cap, not trimming, controls it.</summary>
-    MemoryCapped
+    MemoryCapped,
+    /// <summary>Frozen by the user (manual freeze); it is thawed, not trimmed.</summary>
+    Frozen
 }
 
 public sealed record CandidateEvaluation(
