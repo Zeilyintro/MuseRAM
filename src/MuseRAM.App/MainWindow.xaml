@@ -1494,7 +1494,9 @@
                 <Border Style="{StaticResource CardStyle}" Margin="0,12,0,0">
                   <StackPanel>
                     <TextBlock Text="{DynamicResource HealthTrendTitle}" FontSize="16" FontWeight="SemiBold" />
-                    <TextBlock Text="{DynamicResource HealthTrendDescription}" Style="{StaticResource CaptionStyle}" Margin="0,4,0,12" TextWrapping="Wrap" />
+                    <!-- One line here; the rules behind the chart are in the hover hint. -->
+                    <TextBlock Text="{DynamicResource HealthTrendDescription}" Style="{StaticResource CaptionStyle}" Margin="0,4,0,12" TextWrapping="Wrap"
+                               HorizontalAlignment="Left" Cursor="Help" ToolTip="{DynamicResource HealthTrendDescriptionHelp}" />
                     <ItemsControl x:Name="HealthTrendLegend" Focusable="False">
                       <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                       <ItemsControl.ItemTemplate>
@@ -1503,7 +1505,8 @@
                                "All", is a pill that is filled while every line is shown and returns
                                to that view when clicked. -->
                           <Border x:Name="LegendEntry" Background="Transparent" Cursor="Hand" Padding="0,2,16,4" Margin="0,0,0,4" CornerRadius="6"
-                                  Tag="{Binding Index}" MouseLeftButtonUp="HealthTrendLegend_OnMouseLeftButtonUp">
+                                  Tag="{Binding Index}" MouseLeftButtonUp="HealthTrendLegend_OnMouseLeftButtonUp"
+                                  MouseEnter="HealthTrendLegend_OnMouseEnter" MouseLeave="HealthTrendLegend_OnMouseLeave">
                             <StackPanel Orientation="Horizontal">
                               <Border x:Name="LegendSwatch" Width="10" Height="10" CornerRadius="3" Background="{Binding Brush}" VerticalAlignment="Center" Margin="0,0,6,0" />
                               <TextBlock x:Name="LegendName" Text="{Binding Name}" Style="{StaticResource CaptionStyle}" FontSize="12" VerticalAlignment="Center" MaxWidth="180" TextTrimming="CharacterEllipsis" />
@@ -1518,8 +1521,6 @@
                               <Setter TargetName="LegendEntry" Property="Padding" Value="10,2,10,3" />
                               <Setter TargetName="LegendEntry" Property="Margin" Value="0,0,12,4" />
                               <Setter TargetName="LegendEntry" Property="Opacity" Value="1" />
-                              <Setter TargetName="LegendEntry" Property="BorderThickness" Value="1" />
-                              <Setter TargetName="LegendEntry" Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
                             </DataTrigger>
                             <MultiDataTrigger>
                               <MultiDataTrigger.Conditions>

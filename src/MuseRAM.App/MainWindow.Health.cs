@@ -393,6 +393,14 @@ public partial class MainWindow
             SetHealthTrendFocus(index < 0 || HealthTrend.FocusIndex == index ? -1 : index);
     }
 
+    /// <summary>Hovering a legend entry previews its line (fill and weight) while every line is shown.</summary>
+    private void HealthTrendLegend_OnMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: int index }) HealthTrend.PreviewIndex = index;
+    }
+
+    private void HealthTrendLegend_OnMouseLeave(object sender, System.Windows.Input.MouseEventArgs e) => HealthTrend.PreviewIndex = -1;
+
     /// <summary>Clicking the chart itself returns to every line.</summary>
     private void HealthTrend_OnMouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {

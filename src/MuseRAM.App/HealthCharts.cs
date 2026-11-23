@@ -503,7 +503,11 @@ public sealed class HealthTrendChart : HoverChart
         new FrameworkPropertyMetadata(Array.Empty<HealthChartSeries>(), FrameworkPropertyMetadataOptions.AffectsRender, OnSeriesChanged));
     public static readonly DependencyProperty FocusIndexProperty = DependencyProperty.Register(
         nameof(FocusIndex), typeof(int), typeof(HealthTrendChart),
-        new FrameworkPropertyMetadata(0, FrameworkPropertyMetadataOptions.AffectsRender, (owner, _) => ((HealthTrendChart)owner).RefreshHover()));
+        new FrameworkPropertyMetadata(0, FrameworkPropertyMetadataOptions.AffectsRender, OnFocusChanged));
+    /// <summary>A series to preview while every line is shown (a hovered legend entry); -1 for none.</summary>
+    public static readonly DependencyProperty PreviewIndexProperty = DependencyProperty.Register(
+        nameof(PreviewIndex), typeof(int), typeof(HealthTrendChart),
+        new FrameworkPropertyMetadata(-1, (owner, _) => ((HealthTrendChart)owner).UpdatePreview()));
     public static readonly DependencyProperty BaselineBrushProperty = RegisterBrush<HealthTrendChart>(nameof(BaselineBrush));
     public static readonly DependencyProperty LabelBrushProperty = RegisterBrush<HealthTrendChart>(nameof(LabelBrush));
     public static readonly DependencyProperty CursorBrushProperty = RegisterBrush<HealthTrendChart>(nameof(CursorBrush));
@@ -526,6 +530,15 @@ public sealed class HealthTrendChart : HoverChart
         "CursorPosition", typeof(double), typeof(HealthTrendChart),
         new FrameworkPropertyMetadata(-1d, FrameworkPropertyMetadataOptions.AffectsRender));
     private bool _cursorShown;
+    // Preview while every line is shown: the series under the pointer or a hovered legend entry
+    // gets its fill and a heavier line; PreviewLevel eases it in and out.
+    private static readonly DependencyProperty PreviewLevelProperty = DependencyProperty.Register(
+        "PreviewLevel", typeof(double), typeof(HealthTrendChart),
+        new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender));
+    private int _pointerPreview = -1;
+    private int _shownPreview = -1;
+    // The scale and plot of the last frame, to find the line under the pointer.
+    private double _lastMax = 1;
     // Hour indexes that have a reading in any series. The x axis runs over these only, so the
     // time MuseRAM was not running (PC off, app closed) is skipped instead of drawn as a gap.
     private int[] _slots = Array.Empty<int>();
@@ -534,6 +547,45 @@ public sealed class HealthTrendChart : HoverChart
     public IReadOnlyList<HealthChartSeries> Series { get => (IReadOnlyList<HealthChartSeries>)GetValue(SeriesProperty); set => SetValue(SeriesProperty, value); }
     /// <summary>The highlighted series, the others drawn faint; -1 shows every line alike.</summary>
     public int FocusIndex { get => (int)GetValue(FocusIndexProperty); set => SetValue(FocusIndexProperty, value); }
+    public int PreviewIndex { get => (int)GetValue(PreviewIndexProperty); set => SetValue(PreviewIndexProperty, value); }
+
+    private static void OnFocusChanged(DependencyObject owner, DependencyPropertyChangedEventArgs e)
+    {
+        var chart = (HealthTrendChart)owner;
+        chart._pointerPreview = -1;
+        // The new view rises from the baseline, as the lines do when the chart is first shown.
+        chart.Rise();
+        chart.UpdatePreview();
+        chart.RefreshHover();
+    }
+
+    /// <summary>The series previewed now: a hovered legend entry first, else the line under the pointer; only while every line is shown.</summary>
+    private int EffectivePreview => Focus >= 0 ? -1 : PreviewIndex >= 0 && PreviewIndex < Series.Count ? PreviewIndex : _pointerPreview;
+
+    private void UpdatePreview()
+    {
+        var target = EffectivePreview;
+        if (target >= 0 && target == _shownPreview && (double)GetValue(PreviewLevelProperty) > 0.99) return;
+        var animate = MotionPolicy.Current.IsEnabled && IsLoaded && IsVisible;
+        if (target >= 0)
+        {
+            // Switching straight from one line to another restarts part-way, so it stays quick.
+            var from = target == _shownPreview ? (double)GetValue(PreviewLevelProperty) : Math.Min(0.35, (double)GetValue(PreviewLevelProperty));
+            _shownPreview = target;
+            if (!animate) { BeginAnimation(PreviewLevelProperty, null); SetValue(PreviewLevelProperty, 1d); return; }
+            BeginAnimation(PreviewLevelProperty, new DoubleAnimation(from, 1, TimeSpan.FromMilliseconds(180))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+            return;
+        }
+        // Fade the last preview out, keeping its index until it is gone.
+        if (!animate || _shownPreview < 0) { BeginAnimation(PreviewLevelProperty, null); SetValue(PreviewLevelProperty, 0d); return; }
+        BeginAnimation(PreviewLevelProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(200))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        }, HandoffBehavior.SnapshotAndReplace);
+    }
     public Brush BaselineBrush { get => (Brush)GetValue(BaselineBrushProperty); set => SetValue(BaselineBrushProperty, value); }
     public Brush LabelBrush { get => (Brush)GetValue(LabelBrushProperty); set => SetValue(LabelBrushProperty, value); }
     public Brush CursorBrush { get => (Brush)GetValue(CursorBrushProperty); set => SetValue(CursorBrushProperty, value); }
@@ -549,19 +601,30 @@ public sealed class HealthTrendChart : HoverChart
     {
         var chart = (HealthTrendChart)owner;
         chart.RebuildSlots();
-        if (MotionPolicy.Current.IsEnabled && chart.IsLoaded && chart.IsVisible)
+        // New data starts with no preview carried over.
+        chart._pointerPreview = -1;
+        chart._shownPreview = -1;
+        chart.BeginAnimation(PreviewLevelProperty, null);
+        chart.SetValue(PreviewLevelProperty, 0d);
+        chart.Rise();
+        chart.RefreshHover();
+    }
+
+    /// <summary>Lines, fills and markers grow from the baseline (instant when motion is off).</summary>
+    private void Rise()
+    {
+        if (MotionPolicy.Current.IsEnabled && IsLoaded && IsVisible)
         {
-            chart.BeginAnimation(ProgressProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(560))
+            BeginAnimation(ProgressProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(560))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
             });
         }
         else
         {
-            chart.BeginAnimation(ProgressProperty, null);
-            chart.SetValue(ProgressProperty, 1d);
+            BeginAnimation(ProgressProperty, null);
+            SetValue(ProgressProperty, 1d);
         }
-        chart.RefreshHover();
     }
 
     protected override void OnHoverChanged()
@@ -664,13 +727,8 @@ public sealed class HealthTrendChart : HoverChart
         // With a focus the scale follows the focused series so it fills the chart, as the one line
         // a reader is looking at; larger context lines leave through the top (the card gives
         // their values). Without one the scale fits every line.
-        var max = (focus >= 0 ? new[] { Series[focus] } : Series)
-            .SelectMany(series => series.Values)
-            .Where(value => value.HasValue)
-            .Select(value => value!.Value)
-            .DefaultIfEmpty(0)
-            .Max();
-        max = Math.Max(max * 1.12, 1);
+        var max = ScaleFor(focus);
+        _lastMax = max;
         var progress = (double)GetValue(ProgressProperty);
         double Y(double value) => plot.Bottom - plot.Height * value / max * progress;
 
@@ -695,38 +753,69 @@ public sealed class HealthTrendChart : HoverChart
             context.DrawLine(new Pen(CursorBrush, 1), new Point(x, plot.Top - 6), new Point(x, plot.Bottom));
         }
 
-        if (focus < 0)
+        // Each line's look, plus the preview while every line is shown.
+        var preview = _shownPreview >= 0 && _shownPreview < Series.Count ? _shownPreview : -1;
+        var previewLevel = focus < 0 ? (double)GetValue(PreviewLevelProperty) : 0;
+        var looks = new (double Opacity, double Thickness, double Fill)[Series.Count];
+        for (var series = 0; series < Series.Count; series++)
         {
-            // Every line alike, the first (largest) on top.
-            for (var series = Series.Count - 1; series >= 0; series--)
+            var look = Look(series, focus);
+            if (preview >= 0 && previewLevel > 0)
             {
-                foreach (var run in Runs(series)) DrawLine(context, Points(series, run, plot, Y), Series[series].Brush, 1.8, fill: false, plot);
+                if (series == preview)
+                {
+                    look.Thickness += 0.6 * previewLevel;
+                    look.Fill = Math.Max(look.Fill, 0.85 * previewLevel);
+                }
+                else
+                {
+                    look.Opacity *= 1 - 0.45 * previewLevel;
+                }
             }
-            if (cursorVisible) DrawCursorDots(context, plot, Y, CursorX(), cursor, focus);
-            DrawHourLabels(context, plot, resumptions, -1, null);
-            return;
+            looks[series] = look;
         }
-        var focusBrush = Series[focus].Brush;
 
-        // Context lines first, faint and clipped to the plot; those above the focused line's
-        // scale fade out over the top edge instead of ending in a hard cut.
-        context.PushClip(new RectangleGeometry(new Rect(plot.Left - 4, plot.Top, plot.Width + 8, plot.Height + 2)));
+        // Stronger fills go last, on top; among equal ones the larger series sit behind, so a small
+        // series is not buried under a large fill. Lines that leave the scale fade out over the top
+        // edge instead of ending in a hard cut.
         var edge = new LinearGradientBrush(Colors.Transparent, Colors.Black, new Point(0, plot.Top), new Point(0, plot.Top + 28))
         {
             MappingMode = BrushMappingMode.Absolute
         };
         edge.Freeze();
-        context.PushOpacityMask(edge);
-        for (var series = Series.Count - 1; series >= 0; series--)
+        var top = new RectangleGeometry(new Rect(plot.Left - 4, plot.Top, plot.Width + 8, plot.Height + 2));
+        top.Freeze();
+        foreach (var series in Enumerable.Range(0, Series.Count).OrderBy(index => looks[index].Fill).ThenByDescending(SeriesMax))
         {
-            if (series == focus) continue;
-            context.PushOpacity(0.38);
-            foreach (var run in Runs(series)) DrawLine(context, Points(series, run, plot, Y), Series[series].Brush, 1.5, fill: false, plot);
+            var look = looks[series];
+            if (look.Opacity <= 0.01) continue;
+            var leaves = SeriesMax(series) > max * 0.95;
+            if (leaves)
+            {
+                context.PushClip(top);
+                context.PushOpacityMask(edge);
+            }
+            context.PushOpacity(look.Opacity);
+            foreach (var run in Runs(series)) DrawLine(context, Points(series, run, plot, Y), Series[series].Brush, look.Thickness, look.Fill, plot);
             context.Pop();
+            if (leaves)
+            {
+                context.Pop();
+                context.Pop();
+            }
         }
-        context.Pop();
-        context.Pop();
-        foreach (var run in Runs(focus)) DrawLine(context, Points(focus, run, plot, Y), focusBrush, 2.2, fill: true, plot);
+
+        if (focus < 0)
+        {
+            if (cursorVisible) DrawCursorDots(context, plot, Y, CursorX(), cursor, preview >= 0 && previewLevel > 0.5 ? preview : -1);
+            DrawHourLabels(context, plot, resumptions, -1, null);
+            return;
+        }
+        var focusBrush = Series[focus].Brush;
+        var peakLabel = Rect.Empty;
+        // Peak and change labels appear as the lines finish rising.
+        var markers = Math.Clamp((progress - 0.6) / 0.4, 0, 1);
+        context.PushOpacity(markers);
 
         // Peak marker with a soft glow and its value above.
         var peakIndex = -1;
@@ -755,7 +844,9 @@ public sealed class HealthTrendChart : HoverChart
             context.DrawEllipse(focusBrush, new Pen(SurfaceBrush, 2), point, 4.5, 4.5);
             var label = HealthChartText.Format(this, this, string.Format(CultureInfo.CurrentCulture, PeakFormat, DisplayFormat.Bytes((long)peak)), focusBrush, 12, semiBold: true);
             var labelX = Math.Clamp(point.X - label.Width / 2, plot.Left, plot.Right + EndPad - SidePad - label.Width);
-            context.DrawText(label, new Point(labelX, Math.Max(0, point.Y - 16 - label.Height)));
+            var labelY = Math.Max(0, point.Y - 16 - label.Height);
+            context.DrawText(label, new Point(labelX, labelY));
+            peakLabel = new Rect(labelX, labelY, label.Width, label.Height);
         }
 
         // Latest reading: a dot and the change since the first reading in the range.
@@ -768,12 +859,60 @@ public sealed class HealthTrendChart : HoverChart
                 var brush = percent >= 5 ? UpBrush : percent <= -5 ? DownBrush : LabelBrush;
                 var text = HealthChartText.Format(this, this, (percent > 0 ? "+" : string.Empty) + percent.ToString("0", CultureInfo.InvariantCulture) + "%", brush, 12, semiBold: true);
                 var textX = Math.Clamp(point.X - text.Width / 2, plot.Left, ActualWidth - text.Width);
-                context.DrawText(text, new Point(textX, Math.Max(0, point.Y - 10 - text.Height)));
+                var textY = Math.Max(0, point.Y - 10 - text.Height);
+                // When the peak is next to the end, the two labels would collide: go below the dot.
+                if (peakLabel.IntersectsWith(new Rect(textX - 4, textY, text.Width + 8, text.Height)))
+                    textY = Math.Min(plot.Bottom - text.Height, point.Y + 8);
+                context.DrawText(text, new Point(textX, textY));
             }
         }
+        context.Pop();
 
         if (cursorVisible) DrawCursorDots(context, plot, Y, CursorX(), cursor, focus);
-        DrawHourLabels(context, plot, resumptions, peakIndex != lastIndex ? peakIndex : -1, focusBrush);
+        DrawHourLabels(context, plot, resumptions, peakIndex != lastIndex ? peakIndex : -1, markers > 0.5 ? focusBrush : null);
+    }
+
+    /// <summary>Fill strength of every line while all are shown: a soft fade, lighter than a focused line's.</summary>
+    private const double AllLinesFill = 0.4;
+
+    /// <summary>A line's look when <paramref name="target"/> is in focus (-1: every line alike).</summary>
+    private static (double Opacity, double Thickness, double Fill) Look(int series, int target) =>
+        target < 0 ? (1, 1.8, AllLinesFill) : series == target ? (1, 2.2, 1) : (0.38, 1.5, 0);
+
+    private double SeriesMax(int series) =>
+        Series[series].Values.Where(value => value.HasValue).Select(value => value!.Value).DefaultIfEmpty(0).Max();
+
+    /// <summary>The top of the scale with <paramref name="target"/> in focus: its own peak, or every line's.</summary>
+    private double ScaleFor(int target) =>
+        Math.Max(1, (target >= 0 ? SeriesMax(target) : Enumerable.Range(0, Series.Count).Select(SeriesMax).DefaultIfEmpty(0).Max()) * 1.12);
+
+    protected override void OnMouseLeave(System.Windows.Input.MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_pointerPreview < 0) return;
+        _pointerPreview = -1;
+        UpdatePreview();
+    }
+
+    /// <summary>While every line is shown, previews the line within reach of the pointer at this hour.</summary>
+    private void UpdatePointerPreview(int slot, Point position)
+    {
+        var nearest = -1;
+        if (Focus < 0)
+        {
+            var plot = Plot;
+            var progress = (double)GetValue(ProgressProperty);
+            var best = 14d;
+            for (var series = 0; series < Series.Count; series++)
+            {
+                if (ValueAt(series, slot) is not { } value) continue;
+                var distance = Math.Abs(plot.Bottom - plot.Height * value / _lastMax * progress - position.Y);
+                if (distance < best) { best = distance; nearest = series; }
+            }
+        }
+        if (nearest == _pointerPreview) return;
+        _pointerPreview = nearest;
+        UpdatePreview();
     }
 
     /// <summary>Hover dots on every line at the cursor (not on lines above the plot).</summary>
@@ -811,7 +950,7 @@ public sealed class HealthTrendChart : HoverChart
             Label(HourText(SlotHour(slot)), LabelBrush, false, (X(slot - 1, plot) + X(slot, plot)) / 2);
     }
 
-    private void DrawLine(DrawingContext context, Point[] points, Brush brush, double thickness, bool fill, Rect plot)
+    private void DrawLine(DrawingContext context, Point[] points, Brush brush, double thickness, double fill, Rect plot)
     {
         if (points.Length == 0) return;
         if (points.Length == 1)
@@ -819,13 +958,14 @@ public sealed class HealthTrendChart : HoverChart
             context.DrawEllipse(brush, null, points[0], thickness + 0.8, thickness + 0.8);
             return;
         }
-        if (fill)
+        if (fill > 0.01)
         {
+            // fill (0..1) scales the fade, so it can ease in and out.
             var color = brush is SolidColorBrush solid ? solid.Color : Colors.SteelBlue;
             var (top, bottom) = FadeAlpha(color, SurfaceBrush is SolidColorBrush surface ? surface.Color : Colors.Black);
             var fade = new LinearGradientBrush(
-                Color.FromArgb(top, color.R, color.G, color.B),
-                Color.FromArgb(bottom, color.R, color.G, color.B),
+                Color.FromArgb((byte)Math.Round(top * Math.Min(1, fill)), color.R, color.G, color.B),
+                Color.FromArgb((byte)Math.Round(bottom * Math.Min(1, fill)), color.R, color.G, color.B),
                 90);
             fade.Freeze();
             var area = new StreamGeometry();
@@ -894,6 +1034,9 @@ public sealed class HealthTrendChart : HoverChart
         index = Math.Clamp(index, 0, SlotCount - 1);
         var title = string.Format(CultureInfo.CurrentCulture, TitleFormat, SlotHour(index).LocalDateTime);
         var focus = Focus;
+        // While every line is shown, the line under the pointer is previewed and emphasised.
+        UpdatePointerPreview(index, position);
+        var emphasised = focus >= 0 ? focus : EffectivePreview;
         // Largest first; the focused line is emphasised, and what a value is made of follows its row.
         var hour = _slots[index];
         var rows = new List<ChartTooltipRow>();
@@ -901,7 +1044,7 @@ public sealed class HealthTrendChart : HoverChart
                      .Where(series => ValueAt(series, index).HasValue)
                      .OrderByDescending(series => ValueAt(series, index)))
         {
-            rows.Add(new ChartTooltipRow(Series[series].Brush, Series[series].Name, DisplayFormat.Bytes((long)ValueAt(series, index)!.Value), series == focus));
+            rows.Add(new ChartTooltipRow(Series[series].Brush, Series[series].Name, DisplayFormat.Bytes((long)ValueAt(series, index)!.Value), series == emphasised));
             if (hour < Series[series].Details.Count && Series[series].Details[hour] is { } details)
                 rows.AddRange(details.Select(detail => new ChartTooltipRow(Brushes.Transparent, detail.Label, detail.Value) { Nested = true }));
         }
