@@ -1481,21 +1481,45 @@
                       <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                       <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                          <!-- Click a series to bring it into focus; the others fade. -->
-                          <Border Background="Transparent" Cursor="Hand" Padding="0,2,16,4" Tag="{Binding Index}" MouseLeftButtonUp="HealthTrendLegend_OnMouseLeftButtonUp">
-                            <Border.Style>
-                              <Style TargetType="Border">
-                                <Setter Property="Opacity" Value="1" />
-                                <Style.Triggers>
-                                  <DataTrigger Binding="{Binding IsFocused}" Value="False"><Setter Property="Opacity" Value="0.5" /></DataTrigger>
-                                </Style.Triggers>
-                              </Style>
-                            </Border.Style>
+                          <!-- Click a series to bring it into focus; the others fade. The first entry,
+                               "All", is a pill that is filled while every line is shown and returns
+                               to that view when clicked. -->
+                          <Border x:Name="LegendEntry" Background="Transparent" Cursor="Hand" Padding="0,2,16,4" Margin="0,0,0,4" CornerRadius="6"
+                                  Tag="{Binding Index}" MouseLeftButtonUp="HealthTrendLegend_OnMouseLeftButtonUp">
                             <StackPanel Orientation="Horizontal">
-                              <Border Width="10" Height="10" CornerRadius="3" Background="{Binding Brush}" VerticalAlignment="Center" />
-                              <TextBlock Text="{Binding Name}" Style="{StaticResource CaptionStyle}" FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center" MaxWidth="180" TextTrimming="CharacterEllipsis" />
+                              <Border x:Name="LegendSwatch" Width="10" Height="10" CornerRadius="3" Background="{Binding Brush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                              <TextBlock x:Name="LegendName" Text="{Binding Name}" Style="{StaticResource CaptionStyle}" FontSize="12" VerticalAlignment="Center" MaxWidth="180" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
                           </Border>
+                          <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsFocused}" Value="False">
+                              <Setter TargetName="LegendEntry" Property="Opacity" Value="0.5" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsAll}" Value="True">
+                              <Setter TargetName="LegendSwatch" Property="Visibility" Value="Collapsed" />
+                              <Setter TargetName="LegendEntry" Property="Padding" Value="10,2,10,3" />
+                              <Setter TargetName="LegendEntry" Property="Margin" Value="0,0,12,4" />
+                              <Setter TargetName="LegendEntry" Property="Opacity" Value="1" />
+                              <Setter TargetName="LegendEntry" Property="BorderThickness" Value="1" />
+                              <Setter TargetName="LegendEntry" Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+                            </DataTrigger>
+                            <MultiDataTrigger>
+                              <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding IsAll}" Value="True" />
+                                <Condition Binding="{Binding IsFocused}" Value="True" />
+                              </MultiDataTrigger.Conditions>
+                              <Setter TargetName="LegendEntry" Property="Background" Value="{DynamicResource SecondaryHoverBrush}" />
+                              <Setter TargetName="LegendName" Property="Foreground" Value="{DynamicResource TextBrush}" />
+                              <Setter TargetName="LegendName" Property="FontWeight" Value="SemiBold" />
+                            </MultiDataTrigger>
+                            <MultiDataTrigger>
+                              <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding IsAll}" Value="True" />
+                                <Condition Binding="{Binding IsMouseOver, ElementName=LegendEntry}" Value="True" />
+                              </MultiDataTrigger.Conditions>
+                              <Setter TargetName="LegendEntry" Property="Background" Value="{DynamicResource SecondaryHoverBrush}" />
+                            </MultiDataTrigger>
+                          </DataTemplate.Triggers>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>

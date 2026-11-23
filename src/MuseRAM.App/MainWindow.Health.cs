@@ -22,7 +22,11 @@ public sealed record HealthAnomalyRow(
 }
 
 /// <summary>One legend entry under a chart.</summary>
-public sealed record HealthLegendItem(string Name, System.Windows.Media.Brush Brush, int Index = 0, bool IsFocused = true);
+public sealed record HealthLegendItem(string Name, System.Windows.Media.Brush Brush, int Index = 0, bool IsFocused = true)
+{
+    /// <summary>The trend legend's leading "All" entry (Index -1): shows every line.</summary>
+    public bool IsAll { get; init; }
+}
 
 public sealed record HealthTopRow(
     string Key,
@@ -359,7 +363,11 @@ public partial class MainWindow
         if (focus >= series.Count) focus = -1;
         _healthTrendFocusName = focus >= 0 ? series[focus].Name : null;
         HealthTrend.FocusIndex = focus;
-        HealthTrendLegend.ItemsSource = series.Select((entry, index) => new HealthLegendItem(entry.Name, entry.Brush, index, focus < 0 || index == focus)).ToArray();
+        // "All" leads the legend, filled while every line is shown, so the way back stays visible.
+        HealthTrendLegend.ItemsSource = series
+            .Select((entry, index) => new HealthLegendItem(entry.Name, entry.Brush, index, focus < 0 || index == focus))
+            .Prepend(new HealthLegendItem(T("HealthTrendAll"), System.Windows.Media.Brushes.Transparent, -1, focus < 0) { IsAll = true })
+            .ToArray();
         if (focus >= 0)
         {
             var (_, last, _) = HealthTrendChart.Change(series[focus].Values);
@@ -376,11 +384,13 @@ public partial class MainWindow
             : DisplayFormat.Bytes((long)series.Sum(entry => latest < entry.Values.Count ? entry.Values[latest] ?? 0 : 0));
     }
 
-    /// <summary>Clicking a legend entry focuses it; clicking the focused one again shows every line.</summary>
+    /// <summary>
+    /// Clicking a legend entry focuses it; "All" (index -1), or the focused entry again, shows every line.
+    /// </summary>
     private void HealthTrendLegend_OnMouseLeftButtonUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         if (sender is FrameworkElement { Tag: int index })
-            SetHealthTrendFocus(HealthTrend.FocusIndex == index ? -1 : index);
+            SetHealthTrendFocus(index < 0 || HealthTrend.FocusIndex == index ? -1 : index);
     }
 
     /// <summary>Clicking the chart itself returns to every line.</summary>
