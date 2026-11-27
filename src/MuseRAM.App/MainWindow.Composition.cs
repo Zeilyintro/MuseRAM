@@ -232,12 +232,16 @@ public partial class MainWindow
     {
         var tags = new List<HealthTag>();
         if (!report.HasData) return tags;
-        if (report.MinutesAbove85PerDay >= 60) tags.Add(new HealthTag(T("HealthTagFrequentHighLoad"), "Warning", T("HealthTagFrequentHighLoadHelp")));
+        // Only a near-full commit is a warning: it can make programs fail whatever the usage.
+        // High load and per-program observations depend on how the machine is used, so they are neutral.
+        if (report.MinutesAbove85PerDay >= 60) tags.Add(new HealthTag(T("HealthTagFrequentHighLoad"), "Neutral", T("HealthTagFrequentHighLoadHelp")));
         if (report.PeakCommitPercent >= 85) tags.Add(new HealthTag(T("HealthTagCommitTight"), "Warning", T("HealthTagCommitTightHelp")));
-        if (weekly.Anomalies.Any(anomaly => anomaly.Kind is HealthAnomalyKind.GrowingMemory or HealthAnomalyKind.GrowingHandles))
-            tags.Add(new HealthTag(T("HealthTagLeak"), "Warning", T("HealthTagLeakHelp")));
-        if (weekly.Anomalies.Any(anomaly => anomaly.Kind == HealthAnomalyKind.BusyInBackground))
-            tags.Add(new HealthTag(T("HealthTagBackgroundBusy"), "Warning", T("HealthTagBackgroundBusyHelp")));
+        var acknowledged = _settings.HealthAcknowledgedIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var open = weekly.Anomalies.Where(anomaly => !acknowledged.Contains(AnomalyId(anomaly))).ToArray();
+        if (open.Any(anomaly => anomaly.Kind is HealthAnomalyKind.GrowingMemory or HealthAnomalyKind.GrowingHandles))
+            tags.Add(new HealthTag(T("HealthTagLeak"), "Neutral", T("HealthTagLeakHelp")));
+        if (open.Any(anomaly => anomaly.Kind == HealthAnomalyKind.BusyInBackground))
+            tags.Add(new HealthTag(T("HealthTagBackgroundBusy"), "Neutral", T("HealthTagBackgroundBusyHelp")));
         if (report.AverageLoadPercent < 60 && report.MinutesAbove85PerDay < 10)
             tags.Add(new HealthTag(T("HealthTagPlenty"), "Good", T("HealthTagPlentyHelp")));
         if (_currentComposition is { HasLists: true } composition && composition.Total > 0)

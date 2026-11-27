@@ -10,15 +10,25 @@ using Clipboard = System.Windows.Clipboard;
 
 namespace MuseRAM.App;
 
+/// <summary>
+/// One entry of the health observations. <paramref name="Note"/> states the recording rule (or,
+/// for a machine-level risk, what can be done). Observations only state facts: whether they
+/// matter depends on how the machine is used, so the user can mark them as normal (<see cref="Id"/>).
+/// <see cref="SeenId"/> also carries when the episode began, so a new episode counts as new.
+/// </summary>
 public sealed record HealthAnomalyRow(
+    string Id,
+    string SeenId,
+    bool IsRisk,
     string Name,
     string KindLabel,
     string Evidence,
-    string Advice,
+    string Note,
     IReadOnlyList<double> Series,
     string SeriesHelp)
 {
     public bool HasSeries => Series.Count > 1;
+    public bool CanAcknowledge => !IsRisk;
 }
 
 /// <summary>One legend entry under a chart.</summary>
@@ -80,6 +90,7 @@ public partial class MainWindow
             _healthReport = null;
         };
         HealthTopBars.ItemActivated += (_, index) => ToggleHealthDetail(index);
+        HealthTopBars.HoveredItemChanged += (_, index) => PreviewTopAppInTrend(index);
     }
 
     /// <summary>Called after each process capture, with the families it produced.</summary>
@@ -152,8 +163,72 @@ public partial class MainWindow
         var now = DateTimeOffset.Now;
         var live = _healthAccumulator.Snapshot();
         var report = await Task.Run(() => HealthReportBuilder.Build(LoadHealthHours(now, live), now, 168));
-        ApplyHealthBadge(report.Anomalies.Count + _currentProtectionSuggestions.Count +
-                         (RetainedShare() is { } share && HealthReportBuilder.SuggestsMoreMemory(report, share) ? 1 : 0));
+        ApplyHealthBadge(HealthBadgeCount(CreateObservationRows(report, report)));
+    }
+
+    /// <summary>
+    /// The sidebar dot: machine-level risks, plus observations not marked as normal and not yet
+    /// seen on the health page. Looking at the page clears the rest (it used to count every
+    /// finding of the past week, so it never went out).
+    /// </summary>
+    private int HealthBadgeCount(IReadOnlyList<HealthAnomalyRow> rows)
+    {
+        var seen = _settings.HealthSeenIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return rows.Count(row => row.IsRisk || !seen.Contains(row.SeenId));
+    }
+
+    /// <summary>Every row of the observations card, without those the user marked as normal.</summary>
+    private IReadOnlyList<HealthAnomalyRow> CreateObservationRows(HealthReport report, HealthReport weekly)
+    {
+        var names = HealthPageNames(report);
+        var acknowledged = _settings.HealthAcknowledgedIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return CreateShortageRows(weekly, RetainedShare())
+            .Concat(report.Anomalies.Select(anomaly => CreateHealthAnomalyRow(
+                anomaly with { Name = names.TryGetValue(anomaly.Key, out var name) ? name : anomaly.Name })))
+            .Concat(CreateReboundAnomalyRows())
+            .Where(row => row.IsRisk || !acknowledged.Contains(row.Id))
+            .ToArray();
+    }
+
+    private int AcknowledgedObservationCount(HealthReport report)
+    {
+        var acknowledged = _settings.HealthAcknowledgedIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return report.Anomalies.Select(AnomalyId)
+            .Concat(_currentProtectionSuggestions.Select(suggestion => ReboundId(suggestion.FamilyKey)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Count(acknowledged.Contains);
+    }
+
+    private static string AnomalyId(HealthAnomaly anomaly) => $"{anomaly.Kind}|{anomaly.Key}";
+    private static string ReboundId(string familyKey) => $"Rebound|{familyKey}";
+
+    /// <summary>Remembers what the page has shown, so only later findings light the sidebar dot.</summary>
+    private void MarkHealthRowsSeen(IReadOnlyList<HealthAnomalyRow> rows)
+    {
+        var current = rows.Where(row => !row.IsRisk).Select(row => row.SeenId).ToArray();
+        if (current.All(id => _settings.HealthSeenIds.Contains(id, StringComparer.OrdinalIgnoreCase))) return;
+        TryUpdateSettings(settings => settings.HealthSeenIds = settings.HealthSeenIds
+            .Concat(current)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .TakeLast(512)
+            .ToList());
+    }
+
+    private void HealthAcknowledge_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { Tag: string id } || string.IsNullOrWhiteSpace(id)) return;
+        if (!TryUpdateSettings(settings =>
+            {
+                if (!settings.HealthAcknowledgedIds.Contains(id, StringComparer.OrdinalIgnoreCase))
+                    settings.HealthAcknowledgedIds.Add(id);
+            })) return;
+        RefreshHealthReport();
+    }
+
+    private void HealthRestoreAcknowledged_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (!TryUpdateSettings(settings => settings.HealthAcknowledgedIds.Clear())) return;
+        RefreshHealthReport();
     }
 
     private void ApplyHealthBadge(int count)
@@ -205,8 +280,10 @@ public partial class MainWindow
         _healthHours = hours;
         _healthReport = report;
         RenderHealthReport(report, weekly);
-        ApplyHealthBadge(weekly.Anomalies.Count + _currentProtectionSuggestions.Count +
-                         (RetainedShare() is { } share && HealthReportBuilder.SuggestsMoreMemory(weekly, share) ? 1 : 0));
+        // The dot counts the past week; the page lists the selected range.
+        var weeklyRows = CreateObservationRows(weekly, weekly);
+        MarkHealthRowsSeen(weeklyRows);
+        ApplyHealthBadge(HealthBadgeCount(weeklyRows));
     }
 
     private void RenderHealthReport(HealthReport report, HealthReport weekly)
@@ -243,15 +320,15 @@ public partial class MainWindow
         var retained = RetainedShare();
         var names = HealthPageNames(report);
         string Name(string key, string fallback) => names.TryGetValue(key, out var name) ? name : fallback;
-        var anomalies = CreateShortageRows(weekly, retained)
-            .Concat(report.Anomalies.Select(anomaly => CreateHealthAnomalyRow(anomaly with { Name = Name(anomaly.Key, anomaly.Name) })))
-            .Concat(CreateReboundAnomalyRows())
-            .ToArray();
+        var anomalies = CreateObservationRows(report, weekly);
         HealthAnomalyList.ItemsSource = anomalies;
-        HealthAnomalyEmpty.Text = anomalies.Length > 0
+        HealthAnomalyEmpty.Text = anomalies.Count > 0
             ? string.Empty
             : T(weekly.CoveredHours >= 24 ? "HealthAnomalyNone" : "HealthAnomalyNoneYet");
-        HealthAnomalyEmpty.Visibility = anomalies.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
+        HealthAnomalyEmpty.Visibility = anomalies.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        var acknowledgedCount = AcknowledgedObservationCount(report);
+        HealthAcknowledgedText.Text = TF("HealthAcknowledgedFormat", acknowledgedCount);
+        HealthAcknowledgedPanel.Visibility = acknowledgedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         HealthHeat.Days = report.Heat
             .Select(day => day with
@@ -310,7 +387,13 @@ public partial class MainWindow
     }
 
     private static readonly string[] HealthSeriesBrushKeys =
-        { "ChartSeries1Brush", "ChartSeries2Brush", "ChartSeries3Brush", "ChartSeries4Brush", "ChartSeries5Brush" };
+    {
+        "ChartSeries1Brush", "ChartSeries2Brush", "ChartSeries3Brush", "ChartSeries4Brush",
+        "ChartSeries5Brush", "ChartSeries6Brush", "ChartSeries7Brush"
+    };
+
+    // Trend series index by program key, for previewing a line from the ranked list.
+    private Dictionary<string, int> _healthTrendIndexByKey = new(StringComparer.OrdinalIgnoreCase);
 
     private System.Windows.Media.Brush HealthBrush(string key) =>
         TryFindResource(key) as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Gray;
@@ -338,9 +421,15 @@ public partial class MainWindow
                 HealthBrush(entry.IsOther ? "ChartOtherBrush" : HealthSeriesBrushKeys[Math.Min(index, HealthSeriesBrushKeys.Length - 1)]),
                 entry.Values)
             {
-                Details = entry.Breakdown.Select(Details).ToArray()
+                Details = entry.Breakdown.Select(Details).ToArray(),
+                IsOther = entry.IsOther
             })
             .ToArray();
+        _healthTrendIndexByKey = report.Trend.Series
+            .Select((entry, index) => (entry, index))
+            .Where(pair => !pair.entry.IsOther)
+            .GroupBy(pair => pair.entry.Key, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.First().index, StringComparer.OrdinalIgnoreCase);
         HealthTrend.Hours = report.Trend.Hours;
         HealthTrend.Series = series;
         // No focus until a legend entry is clicked: every line is shown alike.
@@ -510,6 +599,19 @@ public partial class MainWindow
         var wasHidden = HealthDetailPanel.Visibility != Visibility.Visible;
         HealthDetailPanel.Visibility = Visibility.Visible;
         if (reveal && wasHidden && IsLoaded) Reveal.Show(HealthDetailPanel, rise: 6);
+        // Opened by a click: bring it into view instead of leaving it below the fold.
+        if (reveal && IsLoaded)
+            _ = Dispatcher.BeginInvoke(() => HealthDetailPanel.BringIntoView(), DispatcherPriority.Loaded);
+    }
+
+    /// <summary>Hovering a ranked row previews that program's line in the trend chart, when it has one.</summary>
+    private void PreviewTopAppInTrend(int index)
+    {
+        if (HealthTrend.FocusIndex >= 0) return;
+        HealthTrend.PreviewIndex = _healthReport is { } report && index >= 0 && index < report.TopApps.Count &&
+                                   _healthTrendIndexByKey.TryGetValue(report.TopApps[index].Key, out var series)
+            ? series
+            : -1;
     }
 
     /// <summary>
@@ -521,6 +623,9 @@ public partial class MainWindow
         // Without learning samples the retention rate is unknown, so no conclusion is drawn.
         if (retained is not { } share || !HealthReportBuilder.SuggestsMoreMemory(weekly, share)) yield break;
         yield return new HealthAnomalyRow(
+            "Shortage",
+            "Shortage",
+            true,
             T("HealthWholeSystem"),
             T("HealthKindShortage"),
             TF("HealthEvidenceShortageFormat", FormatHealthDuration(weekly.MinutesAbove85PerDay), weekly.PeakCommitPercent, (retained ?? 0) * 100),
@@ -529,41 +634,54 @@ public partial class MainWindow
             string.Empty);
     }
 
-    private HealthAnomalyRow CreateHealthAnomalyRow(HealthAnomaly anomaly) => anomaly.Kind switch
+    private HealthAnomalyRow CreateHealthAnomalyRow(HealthAnomaly anomaly)
+    {
+        var id = AnomalyId(anomaly);
+        var seenId = $"{id}|{anomaly.From.ToUniversalTime():yyyyMMddHH}";
+        return anomaly.Kind switch
     {
         HealthAnomalyKind.GrowingMemory => new HealthAnomalyRow(
+            id, seenId, false,
             anomaly.Name,
             T("HealthKindGrowingMemory"),
             TF("HealthEvidenceGrowingFormat", anomaly.From.LocalDateTime, anomaly.Hours,
                 DisplayFormat.Bytes(anomaly.StartValue), DisplayFormat.Bytes(anomaly.EndValue)),
-            T("HealthAdviceGrowing"),
+            TF("HealthRuleGrowingFormat", HealthReportBuilder.GrowthMinimumHours,
+                DisplayFormat.Bytes(HealthReportBuilder.GrowthMinimumBytes), HealthReportBuilder.GrowthMinimumRatio * 100),
             anomaly.Series,
             T("HealthSeriesHelpPrivate")),
         HealthAnomalyKind.BusyInBackground => new HealthAnomalyRow(
+            id, seenId, false,
             anomaly.Name,
             T("HealthKindBusy"),
             // Disk I/O is only worth mentioning when it is what made the app busy.
             anomaly.EndValue >= HealthReportBuilder.BusyIoBytesPerSecond
                 ? TF("HealthEvidenceBusyFormat", anomaly.Hours, anomaly.Rate, DisplayFormat.Bytes(anomaly.EndValue))
                 : TF("HealthEvidenceBusyCpuFormat", anomaly.Hours, anomaly.Rate),
-            T("HealthAdviceBusy"),
+            TF("HealthRuleBusyFormat", HealthReportBuilder.BusyMinimumHours, HealthReportBuilder.BusyCpuPercent,
+                DisplayFormat.Bytes((long)HealthReportBuilder.BusyIoBytesPerSecond)),
             anomaly.Series,
             T("HealthSeriesHelpCpu")),
         HealthAnomalyKind.GrowingHandles => new HealthAnomalyRow(
+            id, seenId, false,
             anomaly.Name,
             T("HealthKindHandles"),
             TF("HealthEvidenceHandlesFormat", anomaly.Hours, anomaly.StartValue, anomaly.EndValue),
-            T("HealthAdviceHandles"),
+            TF("HealthRuleHandlesFormat", HealthReportBuilder.HandleMinimumHours,
+                HealthReportBuilder.HandleGrowthRatio * 100, HealthReportBuilder.HandleMinimum),
             anomaly.Series,
             T("HealthSeriesHelpHandles")),
         _ => new HealthAnomalyRow(
+            id, seenId, false,
             anomaly.Name,
             T("HealthKindLarger"),
             TF("HealthEvidenceLargerFormat", DisplayFormat.Bytes(anomaly.EndValue), DisplayFormat.Bytes(anomaly.StartValue), anomaly.Rate),
-            T("HealthAdviceLarger"),
+            TF("HealthRuleLargerFormat", HealthReportBuilder.UsualMinimumDays, HealthReportBuilder.UsualRatio,
+                DisplayFormat.Bytes(HealthReportBuilder.UsualMinimumExtraBytes)),
             anomaly.Series,
             T("HealthSeriesHelpPrivate"))
     };
+    }
 
     /// <summary>"Trimmed but comes right back": the existing protection suggestions, not a new rule.</summary>
     private IEnumerable<HealthAnomalyRow> CreateReboundAnomalyRows() => _currentProtectionSuggestions
@@ -576,11 +694,15 @@ public partial class MainWindow
                        (string.IsNullOrWhiteSpace(suggestion.ExecutablePath)
                            ? T("UnknownApplication")
                            : Path.GetFileNameWithoutExtension(suggestion.ExecutablePath));
+            var id = ReboundId(group.Key);
             return new HealthAnomalyRow(
+                id,
+                id,
+                false,
                 name,
                 T("HealthKindRebound"),
                 TF("HealthEvidenceReboundFormat", suggestion.AverageReboundPercent, suggestion.BackoffTriggerCount),
-                T("HealthAdviceRebound"),
+                T("HealthRuleRebound"),
                 Array.Empty<double>(),
                 string.Empty);
         });

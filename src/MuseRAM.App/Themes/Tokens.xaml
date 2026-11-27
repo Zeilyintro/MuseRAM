@@ -51,6 +51,8 @@
   <SolidColorBrush x:Key="ChartSeries3Brush" Color="#199E70" />
   <SolidColorBrush x:Key="ChartSeries4Brush" Color="#C98500" />
   <SolidColorBrush x:Key="ChartSeries5Brush" Color="#D55181" />
+  <SolidColorBrush x:Key="ChartSeries6Brush" Color="#0CA30C" />
+  <SolidColorBrush x:Key="ChartSeries7Brush" Color="#9085E9" />
   <SolidColorBrush x:Key="ChartOtherBrush" Color="#52525B" />
   <SolidColorBrush x:Key="CompositionKernelBrush" Color="#A1A1AA" />
   <SolidColorBrush x:Key="CompositionCompressionBrush" Color="#9085E9" />

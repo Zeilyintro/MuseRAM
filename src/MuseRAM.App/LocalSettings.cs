@@ -104,6 +104,10 @@ public sealed class LocalSettings
     // Identifies this Windows boot and prevents a MuseRAM restart from treating the same app instance as new.
     public long FirstBootStableReviewBootUtcTicks { get; set; }
     public List<string> FirstBootStableReviewLaunches { get; set; } = new();
+    /// <summary>Health observations the user marked as normal ("kind|key"); never shown or counted again.</summary>
+    public List<string> HealthAcknowledgedIds { get; set; } = new();
+    /// <summary>Health observations already seen on the health page; only new ones light the sidebar dot.</summary>
+    public List<string> HealthSeenIds { get; set; } = new();
 
     public CustomOptimizationProfile? ActiveCustomProfile => CustomProfiles.FirstOrDefault(profile =>
         string.Equals(profile.Id, ActiveCustomProfileId, StringComparison.OrdinalIgnoreCase));
@@ -218,8 +222,17 @@ public sealed class LocalSettings
         ProtectedPaths = ProtectedPaths.ToList(),
         ApplicationOptimizationRules = ApplicationOptimizationRules?.Select(CloneOptimizationRule).ToList(),
         FirstBootStableReviewBootUtcTicks = FirstBootStableReviewBootUtcTicks,
-        FirstBootStableReviewLaunches = FirstBootStableReviewLaunches.ToList()
+        FirstBootStableReviewLaunches = FirstBootStableReviewLaunches.ToList(),
+        HealthAcknowledgedIds = HealthAcknowledgedIds.ToList(),
+        HealthSeenIds = HealthSeenIds.ToList()
     };
+
+    internal static List<string> NormalizeIds(List<string>? ids) => (ids ?? new List<string>())
+        .Where(value => !string.IsNullOrWhiteSpace(value))
+        .Select(value => value.Trim())
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .TakeLast(512)
+        .ToList();
 
     private static ApplicationProtectionRule CloneProtectionRule(ApplicationProtectionRule rule) => new()
     {
@@ -1078,6 +1091,8 @@ public sealed class LocalSettingsStore
             .Distinct(StringComparer.Ordinal)
             .Take(512)
             .ToList();
+        settings.HealthAcknowledgedIds = LocalSettings.NormalizeIds(settings.HealthAcknowledgedIds);
+        settings.HealthSeenIds = LocalSettings.NormalizeIds(settings.HealthSeenIds);
         settings.CustomProfiles = NormalizeCustomProfiles(settings.CustomProfiles);
         if (settings.CustomProfiles.Count == 0)
         {

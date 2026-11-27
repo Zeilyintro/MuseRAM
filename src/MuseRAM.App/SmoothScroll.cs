@@ -14,8 +14,11 @@ namespace MuseRAM.App;
 /// </summary>
 public static class SmoothScroll
 {
-    /// <summary>Time constant of the glide: about 95% of the way after three of these.</summary>
-    private const double SmoothingMilliseconds = 75;
+    /// <summary>
+    /// Time constant of the glide: about 95% of the way after three of these (~135 ms). Was 75 ms
+    /// (~225 ms), which the user found too floaty once frames were smooth (2026-11-27).
+    /// </summary>
+    public const double SmoothingMilliseconds = 45;
 
     private static readonly Dictionary<ScrollViewer, Glide> Active = new();
     private static bool _installed;
@@ -125,12 +128,28 @@ public static class SmoothScroll
             // A horizontal-only strip (e.g. the stable-anchor summary) owns the wheel itself.
             if (viewer.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled && viewer.ScrollableWidth > 0) return viewer;
             if (viewer.ScrollableHeight <= 0) continue;
-            var position = Active.TryGetValue(viewer, out var glide) ? glide.Target : viewer.VerticalOffset;
+            var gliding = Active.TryGetValue(viewer, out var glide);
+            var position = gliding ? glide!.Target : viewer.VerticalOffset;
             var canMove = delta > 0 ? position > 0 : position < viewer.ScrollableHeight;
             if (canMove) return viewer;
+            // Still sliding towards the edge the wheel points at: keep the notch here. Passing it on
+            // let WPF's own wheel handling jump straight to the edge mid-glide (2026-11-27).
+            if (gliding && IsGlidingTowards(glide!, viewer, delta)) return viewer;
         }
         return null;
     }
+
+    private static bool IsGlidingTowards(Glide glide, ScrollViewer viewer, int delta) =>
+        IsStillGlidingTowardsEdge(glide.Position, glide.Target, viewer.ScrollableHeight, delta);
+
+    /// <summary>
+    /// True while a glide has not yet reached the edge that a wheel turn of <paramref name="delta"/>
+    /// points at (positive delta scrolls up). Exposed for tests.
+    /// </summary>
+    public static bool IsStillGlidingTowardsEdge(double position, double target, double scrollableHeight, int delta) =>
+        delta > 0
+            ? target <= 0 && position > 0.5
+            : target >= scrollableHeight && position < scrollableHeight - 0.5;
 
     private static DependencyObject? Parent(DependencyObject current) =>
         current is Visual or System.Windows.Media.Media3D.Visual3D

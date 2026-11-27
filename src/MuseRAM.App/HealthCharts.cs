@@ -242,6 +242,15 @@ public sealed class HealthRankBars : HoverChart
     /// <summary>Raised when a row is clicked, with the row index.</summary>
     public event EventHandler<int>? ItemActivated;
 
+    /// <summary>Raised when the hovered row changes, with its index or -1.</summary>
+    public event EventHandler<int>? HoveredItemChanged;
+
+    protected override void OnHoverChanged()
+    {
+        base.OnHoverChanged();
+        HoveredItemChanged?.Invoke(this, HoverIndex);
+    }
+
     public HealthRankBars() => Cursor = System.Windows.Input.Cursors.Hand;
 
     protected override void OnMouseLeftButtonUp(System.Windows.Input.MouseButtonEventArgs e)
@@ -476,6 +485,9 @@ public sealed class HealthMiniBars : FrameworkElement
 /// <summary>One coloured series of <see cref="HealthTrendChart"/>; null values are unrecorded hours (gaps).</summary>
 public sealed record HealthChartSeries(string Name, Brush Brush, IReadOnlyList<double?> Values)
 {
+    /// <summary>The "other" series: listed last in the hover card whatever its size.</summary>
+    public bool IsOther { get; init; }
+
     /// <summary>Per hour (aligned with <see cref="Values"/>), what the value is made of, listed under its row in the hover card.</summary>
     public IReadOnlyList<IReadOnlyList<(string Label, string Value)>?> Details { get; init; } = Array.Empty<IReadOnlyList<(string, string)>?>();
 }
@@ -1042,7 +1054,8 @@ public sealed class HealthTrendChart : HoverChart
         var rows = new List<ChartTooltipRow>();
         foreach (var series in Enumerable.Range(0, Series.Count)
                      .Where(series => ValueAt(series, index).HasValue)
-                     .OrderByDescending(series => ValueAt(series, index)))
+                     .OrderBy(series => Series[series].IsOther)
+                     .ThenByDescending(series => ValueAt(series, index)))
         {
             rows.Add(new ChartTooltipRow(Series[series].Brush, Series[series].Name, DisplayFormat.Bytes((long)ValueAt(series, index)!.Value), series == emphasised));
             if (hour < Series[series].Details.Count && Series[series].Details[hour] is { } details)

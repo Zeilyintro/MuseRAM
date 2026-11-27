@@ -239,6 +239,8 @@ public static class ThemePalette
         ["ChartSeries3Brush"] = "#1BAF7A",
         ["ChartSeries4Brush"] = "#EDA100",
         ["ChartSeries5Brush"] = "#E87BA4",
+        ["ChartSeries6Brush"] = "#008300",
+        ["ChartSeries7Brush"] = "#6250D6",
         ["ChartOtherBrush"] = "#A1A1AA",
         // Memory composition parts that are not processes: structural, quieter than the series.
         ["CompositionKernelBrush"] = "#52525B",
@@ -302,6 +304,8 @@ public static class ThemePalette
         ["ChartSeries3Brush"] = "#199E70",
         ["ChartSeries4Brush"] = "#C98500",
         ["ChartSeries5Brush"] = "#D55181",
+        ["ChartSeries6Brush"] = "#0CA30C",
+        ["ChartSeries7Brush"] = "#9085E9",
         ["ChartOtherBrush"] = "#52525B",
         ["CompositionKernelBrush"] = "#A1A1AA",
         ["CompositionCompressionBrush"] = "#9085E9",

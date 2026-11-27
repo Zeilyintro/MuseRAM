@@ -1404,28 +1404,51 @@
                     <ItemsControl x:Name="HealthAnomalyList" Margin="0,8,0,0" Focusable="False">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate>
+                          <!-- Observations state facts in neutral colours; only machine-level risks (IsRisk) use the warning look. -->
                           <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,4">
                             <Grid>
                               <Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="150"/></Grid.ColumnDefinitions>
-                              <Border Width="22" Height="22" CornerRadius="6" Background="{DynamicResource WarningSoftBrush}" VerticalAlignment="Top" HorizontalAlignment="Left">
-                                <Path Style="{StaticResource LucideIconPathStyle}" Stroke="{DynamicResource WarningBrush}" Width="13" Height="13" Data="{StaticResource IconAlertTriangle}" />
+                              <Border x:Name="ObservationIconBox" Width="22" Height="22" CornerRadius="6" Background="{DynamicResource SurfaceRaisedBrush}" VerticalAlignment="Top" HorizontalAlignment="Left">
+                                <Path x:Name="ObservationIcon" Style="{StaticResource LucideIconPathStyle}" Stroke="{DynamicResource MutedBrush}" Width="13" Height="13" Data="{StaticResource IconActivity}" />
                               </Border>
                               <StackPanel Grid.Column="1">
                                 <StackPanel Orientation="Horizontal">
                                   <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="320" />
-                                  <TextBlock Text="{Binding KindLabel}" Foreground="{DynamicResource WarningBrush}" Margin="10,0,0,0" />
+                                  <!-- The recording rule is the same for every row of a kind: shown on hover, not repeated under each row. -->
+                                  <TextBlock x:Name="ObservationKind" Text="{Binding KindLabel}" Foreground="{DynamicResource MutedBrush}" Margin="10,0,0,0"
+                                             ToolTip="{Binding Note}" Cursor="Help" TextDecorations="{x:Null}" />
                                 </StackPanel>
-                                <TextBlock Text="{Binding Evidence}" Style="{StaticResource CaptionStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
-                                <TextBlock Text="{Binding Advice}" Style="{StaticResource CaptionStyle}" Foreground="{DynamicResource TextBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Evidence}" Style="{StaticResource CaptionStyle}" Foreground="{DynamicResource TextBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                                <TextBlock x:Name="ObservationNote" Text="{Binding Note}" Style="{StaticResource CaptionStyle}" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
+                                <Button Style="{StaticResource InlineActionButtonStyle}" HorizontalAlignment="Left" Margin="-7,4,0,0" Content="{DynamicResource HealthMarkNormal}"
+                                        Tag="{Binding Id}" Click="HealthAcknowledge_OnClick" ToolTip="{DynamicResource HealthMarkNormalHelp}"
+                                        Visibility="{Binding CanAcknowledge, Converter={StaticResource BooleanToVisibilityConverter}}" />
                               </StackPanel>
-                              <local:HealthSparkline Grid.Column="3" Height="40" VerticalAlignment="Top" Values="{Binding Series}" Stroke="{DynamicResource WarningBrush}"
+                              <local:HealthSparkline x:Name="ObservationSparkline" Grid.Column="3" Height="40" VerticalAlignment="Top" Values="{Binding Series}" Stroke="{DynamicResource AccentBrush}"
                                                      Visibility="{Binding HasSeries, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{Binding SeriesHelp}" />
                             </Grid>
                           </Border>
+                          <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding IsRisk}" Value="True">
+                              <Setter TargetName="ObservationIconBox" Property="Background" Value="{DynamicResource WarningSoftBrush}" />
+                              <Setter TargetName="ObservationIcon" Property="Stroke" Value="{DynamicResource WarningBrush}" />
+                              <Setter TargetName="ObservationIcon" Property="Data" Value="{StaticResource IconAlertTriangle}" />
+                              <Setter TargetName="ObservationKind" Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                              <!-- A machine-level risk's note says what can be done, so it stays visible. -->
+                              <Setter TargetName="ObservationNote" Property="Visibility" Value="Visible" />
+                              <Setter TargetName="ObservationKind" Property="ToolTip" Value="{x:Null}" />
+                              <Setter TargetName="ObservationKind" Property="Cursor" Value="{x:Null}" />
+                              <Setter TargetName="ObservationSparkline" Property="Stroke" Value="{DynamicResource WarningBrush}" />
+                            </DataTrigger>
+                          </DataTemplate.Triggers>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
                     <TextBlock x:Name="HealthAnomalyEmpty" Style="{StaticResource CaptionStyle}" Margin="0,12,0,0" TextWrapping="Wrap" />
+                    <StackPanel x:Name="HealthAcknowledgedPanel" Orientation="Horizontal" Margin="0,10,0,0" Visibility="Collapsed">
+                      <TextBlock x:Name="HealthAcknowledgedText" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" />
+                      <Button Style="{StaticResource InlineActionButtonStyle}" Margin="4,0,0,0" Content="{DynamicResource HealthRestoreAcknowledged}" Click="HealthRestoreAcknowledged_OnClick" />
+                    </StackPanel>
                   </StackPanel>
                 </Border>
 

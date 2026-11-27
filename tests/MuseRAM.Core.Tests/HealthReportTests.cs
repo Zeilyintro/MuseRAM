@@ -418,6 +418,160 @@ public sealed class HealthReportTests
         Assert.False(HealthReportBuilder.SuggestsMoreMemory(tight with { CoveredHours = 5 }, 0.3));
     }
 
+    [Fact]
+    public void AccumulatorNamesAndTracksTheLargestProcessInsteadOfTheLauncher()
+    {
+        var accumulator = new HealthAccumulator();
+        var start = Day.AddHours(9);
+        var launcher = Family("bootstrapper", 5 * Mb, 5 * Mb).Processes[0];
+        var game = Family("cod", 8 * Gb, 8 * Gb, pids: new[] { 2 }).Processes[0];
+        var family = new ProcessFamilySnapshot("game", "bootstrapper", null, new[] { launcher, game });
+
+        accumulator.Observe(start, Memory(60), new[] { family });
+        accumulator.Observe(start.AddSeconds(3), Memory(60), new[]
+        {
+            new ProcessFamilySnapshot("game", "bootstrapper", null, new[] { launcher, game with { PrivateBytes = 9 * Gb, HandleCount = 200 } })
+        });
+
+        var app = Assert.Single(accumulator.Snapshot()!.Apps);
+        Assert.Equal("cod", app.Name);
+        Assert.Equal(game.StartTimeFileTimeUtc, app.MainStartFileTimeUtc);
+        Assert.Equal(8 * Gb, app.MainPrivateFirstBytes);
+        Assert.Equal(9 * Gb, app.MainPrivateLastBytes);
+        Assert.Equal(100, app.MainHandlesFirst);
+        Assert.Equal(200, app.MainHandlesLast);
+    }
+
+    [Fact]
+    public void AccumulatorKeepsTheSubjectWhileItHasAtLeastHalfTheLargestPrivateMemory()
+    {
+        var accumulator = new HealthAccumulator();
+        var first = Family("first", 100 * Mb, 100 * Mb).Processes[0];
+        var second = Family("second", 100 * Mb, 90 * Mb, pids: new[] { 2 }).Processes[0];
+        var sizes = new[] { (100L, 90L), (90L, 100L), (100L, 90L), (50L, 100L) };
+        for (var index = 0; index < sizes.Length; index++)
+        {
+            accumulator.Observe(Day.AddSeconds(index * 3), Memory(50), new[]
+            {
+                new ProcessFamilySnapshot("app", "display", null, new[]
+                {
+                    first with { PrivateBytes = sizes[index].Item1 * Mb },
+                    second with { PrivateBytes = sizes[index].Item2 * Mb }
+                })
+            });
+            var app = Assert.Single(accumulator.Snapshot()!.Apps);
+            Assert.Equal("first", app.Name);
+            Assert.Equal(first.StartTimeFileTimeUtc, app.MainStartFileTimeUtc);
+            Assert.Equal(100 * Mb, app.MainPrivateFirstBytes);
+            Assert.Equal(sizes[index].Item1 * Mb, app.MainPrivateLastBytes);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false, false)] // The subject exits.
+    [InlineData(false, false, false)] // The subject drops below half the largest process.
+    [InlineData(true, true, false)] // Same start time, different PID.
+    [InlineData(true, false, true)] // Same PID, different start time.
+    public void AccumulatorRestartsTheMainSeriesWhenTheSubjectChanges(bool exits, bool sameStart, bool samePid)
+    {
+        var accumulator = new HealthAccumulator();
+        var first = Family("first", 200 * Mb, 200 * Mb).Processes[0] with { HandleCount = 300 };
+        var second = Family("second", 100 * Mb, 100 * Mb, pids: new[] { 2 }).Processes[0] with
+        {
+            StartTimeFileTimeUtc = sameStart ? first.StartTimeFileTimeUtc : 2000,
+            ProcessId = samePid ? first.ProcessId : 2,
+            HandleCount = 700
+        };
+        accumulator.Observe(Day, Memory(50), new[]
+        {
+            new ProcessFamilySnapshot("app", "display", null, new[] { first })
+        });
+        accumulator.Observe(Day.AddSeconds(3), Memory(50), new[]
+        {
+            new ProcessFamilySnapshot("app", "display", null, exits
+                ? new[] { second }
+                : new[] { first with { PrivateBytes = 49 * Mb }, second })
+        });
+        accumulator.Observe(Day.AddSeconds(6), Memory(50), new[]
+        {
+            new ProcessFamilySnapshot("app", "display", null, new[] { second with { PrivateBytes = 120 * Mb, HandleCount = 800 } })
+        });
+
+        var app = Assert.Single(accumulator.Snapshot()!.Apps);
+        Assert.Equal("second", app.Name);
+        Assert.Equal(second.StartTimeFileTimeUtc, app.MainStartFileTimeUtc);
+        Assert.Equal(100 * Mb, app.MainPrivateFirstBytes);
+        Assert.Equal(120 * Mb, app.MainPrivateLastBytes);
+        Assert.Equal(700, app.MainHandlesFirst);
+        Assert.Equal(800, app.MainHandlesLast);
+        Assert.Equal(700, app.MainHandlesMin);
+    }
+
+    [Fact]
+    public void AccumulatorTracksTheLargestProcessEvenWithoutAKnownStartTime()
+    {
+        var accumulator = new HealthAccumulator();
+        var process = Family("app", 100 * Mb, 100 * Mb).Processes[0] with { StartTimeFileTimeUtc = null };
+        accumulator.Observe(Day, Memory(50), new[] { new ProcessFamilySnapshot("key", "display", null, new[] { process }) });
+
+        var app = Assert.Single(accumulator.Snapshot()!.Apps);
+        Assert.Equal("app", app.Name);
+        Assert.Equal(0, app.MainStartFileTimeUtc);
+        Assert.Equal(100 * Mb, app.MainPrivateFirstBytes);
+        Assert.Equal(100, app.MainHandlesFirst);
+    }
+
+    [Fact]
+    public void TrendAddsHourlyLeadersInRankedHourAndAverageOrderWithinTheSeriesLimit()
+    {
+        var hours = Enumerable.Range(0, 24).Select(index =>
+        {
+            var apps = Enumerable.Range(0, 5)
+                .Select(rank => App($"steady{rank}", 3600, privateBytes: (700 - rank * 10) * Mb))
+                .Append(App("rest", 3600, privateBytes: 50 * Mb))
+                .ToList();
+            if (index < 3) apps.Add(App("threeHours", 3600, privateBytes: 1000 * Mb));
+            if (index is >= 3 and < 5) apps.Add(App("twoHoursHigh", 3600, privateBytes: 1200 * Mb));
+            if (index is >= 5 and < 7) apps.Add(App("twoHoursLow", 3600, privateBytes: 1100 * Mb));
+            if (index == 7) apps.Add(App("oneHour", 3600, privateBytes: 2000 * Mb));
+            return Hour(Day.AddHours(index), 3600, load: 60, apps: apps.ToArray());
+        }).ToArray();
+
+        var report = HealthReportBuilder.Build(hours, Day.AddHours(23).AddMinutes(59), 24);
+
+        var expectedTop = Enumerable.Range(0, 5).Select(index => $"steady{index}").ToArray();
+        Assert.Equal(expectedTop, report.TopApps.Select(app => app.Key));
+        var named = report.Trend.Series.Where(series => !series.IsOther).ToArray();
+        Assert.Equal(expectedTop.Concat(new[] { "threeHours", "twoHoursHigh" }), named.Select(series => series.Key));
+        Assert.Equal(7, named.Length);
+        Assert.Equal(1000 * Mb, named[5].Values[0]);
+        Assert.Null(named[5].Values[3]);
+        var other = report.Trend.Series[^1];
+        Assert.True(other.IsOther);
+        Assert.Single(report.Trend.Series.Where(series => series.IsOther));
+        Assert.Equal(50 * Mb, other.Values[0]);
+        Assert.Equal(1150 * Mb, other.Values[5]);
+        Assert.Equal(2050 * Mb, other.Values[7]);
+        Assert.All(other.Breakdown, breakdown => Assert.DoesNotContain(breakdown!.Largest,
+            app => app.Key is "threeHours" or "twoHoursHigh"));
+    }
+
+    [Fact]
+    public void TrendRequiresTwoRankedHoursInsideTheSelectedRange()
+    {
+        var steady = Enumerable.Range(0, 5)
+            .Select(index => App($"steady{index}", 3600, privateBytes: (700 - index * 10) * Mb)).ToArray();
+        var hours = Enumerable.Range(-1, 25).Select(index => Hour(Day.AddHours(index), 3600, load: 50,
+            apps: index <= 0 ? steady.Append(App("brief", 3600, privateBytes: 1000 * Mb)).ToArray() : steady)).ToArray();
+
+        var report = HealthReportBuilder.Build(hours, Day.AddHours(23).AddMinutes(59), 24);
+
+        Assert.Equal(5, report.TopApps.Count);
+        Assert.Equal(6, report.Trend.Series.Count);
+        Assert.DoesNotContain(report.Trend.Series, series => series.Key == "brief");
+        Assert.Equal(1000 * Mb, report.Trend.Series[^1].Values[0]);
+    }
+
     private static HealthHour[] GrowthHours(long startMb, long stepMb, int count, double foregroundSeconds) =>
         Enumerable.Range(0, count)
             .Select(index => Hour(Day.AddHours(index), 3600, load: 60, apps: new[]

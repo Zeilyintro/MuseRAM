@@ -58,8 +58,8 @@ public sealed record HealthCompositionHour(
 }
 
 /// <summary>
-/// One application family for one clock hour. "Main" is the family's longest-lived process,
-/// which is what leak and handle checks follow (helper processes come and go).
+/// One application family for one clock hour. "Main" is the family's largest private-memory
+/// process, retained while it remains at least half as large as the current largest process.
 /// </summary>
 public sealed record HealthAppHour(
     string Key,
@@ -266,6 +266,7 @@ public sealed class HealthAccumulator
         private double _backgroundIo;
         private int _newProcesses;
         private long _mainStart;
+        private int? _mainProcessId;
         private long _mainPrivateFirst;
         private long _mainPrivateLast;
         private long _mainHandlesFirst;
@@ -277,7 +278,6 @@ public sealed class HealthAccumulator
 
         public void Add(double weight, ProcessFamilySnapshot family, int newProcesses)
         {
-            _name = family.DisplayName;
             _coverage += weight;
             var workingSet = family.WorkingSetBytes;
             var privateBytes = family.Processes.Sum(process => Math.Max(0, process.PrivateBytes));
@@ -299,12 +299,14 @@ public sealed class HealthAccumulator
             _newProcesses += newProcesses;
 
             var main = MainProcess(family);
+            _name = main?.Name ?? family.DisplayName;
             if (main is null) return;
             var start = main.StartTimeFileTimeUtc ?? 0;
-            if (start != _mainStart)
+            if (start != _mainStart || main.ProcessId != _mainProcessId)
             {
-                // A different longest-lived process (restart) starts the hour's main series over.
+                // A different subject process (restart) starts the hour's main series over.
                 _mainStart = start;
+                _mainProcessId = main.ProcessId;
                 _mainPrivateFirst = main.PrivateBytes;
                 _mainHandlesFirst = main.HandleCount;
                 _mainHandlesMin = main.HandleCount;
@@ -337,19 +339,23 @@ public sealed class HealthAccumulator
             AveragePrivateWorkingSetBytes = _coverage > 0 ? (long)(_privateWorkingSet / _coverage) : 0
         };
 
-        private static ProcessSnapshot? MainProcess(ProcessFamilySnapshot family)
+        private ProcessSnapshot? MainProcess(ProcessFamilySnapshot family)
         {
             ProcessSnapshot? main = null;
+            ProcessSnapshot? tracked = null;
             foreach (var process in family.Processes)
             {
-                if (process.StartTimeFileTimeUtc is not { } start || start <= 0) continue;
+                if (process.ProcessId == _mainProcessId && (process.StartTimeFileTimeUtc ?? 0) == _mainStart)
+                    tracked = process;
                 if (main is null ||
-                    start < main.StartTimeFileTimeUtc ||
-                    (start == main.StartTimeFileTimeUtc && process.ProcessId < main.ProcessId))
+                    process.PrivateBytes > main.PrivateBytes ||
+                    (process.PrivateBytes == main.PrivateBytes && process.ProcessId < main.ProcessId))
                 {
                     main = process;
                 }
             }
+            if (tracked is not null && main is not null && tracked.PrivateBytes >= main.PrivateBytes / 2d)
+                return tracked;
             return main;
         }
     }
@@ -754,6 +760,9 @@ public static class HealthReportBuilder
     public const double UsualRatio = 2;
     public const long UsualMinimumExtraBytes = 300L * 1024 * 1024;
     public const int TopAppCount = 5;
+    public const int TrendSeriesLimit = 7;
+    public const int TrendHourRankLimit = 3;
+    public const int TrendMinimumRankedHours = 2;
     /// <summary>Programs named in the hover card of "other" for one hour; the rest are summed.</summary>
     public const int TrendBreakdownCount = 5;
     public const long TopAppMinimumBytes = 10L * 1024 * 1024;
@@ -822,7 +831,23 @@ public static class HealthReportBuilder
     {
         var starts = Enumerable.Range(0, rangeHours).Select(offset => since.AddHours(offset)).ToArray();
         var byStart = hours.ToDictionary(hour => hour.Start);
-        var topKeys = topApps.Select(app => app.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var namedApps = topApps.Select(app => (app.Key, app.Name)).ToList();
+        var namedKeys = namedApps.Select(app => app.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var rankedHours = hours
+            .SelectMany(hour => hour.Apps.OrderByDescending(app => app.AveragePrivateBytes).Take(TrendHourRankLimit))
+            .GroupBy(app => app.Key, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
+        var additions = hours
+            .SelectMany(hour => hour.Apps.Select(app => (hour.Start, App: app)))
+            .GroupBy(item => item.App.Key, StringComparer.OrdinalIgnoreCase)
+            .Where(group => !namedKeys.Contains(group.Key) && rankedHours.GetValueOrDefault(group.Key) >= TrendMinimumRankedHours)
+            .OrderByDescending(group => rankedHours[group.Key])
+            // The whole-range coverage divisor is the same for all apps, as in TopApps.
+            .ThenByDescending(group => group.Sum(item => (double)item.App.AveragePrivateBytes * item.App.CoverageSeconds))
+            .Take(Math.Max(0, TrendSeriesLimit - namedApps.Count))
+            .Select(group => (Key: group.Key, Name: group.OrderBy(item => item.Start).Last().App.Name));
+        namedApps.AddRange(additions);
+        namedKeys.UnionWith(namedApps.Select(app => app.Key));
         // An app that was not running (or not recorded) in an hour has no value there, not zero,
         // so its line breaks instead of dropping to the baseline.
         double? Value(DateTimeOffset start, Func<HealthAppHour, bool> include)
@@ -831,15 +856,15 @@ public static class HealthReportBuilder
             var apps = hour.Apps.Where(include).ToArray();
             return apps.Length == 0 ? null : apps.Sum(entry => (double)entry.AveragePrivateBytes);
         }
-        var series = topApps
+        var series = namedApps
             .Select(app => new HealthTrendSeries(app.Key, app.Name, false, starts
                 .Select(start => Value(start, entry => string.Equals(entry.Key, app.Key, StringComparison.OrdinalIgnoreCase)))
                 .ToArray()))
             .ToList();
-        if (topApps.Count > 0)
+        if (namedApps.Count > 0)
         {
             series.Add(new HealthTrendSeries(string.Empty, string.Empty, true, starts
-                .Select(start => Value(start, entry => !topKeys.Contains(entry.Key)))
+                .Select(start => Value(start, entry => !namedKeys.Contains(entry.Key)))
                 .ToArray())
             {
                 Breakdown = starts.Select(start => OtherBreakdown(start)).ToArray()
@@ -851,7 +876,7 @@ public static class HealthReportBuilder
         {
             if (!byStart.TryGetValue(start, out var hour) || hour.System.CoverageSeconds <= 0) return null;
             var others = hour.Apps
-                .Where(entry => !topKeys.Contains(entry.Key))
+                .Where(entry => !namedKeys.Contains(entry.Key))
                 .OrderByDescending(entry => entry.AveragePrivateBytes)
                 .ToArray();
             if (others.Length == 0) return null;

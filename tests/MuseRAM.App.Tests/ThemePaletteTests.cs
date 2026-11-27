@@ -166,6 +166,24 @@ public sealed class MotionAndHoverTests
         Assert.Equal(precision, SmoothScroll.IsPrecisionDelta(delta));
     }
 
+    [Theory]
+    [InlineData(380, 400, 400, -120, true)]   // sliding down to the bottom, wheel down: keep it
+    [InlineData(400, 400, 400, -120, false)]  // already there: let it pass on
+    [InlineData(20, 0, 400, 120, true)]       // sliding up to the top, wheel up
+    [InlineData(380, 400, 400, 120, false)]   // wheel up while sliding down is an ordinary turn
+    public void NotchesDuringAGlideToTheEdgeStayWithTheGlide(double position, double target, double height, int delta, bool expected)
+    {
+        Assert.Equal(expected, SmoothScroll.IsStillGlidingTowardsEdge(position, target, height, delta));
+    }
+
+    [Fact]
+    public void GlideSettlesWithinAboutAHundredAndFiftyMilliseconds()
+    {
+        // 95% of the way after three time constants.
+        Assert.InRange(SmoothScroll.SmoothingMilliseconds * 3, 100, 160);
+        Assert.True(SmoothScroll.FrameShare(SmoothScroll.SmoothingMilliseconds * 3) > 0.94);
+    }
+
     [Fact]
     public void SliderKnobTravelsBetweenTheInsets()
     {
