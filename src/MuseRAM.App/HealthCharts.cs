@@ -549,6 +549,12 @@ public sealed class HealthTrendChart : HoverChart
         new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender));
     private int _pointerPreview = -1;
     private int _shownPreview = -1;
+    // The line handed over when the preview moves straight to another one: it fades out while the
+    // new one fades in, so the rest of the chart stays dimmed instead of flashing back (2026-11-27).
+    private static readonly DependencyProperty OutgoingLevelProperty = DependencyProperty.Register(
+        "OutgoingLevel", typeof(double), typeof(HealthTrendChart),
+        new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender));
+    private int _outgoingPreview = -1;
     // The scale and plot of the last frame, to find the line under the pointer.
     private double _lastMax = 1;
     // Hour indexes that have a reading in any series. The x axis runs over these only, so the
@@ -581,10 +587,39 @@ public sealed class HealthTrendChart : HoverChart
         var animate = MotionPolicy.Current.IsEnabled && IsLoaded && IsVisible;
         if (target >= 0)
         {
-            // Switching straight from one line to another restarts part-way, so it stays quick.
-            var from = target == _shownPreview ? (double)GetValue(PreviewLevelProperty) : Math.Min(0.35, (double)GetValue(PreviewLevelProperty));
+            var level = (double)GetValue(PreviewLevelProperty);
+            var from = level;
+            if (target != _shownPreview && _shownPreview >= 0 && level > 0)
+            {
+                // Straight from one line to another: cross-fade.
+                _outgoingPreview = _shownPreview;
+                from = 0;
+                if (animate)
+                {
+                    BeginAnimation(OutgoingLevelProperty, new DoubleAnimation(level, 0, TimeSpan.FromMilliseconds(180))
+                    {
+                        EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                    });
+                }
+            }
+            if (target == _outgoingPreview)
+            {
+                // Back to the line that was fading out: take over its level instead of restarting.
+                from = Math.Max(from, (double)GetValue(OutgoingLevelProperty));
+                _outgoingPreview = -1;
+                BeginAnimation(OutgoingLevelProperty, null);
+                SetValue(OutgoingLevelProperty, 0d);
+            }
             _shownPreview = target;
-            if (!animate) { BeginAnimation(PreviewLevelProperty, null); SetValue(PreviewLevelProperty, 1d); return; }
+            if (!animate)
+            {
+                _outgoingPreview = -1;
+                BeginAnimation(OutgoingLevelProperty, null);
+                SetValue(OutgoingLevelProperty, 0d);
+                BeginAnimation(PreviewLevelProperty, null);
+                SetValue(PreviewLevelProperty, 1d);
+                return;
+            }
             BeginAnimation(PreviewLevelProperty, new DoubleAnimation(from, 1, TimeSpan.FromMilliseconds(180))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
@@ -616,8 +651,11 @@ public sealed class HealthTrendChart : HoverChart
         // New data starts with no preview carried over.
         chart._pointerPreview = -1;
         chart._shownPreview = -1;
+        chart._outgoingPreview = -1;
         chart.BeginAnimation(PreviewLevelProperty, null);
         chart.SetValue(PreviewLevelProperty, 0d);
+        chart.BeginAnimation(OutgoingLevelProperty, null);
+        chart.SetValue(OutgoingLevelProperty, 0d);
         chart.Rise();
         chart.RefreshHover();
     }
@@ -767,22 +805,21 @@ public sealed class HealthTrendChart : HoverChart
 
         // Each line's look, plus the preview while every line is shown.
         var preview = _shownPreview >= 0 && _shownPreview < Series.Count ? _shownPreview : -1;
-        var previewLevel = focus < 0 ? (double)GetValue(PreviewLevelProperty) : 0;
+        var previewLevel = focus < 0 && preview >= 0 ? (double)GetValue(PreviewLevelProperty) : 0;
+        var outgoing = _outgoingPreview >= 0 && _outgoingPreview < Series.Count && _outgoingPreview != preview ? _outgoingPreview : -1;
+        var outgoingLevel = focus < 0 && outgoing >= 0 ? (double)GetValue(OutgoingLevelProperty) : 0;
+        // During a cross-fade the two levels add up to about one, so the other lines stay dimmed.
+        var dimLevel = Math.Min(1, previewLevel + outgoingLevel);
         var looks = new (double Opacity, double Thickness, double Fill)[Series.Count];
         for (var series = 0; series < Series.Count; series++)
         {
             var look = Look(series, focus);
-            if (preview >= 0 && previewLevel > 0)
+            if (dimLevel > 0)
             {
-                if (series == preview)
-                {
-                    look.Thickness += 0.6 * previewLevel;
-                    look.Fill = Math.Max(look.Fill, 0.85 * previewLevel);
-                }
-                else
-                {
-                    look.Opacity *= 1 - 0.45 * previewLevel;
-                }
+                var emphasis = (series == preview ? previewLevel : 0) + (series == outgoing ? outgoingLevel : 0);
+                look.Thickness += 0.6 * emphasis;
+                look.Fill = Math.Max(look.Fill, 0.85 * emphasis);
+                look.Opacity *= 1 - 0.45 * dimLevel * (1 - Math.Min(1, emphasis));
             }
             looks[series] = look;
         }
