@@ -59,7 +59,7 @@ Adjust optimization scope, waiting periods, and other preferences beyond the bui
 Requirements:
 
 - 64-bit Windows 10 or Windows 11
-- 64-bit .NET 10 Desktop Runtime
+- 64-bit .NET 10 Desktop Runtime ([official download page](https://dotnet.microsoft.com/download/dotnet/10.0); choose the Windows x64 installer under ".NET Desktop Runtime")
 - Administrator permission when performing memory optimization
 
 ## Usage Notes

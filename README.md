@@ -61,7 +61,7 @@ MuseRAM 是一款面向 Windows 的内存管理工具。它会安静地观察系
 运行要求：
 
 - Windows 10 或 Windows 11，64 位版本
-- .NET 10 Desktop Runtime，64 位版本
+- .NET 10 Desktop Runtime，64 位版本（[微软官方下载页](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)，在“.NET 桌面运行时”一栏选择 Windows x64）
 - 执行内存优化时需要管理员权限
 
 ## 使用提醒

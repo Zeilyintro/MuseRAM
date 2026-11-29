@@ -2537,6 +2537,29 @@ public class ProcessTrimSafetyPolicyTests
     }
 
     [Fact]
+    public void ExecutionSafetyScopeDropsTheShellThatPlanningAddedAsTheFirstUnsampledParent()
+    {
+        // explorer (1, never sampled) -> launcher (2) -> app (3). Planning builds the scope from the
+        // sampled processes, and the chain ends at the first unsampled parent: explorer.
+        // 2026-11-29 diagnostics: 3 of 5 skips were "Explorer in the foreground".
+        var sampled = new[]
+        {
+            new ProcessSnapshot(2, "launcher", null, 1, 0, 0, 0, false, false, true, 0),
+            new ProcessSnapshot(3, "app", null, 2, 0, 0, 0, false, false, true, 0)
+        };
+        var planned = ProcessRelationshipPolicy.BuildSafetyScope(3, sampled);
+        Assert.Contains(1, planned);
+
+        var parents = new Dictionary<int, int?> { [1] = null, [2] = 1, [3] = 2 };
+        var names = new Dictionary<int, string> { [1] = "explorer.exe", [2] = "launcher.exe", [3] = "app.exe" };
+        Assert.True(ProcessRelationshipPolicy.TryRefreshSafetyScope(3, planned, parents, out var scope, names));
+
+        Assert.Equal(new[] { 2, 3 }, scope.OrderBy(id => id));
+        Assert.True(ProcessInteractionSafetyPolicy.Evaluate(
+            scope, foregroundProcessId: 1, visibleWindowProcessIds: new HashSet<int>()).CanTrim);
+    }
+
+    [Fact]
     public void ExecutionSafetyScopeIgnoresSystemProcessesAmongDescendants()
     {
         var parents = new Dictionary<int, int?> { [1] = null, [2] = 1, [3] = 1 };

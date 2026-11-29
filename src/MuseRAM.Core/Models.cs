@@ -488,17 +488,22 @@ public static class ProcessRelationshipPolicy
         AddDescendants(processId, currentParentProcessIds, added);
         foreach (var id in added)
         {
-            // System processes that sampling never sees (explorer, svchost, sihost...) are not
-            // part of any program. Planning cannot weigh them, so the pre-trim check must not
-            // either: Explorer in the foreground used to block every program launched from the
-            // desktop (2026-11-22 diagnostics: 19 skips). Other missing relatives still count.
-            if (id != processId && currentProcessNames is not null &&
-                currentProcessNames.TryGetValue(id, out var name) &&
-                SystemProcessPolicy.IsAlwaysExcluded(name, null))
-                continue;
-            result.Add(id);
+            if (!IsSystemProcess(id)) result.Add(id);
         }
+        // The sampled scope can carry one too: BuildSafetyScope adds the first unsampled parent
+        // of the chain, which for desktop-launched programs is explorer (2026-11-29: 3 of 5
+        // skips were "Explorer in the foreground").
+        result.RemoveWhere(IsSystemProcess);
         return true;
+
+        // System processes that sampling never sees (explorer, svchost, sihost...) are not
+        // part of any program. Planning cannot weigh them, so the pre-trim check must not
+        // either: Explorer in the foreground used to block every program launched from the
+        // desktop (2026-11-22 diagnostics: 19 skips). Other missing relatives still count.
+        bool IsSystemProcess(int id) =>
+            id != processId && currentProcessNames is not null &&
+            currentProcessNames.TryGetValue(id, out var name) &&
+            SystemProcessPolicy.IsAlwaysExcluded(name, null);
     }
 
     private static void AddAncestors(
