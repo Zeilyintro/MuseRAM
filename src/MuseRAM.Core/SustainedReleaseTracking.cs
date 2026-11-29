@@ -1,0 +1,179 @@
+namespace MuseRAM.Core;
+
+public enum SustainedReleaseEndReason { NextTrim, Horizon, ProcessesExited, Stopped }
+
+public sealed record SustainedReleaseOutcome(
+    string FamilyKey,
+    OptimizationRunContext? RunContext,
+    DateTimeOffset StartedAt,
+    DateTimeOffset EndedAt,
+    SustainedReleaseEndReason EndReason,
+    long ReleasedBytes,
+    long WorkingSetAfterTrimBytes,
+    long? WorkingSetAt120SecondsBytes,
+    long EndWorkingSetBytes,
+    long MaxWorkingSetBytes,
+    long SustainedReleasedBytes,
+    long RegrowthBeforeForegroundBytes,
+    double? FirstForegroundReturnSeconds,
+    int ForegroundSampleCount,
+    int SampleCount,
+    double? SecondsSinceLastForegroundAtTrim,
+    bool HadVisibleWindowAtTrim,
+    int ForegroundEntriesLast2HoursAtTrim);
+
+public sealed class SustainedReleaseTracker
+{
+    public static readonly TimeSpan Horizon = TimeSpan.FromMinutes(15);
+    public static readonly TimeSpan RhythmWindow = TimeSpan.FromHours(2);
+
+    private readonly Dictionary<string, Pending> _pending = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ForegroundRhythm> _rhythms = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<SustainedReleaseOutcome> _completed = new();
+
+    public void Begin(
+        ProcessFamilySnapshot family,
+        IReadOnlyCollection<int> trimmedProcessIds,
+        long workingSetAfterTrimBytes,
+        long releasedBytes,
+        OptimizationRunContext? runContext,
+        DateTimeOffset now,
+        long? workingSetBeforeTrimBytesForPrevious = null)
+    {
+        if (_pending.TryGetValue(family.Key, out var previous))
+            Complete(previous, now, SustainedReleaseEndReason.NextTrim, workingSetBeforeTrimBytesForPrevious);
+        if (releasedBytes <= 0 || trimmedProcessIds.Count == 0) return;
+
+        var entries = 0;
+        if (_rhythms.TryGetValue(family.Key, out var rhythm))
+        {
+            Prune(rhythm, now);
+            entries = rhythm.Entries.Count;
+        }
+        _pending[family.Key] = new Pending
+        {
+            FamilyKey = family.Key,
+            RunContext = runContext,
+            ProcessIds = trimmedProcessIds.ToHashSet(),
+            StartedAt = now,
+            ReleasedBytes = releasedBytes,
+            AfterTrim = Math.Max(0, workingSetAfterTrimBytes),
+            Last = Math.Max(0, workingSetAfterTrimBytes),
+            Maximum = Math.Max(0, workingSetAfterTrimBytes),
+            SecondsSinceLastForeground = family.LastForegroundAt is { } lastForeground
+                ? Math.Max(0, (now - lastForeground).TotalSeconds) : null,
+            HadVisibleWindow = family.Processes.Any(process => process.HasVisibleWindow),
+            ForegroundEntries = entries
+        };
+    }
+
+    public void Observe(IReadOnlyList<ProcessFamilySnapshot> families, DateTimeOffset now)
+    {
+        var foregroundKeys = families.Where(family => family.HasForegroundProcess)
+            .Select(family => family.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var key in foregroundKeys)
+        {
+            if (!_rhythms.TryGetValue(key, out var rhythm))
+                _rhythms[key] = rhythm = new ForegroundRhythm();
+            if (!rhythm.WasForeground) rhythm.Entries.Enqueue(now);
+        }
+        foreach (var pair in _rhythms.ToArray())
+        {
+            pair.Value.WasForeground = foregroundKeys.Contains(pair.Key);
+            Prune(pair.Value, now);
+            if (pair.Value.Entries.Count == 0 && !pair.Value.WasForeground)
+                _rhythms.Remove(pair.Key);
+        }
+
+        var processes = families.SelectMany(family => family.Processes)
+            .ToLookup(process => process.ProcessId);
+        foreach (var pending in _pending.Values.ToArray())
+        {
+            var remaining = pending.ProcessIds.SelectMany(id => processes[id]).ToArray();
+            if (remaining.Length == 0)
+            {
+                Complete(pending, now, SustainedReleaseEndReason.ProcessesExited);
+                continue;
+            }
+            var elapsed = now - pending.StartedAt;
+            if (foregroundKeys.Contains(pending.FamilyKey))
+            {
+                if (pending.FirstForegroundReturnSeconds is null)
+                {
+                    pending.FirstForegroundReturnSeconds = elapsed.TotalSeconds;
+                    // The current sample may already include growth caused by foreground use.
+                    pending.RegrowthBeforeForeground = Math.Max(0, pending.Last - pending.AfterTrim);
+                }
+                pending.ForegroundSampleCount++;
+            }
+            pending.Last = remaining.Sum(process => Math.Max(0, process.WorkingSetBytes));
+            pending.Maximum = Math.Max(pending.Maximum, pending.Last);
+            pending.SampleCount++;
+            if (elapsed >= TimeSpan.FromSeconds(120))
+                pending.At120Seconds ??= pending.Last;
+            if (elapsed >= Horizon) Complete(pending, now, SustainedReleaseEndReason.Horizon);
+        }
+    }
+
+    public void Stop(DateTimeOffset now)
+    {
+        foreach (var pending in _pending.Values.ToArray())
+            Complete(pending, now, SustainedReleaseEndReason.Stopped);
+        _rhythms.Clear();
+    }
+
+    public IReadOnlyList<SustainedReleaseOutcome> DrainCompleted()
+    {
+        var completed = _completed.ToArray();
+        _completed.Clear();
+        return completed;
+    }
+
+    private static void Prune(ForegroundRhythm rhythm, DateTimeOffset now)
+    {
+        while (rhythm.Entries.Count > 0 &&
+               (rhythm.Entries.Peek() <= now - RhythmWindow || rhythm.Entries.Count > 64))
+            rhythm.Entries.Dequeue();
+    }
+
+    private void Complete(Pending pending, DateTimeOffset now, SustainedReleaseEndReason reason, long? end = null)
+    {
+        var endWorkingSet = Math.Max(0, end ?? pending.Last);
+        var regrowth = Math.Max(0, endWorkingSet - pending.AfterTrim);
+        _completed.Add(new SustainedReleaseOutcome(
+            pending.FamilyKey, pending.RunContext, pending.StartedAt, now, reason,
+            pending.ReleasedBytes, pending.AfterTrim, pending.At120Seconds, endWorkingSet,
+            Math.Max(pending.Maximum, endWorkingSet),
+            Math.Clamp(pending.ReleasedBytes - regrowth, 0, pending.ReleasedBytes),
+            pending.RegrowthBeforeForeground ?? regrowth, pending.FirstForegroundReturnSeconds,
+            pending.ForegroundSampleCount, pending.SampleCount, pending.SecondsSinceLastForeground,
+            pending.HadVisibleWindow, pending.ForegroundEntries));
+        _pending.Remove(pending.FamilyKey);
+    }
+
+    private sealed class ForegroundRhythm
+    {
+        public bool WasForeground;
+        public Queue<DateTimeOffset> Entries { get; } = new();
+    }
+
+    private sealed class Pending
+    {
+        public required string FamilyKey;
+        public OptimizationRunContext? RunContext;
+        public required HashSet<int> ProcessIds;
+        public DateTimeOffset StartedAt;
+        public long ReleasedBytes;
+        public long AfterTrim;
+        public long Last;
+        public long Maximum;
+        public long? At120Seconds;
+        public long? RegrowthBeforeForeground;
+        public double? FirstForegroundReturnSeconds;
+        public int ForegroundSampleCount;
+        public int SampleCount;
+        public double? SecondsSinceLastForeground;
+        public bool HadVisibleWindow;
+        public int ForegroundEntries;
+    }
+}

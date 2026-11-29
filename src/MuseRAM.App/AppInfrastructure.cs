@@ -2590,6 +2590,26 @@ public static class CandidatePlanCalibrationPolicy
     }
 }
 
+public sealed record SustainedReleaseCalibrationMetric(
+    string FamilyId,
+    OptimizationRunContext? RunContext,
+    DateTimeOffset StartedAt,
+    DateTimeOffset EndedAt,
+    string EndReason,
+    long ReleasedBytes,
+    long WorkingSetAfterTrimBytes,
+    long? WorkingSetAt120SecondsBytes,
+    long EndWorkingSetBytes,
+    long MaxWorkingSetBytes,
+    long SustainedReleasedBytes,
+    long RegrowthBeforeForegroundBytes,
+    double? FirstForegroundReturnSeconds,
+    int ForegroundSampleCount,
+    int SampleCount,
+    double? SecondsSinceLastForegroundAtTrim,
+    bool HadVisibleWindowAtTrim,
+    int ForegroundEntriesLast2HoursAtTrim);
+
 public sealed record ApplicationOutcomeCalibrationMetric(
     OptimizationRunContext RunContext,
     string FamilyId,
@@ -2924,6 +2944,27 @@ public sealed class CalibrationMetricsStore
 
     public void AppendCandidatePlan(CandidatePlanCalibrationMetric metric) =>
         Append("candidate-plan", metric);
+
+    public void AppendSustainedRelease(SustainedReleaseOutcome outcome) =>
+        Append("sustained-release", new SustainedReleaseCalibrationMetric(
+            CalibrationFamilyIdentity.Create(outcome.FamilyKey),
+            outcome.RunContext,
+            outcome.StartedAt,
+            outcome.EndedAt,
+            outcome.EndReason.ToString(),
+            outcome.ReleasedBytes,
+            outcome.WorkingSetAfterTrimBytes,
+            outcome.WorkingSetAt120SecondsBytes,
+            outcome.EndWorkingSetBytes,
+            outcome.MaxWorkingSetBytes,
+            outcome.SustainedReleasedBytes,
+            outcome.RegrowthBeforeForegroundBytes,
+            outcome.FirstForegroundReturnSeconds,
+            outcome.ForegroundSampleCount,
+            outcome.SampleCount,
+            outcome.SecondsSinceLastForegroundAtTrim,
+            outcome.HadVisibleWindowAtTrim,
+            outcome.ForegroundEntriesLast2HoursAtTrim));
 
     public void AppendApplicationOutcome(ApplicationReboundOutcome outcome)
     {

@@ -56,6 +56,8 @@ public partial class MainWindow : Window
     private readonly RuntimeProgressStore _runtimeProgressStore = new();
     private readonly ReboundHistoryStore _reboundHistoryStore = new();
     private readonly ProcessIoCalibrationTracker _processIoCalibrationTracker = new();
+    private readonly SustainedReleaseTracker _sustainedReleaseTracker = new();
+    private bool _sustainedReleaseDiagnosticsActive;
     private readonly ProcessCpuCalibrationTracker _processCpuCalibrationTracker = new();
     private readonly ActivityThresholdShadowTracker _activityThresholdShadowTracker = new();
     private readonly DiagnosticLog _diagnosticLog;
@@ -453,6 +455,19 @@ public partial class MainWindow : Window
                 _families,
                 DateTimeOffset.Now,
                 _settings.IntelligentCandidateSelection);
+            if (_settings.DiagnosticDataCollectionEnabled)
+            {
+                _sustainedReleaseDiagnosticsActive = true;
+                _sustainedReleaseTracker.Observe(_families, DateTimeOffset.Now);
+                foreach (var sustainedOutcome in _sustainedReleaseTracker.DrainCompleted())
+                    QueueCalibrationWrite(() => _calibrationMetricsStore.AppendSustainedRelease(sustainedOutcome));
+            }
+            else if (_sustainedReleaseDiagnosticsActive)
+            {
+                _sustainedReleaseTracker.Stop(DateTimeOffset.Now);
+                _sustainedReleaseTracker.DrainCompleted();
+                _sustainedReleaseDiagnosticsActive = false;
+            }
             foreach (var outcome in _applicationBackoffTracker.DrainCompletedOutcomes())
             {
                 var completedOutcome = outcome;
@@ -3875,6 +3890,13 @@ public partial class MainWindow : Window
                 if (familyHasReliableMeasurement)
                 {
                     var releasedBytes = Math.Max(0, familyBefore - familyAfter);
+                    if (_settings.DiagnosticDataCollectionEnabled)
+                    {
+                        _sustainedReleaseDiagnosticsActive = true;
+                        _sustainedReleaseTracker.Begin(
+                            candidate.Family, succeededProcessIds, familyAfter, releasedBytes,
+                            runContext, DateTimeOffset.Now, workingSetBeforeTrimBytesForPrevious: null);
+                    }
                     _applicationReboundDetailTracker.Track(
                         candidate.Family.Key,
                         candidate.Family.DisplayName,
@@ -5450,6 +5472,13 @@ public partial class MainWindow : Window
                 }
 
                 if (trackedProcessIds.Count == 0) continue;
+                if (_settings.DiagnosticDataCollectionEnabled)
+                {
+                    _sustainedReleaseDiagnosticsActive = true;
+                    _sustainedReleaseTracker.Begin(
+                        family, trackedProcessIds, after, before - after,
+                        null, DateTimeOffset.Now, workingSetBeforeTrimBytesForPrevious: null);
+                }
                 _globalReclaimDetailTracker.Track(
                     family.Key,
                     family.DisplayName,
