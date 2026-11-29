@@ -1406,7 +1406,7 @@
                         <DataTemplate>
                           <!-- Observations state facts in neutral colours; only machine-level risks (IsRisk) use the warning look. -->
                           <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,4">
-                            <Grid>
+                            <Grid x:Name="ObservationContent">
                               <Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="150"/></Grid.ColumnDefinitions>
                               <Border x:Name="ObservationIconBox" Width="22" Height="22" CornerRadius="6" Background="{DynamicResource SurfaceRaisedBrush}" VerticalAlignment="Top" HorizontalAlignment="Left">
                                 <Path x:Name="ObservationIcon" Style="{StaticResource LucideIconPathStyle}" Stroke="{DynamicResource MutedBrush}" Width="13" Height="13" Data="{StaticResource IconActivity}" />
@@ -1417,6 +1417,8 @@
                                   <!-- The recording rule is the same for every row of a kind: shown on hover, not repeated under each row. -->
                                   <TextBlock x:Name="ObservationKind" Text="{Binding KindLabel}" Foreground="{DynamicResource MutedBrush}" Margin="10,0,0,0"
                                              ToolTip="{Binding Note}" Cursor="Help" TextDecorations="{x:Null}" />
+                                  <TextBlock Text="{Binding Period}" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center"
+                                             Visibility="{Binding HasPeriod, Converter={StaticResource BooleanToVisibilityConverter}}" />
                                 </StackPanel>
                                 <TextBlock Text="{Binding Evidence}" Style="{StaticResource CaptionStyle}" Foreground="{DynamicResource TextBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
                                 <TextBlock x:Name="ObservationNote" Text="{Binding Note}" Style="{StaticResource CaptionStyle}" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
@@ -1429,6 +1431,10 @@
                             </Grid>
                           </Border>
                           <DataTemplate.Triggers>
+                            <!-- Ended episodes stay as a record, quieter than ongoing ones. -->
+                            <DataTrigger Binding="{Binding IsEnded}" Value="True">
+                              <Setter TargetName="ObservationContent" Property="Opacity" Value="0.62" />
+                            </DataTrigger>
                             <DataTrigger Binding="{Binding IsRisk}" Value="True">
                               <Setter TargetName="ObservationIconBox" Property="Background" Value="{DynamicResource WarningSoftBrush}" />
                               <Setter TargetName="ObservationIcon" Property="Stroke" Value="{DynamicResource WarningBrush}" />
@@ -2146,25 +2152,29 @@
                         </Button>
                       </Grid>
                     </Border>
-                    <Border Style="{StaticResource SettingLastRowStyle}">
-                      <UniformGrid Columns="2">
-                        <CheckBox x:Name="FollowSystemThemeCheckBox" Style="{StaticResource CheckboxCardStyle}" Margin="0,0,6,0"
+                    <Border Style="{StaticResource SettingRowStyle}">
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                          <TextBlock Text="{DynamicResource FollowSystemTheme}" Style="{StaticResource SettingTitleStyle}" />
+                          <TextBlock Text="{DynamicResource FollowSystemThemeHint}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <CheckBox x:Name="FollowSystemThemeCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
                                   AutomationProperties.Name="{DynamicResource FollowSystemTheme}"
-                                  Checked="FollowSystemThemeCheckBox_OnChanged" Unchecked="FollowSystemThemeCheckBox_OnChanged">
-                          <StackPanel>
-                            <TextBlock Text="{DynamicResource FollowSystemTheme}" Style="{StaticResource SettingTitleStyle}" TextWrapping="Wrap" />
-                            <TextBlock Text="{DynamicResource FollowSystemThemeHint}" Style="{StaticResource SettingDescriptionStyle}" />
-                          </StackPanel>
-                        </CheckBox>
-                        <CheckBox x:Name="TrayMemoryUsageIconCheckBox" Style="{StaticResource CheckboxCardStyle}" Margin="6,0,0,0"
+                                  Checked="FollowSystemThemeCheckBox_OnChanged" Unchecked="FollowSystemThemeCheckBox_OnChanged" />
+                      </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingLastRowStyle}">
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                          <TextBlock Text="{DynamicResource TrayMemoryUsageIcon}" Style="{StaticResource SettingTitleStyle}" />
+                          <TextBlock Text="{DynamicResource TrayMemoryUsageIconDescription}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <CheckBox x:Name="TrayMemoryUsageIconCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
                                   AutomationProperties.Name="{DynamicResource TrayMemoryUsageIcon}"
-                                  Checked="TrayMemoryUsageIconCheckBox_OnChanged" Unchecked="TrayMemoryUsageIconCheckBox_OnChanged">
-                          <StackPanel>
-                            <TextBlock Text="{DynamicResource TrayMemoryUsageIcon}" Style="{StaticResource SettingTitleStyle}" TextWrapping="Wrap" />
-                            <TextBlock Text="{DynamicResource TrayMemoryUsageIconDescription}" Style="{StaticResource SettingDescriptionStyle}" />
-                          </StackPanel>
-                        </CheckBox>
-                      </UniformGrid>
+                                  Checked="TrayMemoryUsageIconCheckBox_OnChanged" Unchecked="TrayMemoryUsageIconCheckBox_OnChanged" />
+                      </Grid>
                     </Border>
                   </StackPanel>
                 </Border>
@@ -2226,26 +2236,28 @@
                 <Border Grid.Row="1" Style="{StaticResource SettingsGroupCardStyle}">
                   <StackPanel>
                     <Border Style="{StaticResource SettingRowStyle}">
-                      <UniformGrid Columns="2">
-                        <CheckBox x:Name="RuntimeProgressPersistenceCheckBox" Style="{StaticResource CheckboxCardStyle}" Margin="0,0,6,0"
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                          <TextBlock Text="{DynamicResource RuntimeProgressPersistence}" Style="{StaticResource SettingTitleStyle}" ToolTip="{DynamicResource RuntimeProgressPersistenceHelp}" />
+                          <TextBlock Text="{DynamicResource RuntimeProgressPersistenceDescription}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <CheckBox x:Name="RuntimeProgressPersistenceCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
                                   AutomationProperties.Name="{DynamicResource RuntimeProgressPersistence}"
-                                  Checked="RuntimeProgressPersistenceCheckBox_OnChanged" Unchecked="RuntimeProgressPersistenceCheckBox_OnChanged">
-                          <CheckBox.ToolTip><ToolTip><TextBlock Text="{DynamicResource RuntimeProgressPersistenceHelp}" Width="360" TextWrapping="Wrap" /></ToolTip></CheckBox.ToolTip>
-                          <StackPanel>
-                            <TextBlock Text="{DynamicResource RuntimeProgressPersistence}" Style="{StaticResource SettingTitleStyle}" TextWrapping="Wrap" />
-                            <TextBlock Text="{DynamicResource RuntimeProgressPersistenceDescription}" Style="{StaticResource SettingDescriptionStyle}" />
-                          </StackPanel>
-                        </CheckBox>
-                        <CheckBox x:Name="DiagnosticDataCollectionCheckBox" Style="{StaticResource CheckboxCardStyle}" Margin="6,0,0,0"
+                                  Checked="RuntimeProgressPersistenceCheckBox_OnChanged" Unchecked="RuntimeProgressPersistenceCheckBox_OnChanged" />
+                      </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingRowStyle}">
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                          <TextBlock Text="{DynamicResource DiagnosticDataCollection}" Style="{StaticResource SettingTitleStyle}" ToolTip="{DynamicResource DiagnosticDataCollectionHelp}" />
+                          <TextBlock Text="{DynamicResource DiagnosticDataCollectionDescription}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <CheckBox x:Name="DiagnosticDataCollectionCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
                                   AutomationProperties.Name="{DynamicResource DiagnosticDataCollection}"
-                                  Checked="DiagnosticDataCollectionCheckBox_OnChanged" Unchecked="DiagnosticDataCollectionCheckBox_OnChanged">
-                          <CheckBox.ToolTip><ToolTip><TextBlock Text="{DynamicResource DiagnosticDataCollectionHelp}" Width="360" TextWrapping="Wrap" /></ToolTip></CheckBox.ToolTip>
-                          <StackPanel>
-                            <TextBlock Text="{DynamicResource DiagnosticDataCollection}" Style="{StaticResource SettingTitleStyle}" TextWrapping="Wrap" />
-                            <TextBlock Text="{DynamicResource DiagnosticDataCollectionDescription}" Style="{StaticResource SettingDescriptionStyle}" />
-                          </StackPanel>
-                        </CheckBox>
-                      </UniformGrid>
+                                  Checked="DiagnosticDataCollectionCheckBox_OnChanged" Unchecked="DiagnosticDataCollectionCheckBox_OnChanged" />
+                      </Grid>
                     </Border>
                     <Border Style="{StaticResource SettingRowStyle}">
                       <Grid>

@@ -29,6 +29,11 @@ public sealed record HealthAnomalyRow(
 {
     public bool HasSeries => Series.Count > 1;
     public bool CanAcknowledge => !IsRisk;
+    /// <summary>When it happened, e.g. "进行中 · 自 11-27 09:00 起" or "已结束 · 11-26 14:00–18:00"; empty when not applicable.</summary>
+    public string Period { get; init; } = string.Empty;
+    public bool HasPeriod => Period.Length > 0;
+    /// <summary>Ended episodes stay listed as a record, drawn quieter than ongoing ones.</summary>
+    public bool IsEnded { get; init; }
 }
 
 /// <summary>One legend entry under a chart.</summary>
@@ -638,7 +643,7 @@ public partial class MainWindow
     {
         var id = AnomalyId(anomaly);
         var seenId = $"{id}|{anomaly.From.ToUniversalTime():yyyyMMddHH}";
-        return anomaly.Kind switch
+        return (anomaly.Kind switch
     {
         HealthAnomalyKind.GrowingMemory => new HealthAnomalyRow(
             id, seenId, false,
@@ -680,7 +685,22 @@ public partial class MainWindow
                 DisplayFormat.Bytes(HealthReportBuilder.UsualMinimumExtraBytes)),
             anomaly.Series,
             T("HealthSeriesHelpPrivate"))
-    };
+    }) with
+        {
+            Period = HealthPeriod(anomaly),
+            IsEnded = !anomaly.IsOngoing
+        };
+    }
+
+    private string HealthPeriod(HealthAnomaly anomaly)
+    {
+        var from = anomaly.From.LocalDateTime;
+        if (anomaly.IsOngoing) return TF("HealthPeriodOngoingFormat", from);
+        var to = anomaly.To.LocalDateTime;
+        var end = to.Date == from.Date || (to.TimeOfDay == TimeSpan.Zero && to.Date == from.Date.AddDays(1))
+            ? to.ToString("HH:mm", CultureInfo.InvariantCulture)
+            : to.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+        return TF("HealthPeriodEndedFormat", from, end);
     }
 
     /// <summary>"Trimmed but comes right back": the existing protection suggestions, not a new rule.</summary>

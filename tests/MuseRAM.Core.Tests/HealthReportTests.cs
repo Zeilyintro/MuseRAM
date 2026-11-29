@@ -572,6 +572,151 @@ public sealed class HealthReportTests
         Assert.Equal(1000 * Mb, report.Trend.Series[^1].Values[0]);
     }
 
+    [Fact]
+    public void BackgroundActivityReportsTheLatestQualifyingStreakInsteadOfTheLongest()
+    {
+        var hours = Enumerable.Range(0, 10).Select(index => Hour(Day.AddHours(index), 3600, 50,
+            apps: new[] { App("busy", 3600, 100 * Mb, backgroundCpu: index < 5 || index is 7 or 8 ? 7 : 0) })).ToArray();
+
+        var anomaly = Assert.Single(HealthReportBuilder.Build(hours, Day.AddHours(10), 168).Anomalies);
+
+        Assert.Equal(HealthAnomalyKind.BusyInBackground, anomaly.Kind);
+        Assert.Equal(Day.AddHours(7), anomaly.From);
+        Assert.Equal(Day.AddHours(9), anomaly.To);
+        Assert.Equal(2, anomaly.Hours);
+        Assert.False(anomaly.IsOngoing);
+    }
+
+    [Theory]
+    [InlineData(2, true)]
+    [InlineData(4, true)] // Exactly two hours since the last hour ended.
+    [InlineData(4.01, false)]
+    [InlineData(8, false)] // Ended six hours ago.
+    [InlineData(1.5, true)] // The current hour is still partial.
+    public void BackgroundActivityOngoingUsesTheLastHourEnd(double nowHour, bool ongoing)
+    {
+        var hours = Enumerable.Range(0, 2).Select(index => Hour(Day.AddHours(index), 3600, 50,
+            apps: new[] { App("busy", 3600, 100 * Mb, backgroundCpu: 7) })).ToArray();
+
+        var anomaly = Assert.Single(HealthReportBuilder.Build(hours, Day.AddHours(nowHour), 24).Anomalies);
+
+        Assert.Equal(ongoing, anomaly.IsOngoing);
+    }
+
+    [Fact]
+    public void ANewerLowCoverageAppearanceEndsThePreviousActivityRecord()
+    {
+        var hours = Enumerable.Range(0, 3).Select(index => Hour(Day.AddHours(index), 3600, 50,
+            apps: new[] { App("busy", index == 2 ? 60 : 3600, 100 * Mb, backgroundCpu: 7) })).ToArray();
+
+        var anomaly = Assert.Single(HealthReportBuilder.Build(hours, Day.AddHours(3), 24).Anomalies);
+
+        Assert.Equal(Day.AddHours(2), anomaly.To);
+        Assert.False(anomaly.IsOngoing);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MemoryGrowthReportsTheLatestQualifyingRunAcrossRestarts(bool secondGrows)
+    {
+        var first = GrowthHours(400, 150, 6, 0);
+        var second = GrowthHours(400, secondGrows ? 150 : 0, 6, 0)
+            .Select(hour => hour with
+            {
+                Start = hour.Start.AddHours(6),
+                Apps = hour.Apps.Select(app => app with { MainStartFileTimeUtc = 999 }).ToArray()
+            });
+
+        var anomaly = Assert.Single(HealthReportBuilder.Build(first.Concat(second).ToArray(), Day.AddHours(12), 24).Anomalies);
+
+        Assert.Equal(HealthAnomalyKind.GrowingMemory, anomaly.Kind);
+        Assert.Equal(Day.AddHours(secondGrows ? 6 : 0), anomaly.From);
+        Assert.Equal(Day.AddHours(secondGrows ? 12 : 6), anomaly.To);
+        Assert.Equal(400 * Mb, anomaly.StartValue);
+        Assert.Equal(1300 * Mb, anomaly.EndValue);
+        Assert.Equal(secondGrows, anomaly.IsOngoing);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HandleGrowthReportsTheLatestQualifyingRunAcrossRestarts(bool secondGrows)
+    {
+        var hours = Enumerable.Range(0, 12).Select(index =>
+        {
+            var first = 8_000 + index % 6 * 1_000L;
+            var grows = index < 6 || secondGrows;
+            return Hour(Day.AddHours(index), 3600, 50, apps: new[]
+            {
+                App("handles", 3600, 100 * Mb,
+                    handlesFirst: grows ? first : 500, handlesLast: grows ? first + 1_000 : 500) with
+                {
+                    MainStartFileTimeUtc = index < 6 ? 1001 : 999
+                }
+            });
+        }).ToArray();
+
+        var anomaly = Assert.Single(HealthReportBuilder.Build(hours, Day.AddHours(12), 24).Anomalies);
+
+        Assert.Equal(HealthAnomalyKind.GrowingHandles, anomaly.Kind);
+        Assert.Equal(Day.AddHours(secondGrows ? 6 : 0), anomaly.From);
+        Assert.Equal(Day.AddHours(secondGrows ? 12 : 6), anomaly.To);
+        Assert.Equal(8_000, anomaly.StartValue);
+        Assert.Equal(14_000, anomaly.EndValue);
+        Assert.Equal(secondGrows, anomaly.IsOngoing);
+    }
+
+    [Fact]
+    public void MemoryGrowthDoesNotSearchOutsideTheSelectedRange()
+    {
+        var first = GrowthHours(400, 150, 6, 0);
+        var second = Hour(Day.AddHours(30), 3600, 50,
+            apps: new[] { App("leaky", 3600, 100 * Mb) with { MainStartFileTimeUtc = 999 } });
+
+        Assert.Empty(HealthReportBuilder.Build(first.Append(second).ToArray(), Day.AddHours(31), 24).Anomalies);
+    }
+
+    [Fact]
+    public void LargerThanUsualIsOngoingWhenItsHourIsTheLastAppearance()
+    {
+        var history = Enumerable.Range(1, 3).Select(day => Hour(Day.AddDays(-day), 3600, 50,
+            apps: new[] { App("large", 3600, 300 * Mb) }))
+            .Append(Hour(Day, 3600, 50, apps: new[] { App("large", 3600, 900 * Mb) })).ToArray();
+
+        var anomaly = Assert.Single(HealthReportBuilder.Build(history, Day.AddHours(1), 168).Anomalies);
+
+        Assert.Equal(HealthAnomalyKind.LargerThanUsual, anomaly.Kind);
+        Assert.True(anomaly.IsOngoing);
+        Assert.Equal(Day, anomaly.From);
+        Assert.Equal(Day.AddHours(1), anomaly.To);
+
+        var newerAppearance = Hour(Day.AddHours(1), 3600, 50, apps: new[] { App("large", 60, 900 * Mb) });
+        Assert.False(Assert.Single(HealthReportBuilder.Build(history.Append(newerAppearance).ToArray(),
+            Day.AddHours(1.5), 168).Anomalies).IsOngoing);
+    }
+
+    [Fact]
+    public void AnomaliesSortOngoingFirstThenEndedByMostRecentEnd()
+    {
+        var hours = Enumerable.Range(0, 12).Select(index =>
+        {
+            var apps = new List<HealthAppHour>();
+            if (index < 6)
+                apps.Add(App("old", 3600, 400 * Mb, mainFirst: (400 + index * 150) * Mb,
+                    mainLast: (550 + index * 150) * Mb));
+            if (index is 7 or 8) apps.Add(App("recent", 3600, 100 * Mb, backgroundCpu: 7));
+            if (index >= 10) apps.Add(App("ongoing", 3600, 100 * Mb, backgroundCpu: 7));
+            return Hour(Day.AddHours(index), 3600, 50, apps: apps.ToArray());
+        }).ToArray();
+
+        var anomalies = HealthReportBuilder.Build(hours, Day.AddHours(12), 24).Anomalies;
+
+        Assert.Equal(new[] { "ongoing", "recent", "old" }, anomalies.Select(anomaly => anomaly.Key));
+        Assert.Equal(new[] { true, false, false }, anomalies.Select(anomaly => anomaly.IsOngoing));
+        Assert.Equal(new[] { Day.AddHours(12), Day.AddHours(9), Day.AddHours(6) }, anomalies.Select(anomaly => anomaly.To));
+    }
+
     private static HealthHour[] GrowthHours(long startMb, long stepMb, int count, double foregroundSeconds) =>
         Enumerable.Range(0, count)
             .Select(index => Hour(Day.AddHours(index), 3600, load: 60, apps: new[]

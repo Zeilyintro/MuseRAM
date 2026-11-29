@@ -1501,15 +1501,20 @@ public sealed class MainWindowLayoutContractTests
     }
 
     [Fact]
-    public void ImportantSettingsUseSwitchesAndMinorOnesUseCheckboxCards()
+    public void SettingsUseSwitchRowsAndEditorsKeepCompactCheckboxCards()
     {
         var document = LoadDocument();
         var settings = FindNamedElement(document, "SettingsPage");
 
-        foreach (var name in new[] { "StartupCheckBox", "EnhancedSafetyCheckBox", "IntelligentCandidateSelectionCheckBox", "LongIdleOptimizationCheckBox" })
+        // 2026-11-29: the user found the large filled checkbox cards on the settings page out of
+        // place next to the switch rows, so every settings-page option is a switch row now.
+        foreach (var name in new[]
+                 {
+                     "StartupCheckBox", "EnhancedSafetyCheckBox", "IntelligentCandidateSelectionCheckBox", "LongIdleOptimizationCheckBox",
+                     "FollowSystemThemeCheckBox", "TrayMemoryUsageIconCheckBox", "RuntimeProgressPersistenceCheckBox", "DiagnosticDataCollectionCheckBox"
+                 })
             Assert.Equal("{StaticResource SafetyToggleStyle}", (string?)FindNamedElement(settings, name).Attribute("Style"));
-        foreach (var name in new[] { "FollowSystemThemeCheckBox", "TrayMemoryUsageIconCheckBox", "RuntimeProgressPersistenceCheckBox", "DiagnosticDataCollectionCheckBox" })
-            Assert.Equal("{StaticResource CheckboxCardStyle}", (string?)FindNamedElement(settings, name).Attribute("Style"));
+        Assert.DoesNotContain("CheckboxCardStyle", settings.ToString());
         foreach (var name in new[] { "ShowBuiltInProfilesCheckBox", "ShowBuiltInStableSuppressionProfilesCheckBox", "IgnorePressureCheckBox", "AllowForegroundCheckBox", "AllowIndependentBackgroundProcessTrimCheckBox" })
             Assert.Equal("{StaticResource CheckboxCardStyle}", (string?)FindNamedElement(document, name).Attribute("Style"));
 

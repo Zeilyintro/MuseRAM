@@ -653,7 +653,10 @@ public sealed record HealthAnomaly(
     long EndValue,
     double Hours,
     double Rate,
-    IReadOnlyList<double> Series);
+    IReadOnlyList<double> Series)
+{
+    public bool IsOngoing { get; init; }
+}
 
 public sealed record HealthTopApp(
     string Key,
@@ -1009,31 +1012,50 @@ public static class HealthReportBuilder
             if (GrowingHandles(items) is { } handles) anomalies.Add(handles);
         }
         anomalies.AddRange(LargerThanUsual(allHours, localNow));
+        var latestAppHours = allHours
+            .Where(hour => hour.Start <= localNow)
+            .SelectMany(hour => hour.Apps.Select(app => (app.Key, hour.Start)))
+            .GroupBy(item => item.Key, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.Max(item => item.Start), StringComparer.OrdinalIgnoreCase);
         return anomalies
-            .OrderBy(anomaly => anomaly.Kind)
+            .Select(anomaly => anomaly with
+            {
+                IsOngoing = IsOngoing(anomaly, latestAppHours[anomaly.Key], localNow)
+            })
+            .OrderByDescending(anomaly => anomaly.IsOngoing)
+            .ThenByDescending(anomaly => anomaly.IsOngoing ? DateTimeOffset.MinValue : anomaly.To)
+            .ThenBy(anomaly => anomaly.Kind)
             .ThenByDescending(anomaly => anomaly.EndValue - anomaly.StartValue)
             .ToArray();
     }
 
-    /// <summary>The latest run of hours in which the same main process kept running.</summary>
-    private static (DateTimeOffset Start, HealthAppHour App)[] LatestMainRun((DateTimeOffset Start, HealthAppHour App)[] items)
+    private static bool IsOngoing(HealthAnomaly anomaly, DateTimeOffset latestAppHour, DateTimeOffset localNow) =>
+        anomaly.To == latestAppHour.AddHours(1) && localNow - anomaly.To <= TimeSpan.FromHours(2);
+
+    /// <summary>Runs of the same known main process, newest first, retaining the existing gap rule.</summary>
+    private static IEnumerable<(DateTimeOffset Start, HealthAppHour App)[]> MainRunsNewestFirst((DateTimeOffset Start, HealthAppHour App)[] items)
     {
-        if (items.Length == 0) return items;
-        var main = items[^1].App.MainStartFileTimeUtc;
-        if (main == 0) return Array.Empty<(DateTimeOffset, HealthAppHour)>();
-        var first = items.Length - 1;
-        while (first > 0 &&
-               items[first - 1].App.MainStartFileTimeUtc == main &&
-               items[first].Start - items[first - 1].Start <= TimeSpan.FromHours(2))
+        var end = items.Length;
+        while (end > 0)
         {
-            first--;
+            var first = end - 1;
+            var main = items[first].App.MainStartFileTimeUtc;
+            while (first > 0 &&
+                   items[first - 1].App.MainStartFileTimeUtc == main &&
+                   items[first].Start - items[first - 1].Start <= TimeSpan.FromHours(2))
+            {
+                first--;
+            }
+            if (main != 0) yield return items[first..end];
+            end = first;
         }
-        return items[first..];
     }
 
-    internal static HealthAnomaly? GrowingMemory((DateTimeOffset Start, HealthAppHour App)[] items)
+    internal static HealthAnomaly? GrowingMemory((DateTimeOffset Start, HealthAppHour App)[] items) =>
+        MainRunsNewestFirst(items).Select(GrowingMemoryInRun).FirstOrDefault(anomaly => anomaly is not null);
+
+    private static HealthAnomaly? GrowingMemoryInRun((DateTimeOffset Start, HealthAppHour App)[] run)
     {
-        var run = LatestMainRun(items);
         if (run.Length < GrowthMinimumHours) return null;
         var start = run[0].App.MainPrivateFirstBytes;
         var end = run[^1].App.MainPrivateLastBytes;
@@ -1080,7 +1102,7 @@ public static class HealthReportBuilder
                 continue;
             }
             current = current.Length > 0 && consecutive ? (current.From, current.Length + 1) : (index, 1);
-            if (current.Length >= best.Length) best = current;
+            if (current.Length >= BusyMinimumHours) best = current;
         }
         if (best.Length < BusyMinimumHours) return null;
         var streak = items[best.From..(best.From + best.Length)];
@@ -1099,9 +1121,11 @@ public static class HealthReportBuilder
             items.Select(item => item.App.BackgroundCpuPercent).ToArray());
     }
 
-    internal static HealthAnomaly? GrowingHandles((DateTimeOffset Start, HealthAppHour App)[] items)
+    internal static HealthAnomaly? GrowingHandles((DateTimeOffset Start, HealthAppHour App)[] items) =>
+        MainRunsNewestFirst(items).Select(GrowingHandlesInRun).FirstOrDefault(anomaly => anomaly is not null);
+
+    private static HealthAnomaly? GrowingHandlesInRun((DateTimeOffset Start, HealthAppHour App)[] run)
     {
-        var run = LatestMainRun(items);
         if (run.Length < HandleMinimumHours) return null;
         var window = run[^HandleMinimumHours..];
         var start = window[0].App.MainHandlesFirst;
