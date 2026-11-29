@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $workspaceRoot = [System.IO.Path]::GetDirectoryName($repositoryRoot)
-$dotnet = Join-Path $workspaceRoot 'MuseRAM-DevTools\.dotnet\dotnet.exe'
+$dotnet = Join-Path $workspaceRoot 'MuseRAM-DevTools\.dotnet10\dotnet.exe'
 $cliHome = Join-Path $workspaceRoot 'MuseRAM-DevTools\dotnet-home'
 $solution = Join-Path $repositoryRoot 'MuseRAM.sln'
 

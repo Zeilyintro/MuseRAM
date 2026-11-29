@@ -5,9 +5,19 @@
     <Resource Include="Assets\MuseRAM.ico" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- .NET 10 Windows Forms brings back legacy controls (MenuItem, ContextMenu, DataGrid, ToolBar)
+         whose names clash with WPF under implicit usings; this app only uses the WPF ones. -->
+    <Using Include="System.Windows.Controls.MenuItem" Alias="MenuItem" />
+    <Using Include="System.Windows.Controls.ContextMenu" Alias="ContextMenu" />
+    <Using Include="System.Windows.Controls.DataGrid" Alias="DataGrid" />
+    <Using Include="System.Windows.Controls.DataGridCell" Alias="DataGridCell" />
+    <Using Include="System.Windows.Controls.ToolBar" Alias="ToolBar" />
+  </ItemGroup>
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
