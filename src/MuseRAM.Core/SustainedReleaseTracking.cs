@@ -54,7 +54,8 @@ public sealed class SustainedReleaseTracker
         {
             FamilyKey = family.Key,
             RunContext = runContext,
-            ProcessIds = trimmedProcessIds.ToHashSet(),
+            ProcessStartTimes = trimmedProcessIds.Distinct().ToDictionary(id => id,
+                id => family.Processes.FirstOrDefault(process => process.ProcessId == id)?.StartTimeFileTimeUtc),
             StartedAt = now,
             ReleasedBytes = releasedBytes,
             AfterTrim = Math.Max(0, workingSetAfterTrimBytes),
@@ -89,7 +90,9 @@ public sealed class SustainedReleaseTracker
             .ToLookup(process => process.ProcessId);
         foreach (var pending in _pending.Values.ToArray())
         {
-            var remaining = pending.ProcessIds.SelectMany(id => processes[id]).ToArray();
+            var remaining = pending.ProcessStartTimes.SelectMany(identity => processes[identity.Key]
+                .Where(process => !identity.Value.HasValue ||
+                    process.StartTimeFileTimeUtc == identity.Value)).ToArray();
             if (remaining.Length == 0)
             {
                 Complete(pending, now, SustainedReleaseEndReason.ProcessesExited);
@@ -113,6 +116,17 @@ public sealed class SustainedReleaseTracker
                 pending.At120Seconds ??= pending.Last;
             if (elapsed >= Horizon) Complete(pending, now, SustainedReleaseEndReason.Horizon);
         }
+    }
+
+    public IReadOnlyList<string> TrackingFamilyKeys() => _pending.Keys.ToArray();
+
+    public double? CurrentRetentionRatio(string familyKey)
+    {
+        if (!_pending.TryGetValue(familyKey, out var pending)) return null;
+        // Last is updated only from samples matching the identities captured at Begin.
+        var regrowth = Math.Max(0, pending.Last - pending.AfterTrim);
+        return (double)Math.Clamp(pending.ReleasedBytes - regrowth, 0, pending.ReleasedBytes) /
+            pending.ReleasedBytes;
     }
 
     public void Stop(DateTimeOffset now)
@@ -161,7 +175,7 @@ public sealed class SustainedReleaseTracker
     {
         public required string FamilyKey;
         public OptimizationRunContext? RunContext;
-        public required HashSet<int> ProcessIds;
+        public required Dictionary<int, long?> ProcessStartTimes;
         public DateTimeOffset StartedAt;
         public long ReleasedBytes;
         public long AfterTrim;

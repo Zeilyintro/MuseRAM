@@ -250,7 +250,8 @@ public static class ProcessRetentionPresentation
             return hasLongTermStableReference
                 ? ProcessRetentionIndicator.LongTermStableState
                 : ProcessRetentionIndicator.SessionStableState;
-        if (exclusionReasons.Contains(CandidateExclusionReason.AutomaticBackoff))
+        if (exclusionReasons.Contains(CandidateExclusionReason.AutomaticBackoff) ||
+            exclusionReasons.Contains(CandidateExclusionReason.ReleasePacing))
             return ProcessRetentionIndicator.AutomaticBackoff;
         if (exclusionReasons.Contains(CandidateExclusionReason.BelowFamilyWorkingSet) ||
             (!hasProcessableTargets &&
@@ -269,7 +270,8 @@ public static class ProcessRetentionPresentation
             return ProcessRetentionIndicator.Cooldown;
         if (exclusionReasons.Contains(CandidateExclusionReason.VisibleWindowWait))
             return ProcessRetentionIndicator.VisibleWindowWait;
-        if (exclusionReasons.Contains(CandidateExclusionReason.ActiveProcessRelationship) ||
+        if (exclusionReasons.Contains(CandidateExclusionReason.TaskProcessWorking) ||
+            exclusionReasons.Contains(CandidateExclusionReason.ActiveProcessRelationship) ||
             exclusionReasons.Contains(CandidateExclusionReason.GamingProtection))
             return ProcessRetentionIndicator.RelationshipActivity;
         if (exclusionReasons.Contains(CandidateExclusionReason.BelowIdleScore))

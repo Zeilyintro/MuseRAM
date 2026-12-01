@@ -1876,7 +1876,7 @@ public sealed class ActivityThresholdShadowTracker
             now,
             settings.ActiveCpuThresholdPercent,
             settings.ActiveIoThresholdBytesPerSecond);
-        var readiness = baselineState.CandidateIdleTracker.Observe(families, settings);
+        var readiness = baselineState.CandidateIdleTracker.Observe(families, settings, now);
         return _states.Values
         .Select(state => new ActivityThresholdShadowState(state.Experiment, activity, readiness))
         .ToArray();
@@ -2107,6 +2107,12 @@ public static class CandidatePlanCalibrationPolicy
         var automaticBackoffFamilies = FamilyKeysWithReason(
             evaluations,
             CandidateExclusionReason.AutomaticBackoff);
+        var releasePacingFamilies = FamilyKeysWithReason(evaluations, CandidateExclusionReason.ReleasePacing);
+        // The fallback only has family summaries; retain its task hold conservatively for that family.
+        var workingTaskProcessIds = families
+            .Where(family => evaluations.GetValueOrDefault(family.Key)?.ExclusionReasons.Contains(
+                CandidateExclusionReason.TaskProcessWorking) == true)
+            .SelectMany(family => family.Processes).Select(process => process.ProcessId).ToHashSet();
         var pendingReboundObservationFamilies = FamilyKeysWithReason(
             evaluations,
             CandidateExclusionReason.ReboundObservationPending);
@@ -2150,7 +2156,9 @@ public static class CandidatePlanCalibrationPolicy
             lastTrimProcessStartTimes: null,
             automaticBackoffComponents: automaticBackoffComponents,
             pendingReboundObservationComponents: pendingReboundObservationComponents,
-            stableSuppressedComponents: stableSuppressedComponents);
+            stableSuppressedComponents: stableSuppressedComponents,
+            releasePacingFamilies: releasePacingFamilies,
+            workingTaskProcessIds: workingTaskProcessIds);
     }
 
     private static ProfileParameterShadowMetric CreateProfileParameterShadowMetric(

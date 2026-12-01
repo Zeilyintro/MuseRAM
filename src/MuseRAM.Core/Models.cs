@@ -261,7 +261,9 @@ public enum CandidateExclusionReason
     /// <summary>Held by a background memory cap; the cap, not trimming, controls it.</summary>
     MemoryCapped,
     /// <summary>Frozen by the user (manual freeze); it is thawed, not trimmed.</summary>
-    Frozen
+    Frozen,
+    ReleasePacing,
+    TaskProcessWorking
 }
 
 public sealed record CandidateEvaluation(
@@ -286,7 +288,10 @@ public sealed record CandidateEvaluation(
 public sealed record CandidateIdleReadiness(
     int ProcessId,
     int ConsecutiveReliableLowActivitySamples,
-    bool IsReady);
+    bool IsReady)
+{
+    public DateTimeOffset? LowActivitySince { get; init; }
+}
 
 public sealed record TrimResult(
     int ProcessId,

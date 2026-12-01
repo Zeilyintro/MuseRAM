@@ -169,6 +169,101 @@ public sealed class SustainedReleaseTrackerTests
         Assert.Equal(64, Assert.Single(tracker.DrainCompleted()).ForegroundEntriesLast2HoursAtTrim);
     }
 
+    [Fact]
+    public void ReusedPidEndsTrackingWithoutCountingReplacementSample()
+    {
+        var tracker = new SustainedReleaseTracker();
+        var original = Family(300) with
+        {
+            Processes = [Process(1, 300) with { StartTimeFileTimeUtc = 100 }]
+        };
+        tracker.Begin(original, [1], 100, 200, null, Start);
+        tracker.Observe([original with
+        {
+            Processes = [original.Processes[0] with { WorkingSetBytes = 140 }]
+        }], Start.AddSeconds(30));
+        Assert.Equal(0.8d, tracker.CurrentRetentionRatio("app"));
+
+        tracker.Observe([original with
+        {
+            Processes = [original.Processes[0] with { StartTimeFileTimeUtc = 200, WorkingSetBytes = 900 }]
+        }], Start.AddSeconds(60));
+
+        var outcome = Assert.Single(tracker.DrainCompleted());
+        Assert.Equal(SustainedReleaseEndReason.ProcessesExited, outcome.EndReason);
+        Assert.Equal(140, outcome.EndWorkingSetBytes);
+        Assert.Equal(140, outcome.MaxWorkingSetBytes);
+        Assert.Equal(160, outcome.SustainedReleasedBytes);
+        Assert.Equal(1, outcome.SampleCount);
+        Assert.Null(tracker.CurrentRetentionRatio("app"));
+        Assert.Empty(tracker.TrackingFamilyKeys());
+    }
+
+    [Fact]
+    public void ReusedPidIsExcludedWhileOtherTrimmedProcessRemains()
+    {
+        var tracker = new SustainedReleaseTracker();
+        var original = Family(300) with
+        {
+            Processes = [Process(1, 150) with { StartTimeFileTimeUtc = 100 },
+                Process(2, 150) with { StartTimeFileTimeUtc = 200 }]
+        };
+        tracker.Begin(original, [1, 2], 100, 200, null, Start);
+        tracker.Observe([original with
+        {
+            Processes = [original.Processes[0] with { StartTimeFileTimeUtc = 300, WorkingSetBytes = 900 },
+                original.Processes[1] with { WorkingSetBytes = 140 }]
+        }], Start.AddSeconds(30));
+
+        Assert.Equal(0.8d, tracker.CurrentRetentionRatio("app"));
+        Assert.Empty(tracker.DrainCompleted());
+        tracker.Observe([original with
+        {
+            Processes = [original.Processes[0] with { StartTimeFileTimeUtc = 300, WorkingSetBytes = 900 }]
+        }], Start.AddSeconds(60));
+        var outcome = Assert.Single(tracker.DrainCompleted());
+        Assert.Equal(SustainedReleaseEndReason.ProcessesExited, outcome.EndReason);
+        Assert.Equal(140, outcome.EndWorkingSetBytes);
+        Assert.Equal(1, outcome.SampleCount);
+    }
+
+    [Fact]
+    public void KnownIdentityDoesNotMatchSampleWithMissingStartTime()
+    {
+        var tracker = new SustainedReleaseTracker();
+        tracker.Begin(Family(300) with
+        {
+            Processes = [Process(1, 300) with { StartTimeFileTimeUtc = 100 }]
+        }, [1], 100, 200, null, Start);
+        tracker.Observe([Family(900)], Start.AddSeconds(30));
+        var outcome = Assert.Single(tracker.DrainCompleted());
+        Assert.Equal(SustainedReleaseEndReason.ProcessesExited, outcome.EndReason);
+        Assert.Equal(0, outcome.SampleCount);
+        Assert.Equal(100, outcome.EndWorkingSetBytes);
+        Assert.Null(tracker.CurrentRetentionRatio("app"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnknownInitialStartTimeFallsBackToPid(bool missingProcessAtBegin)
+    {
+        var tracker = new SustainedReleaseTracker();
+        var family = missingProcessAtBegin ? Family(300) with { Processes = [] } : Family(300);
+        tracker.Begin(family, [1], 100, 200, null, Start);
+        tracker.Observe([Family(140) with
+        {
+            Processes = [Process(1, 140) with { StartTimeFileTimeUtc = 200 }]
+        }], Start.AddSeconds(30));
+        Assert.Equal(0.8d, tracker.CurrentRetentionRatio("app"));
+        Assert.Empty(tracker.DrainCompleted());
+        tracker.Observe([], Start.AddSeconds(60));
+        var outcome = Assert.Single(tracker.DrainCompleted());
+        Assert.Equal(SustainedReleaseEndReason.ProcessesExited, outcome.EndReason);
+        Assert.Equal(140, outcome.EndWorkingSetBytes);
+        Assert.Equal(1, outcome.SampleCount);
+    }
+
     private static SustainedReleaseTracker Begin()
     {
         var tracker = new SustainedReleaseTracker();

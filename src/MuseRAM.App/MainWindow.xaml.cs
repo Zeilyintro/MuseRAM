@@ -57,7 +57,8 @@ public partial class MainWindow : Window
     private readonly ReboundHistoryStore _reboundHistoryStore = new();
     private readonly ProcessIoCalibrationTracker _processIoCalibrationTracker = new();
     private readonly SustainedReleaseTracker _sustainedReleaseTracker = new();
-    private bool _sustainedReleaseDiagnosticsActive;
+    private readonly ReleasePacingPolicy _releasePacingPolicy = new();
+    private readonly TaskActivityTracker _taskActivityTracker = new();
     private readonly ProcessCpuCalibrationTracker _processCpuCalibrationTracker = new();
     private readonly ActivityThresholdShadowTracker _activityThresholdShadowTracker = new();
     private readonly DiagnosticLog _diagnosticLog;
@@ -447,7 +448,9 @@ public partial class MainWindow : Window
                 EnhancedSafety = _settings.EnhancedSafety,
                 IntelligentCandidateSelection = _settings.IntelligentCandidateSelection
             };
-            _candidateIdleReadiness = _candidateIdleTracker.Observe(_families, candidateIdleSettings);
+            var candidateObservedAt = DateTimeOffset.Now;
+            _candidateIdleReadiness = _candidateIdleTracker.Observe(_families, candidateIdleSettings, candidateObservedAt);
+            _taskActivityTracker.Observe(_families, candidateObservedAt);
             RefreshProtectedList();
             RefreshApplicationRuleList();
             var learningRevision = _applicationBackoffTracker.LearningRevision;
@@ -455,19 +458,8 @@ public partial class MainWindow : Window
                 _families,
                 DateTimeOffset.Now,
                 _settings.IntelligentCandidateSelection);
-            if (_settings.DiagnosticDataCollectionEnabled)
-            {
-                _sustainedReleaseDiagnosticsActive = true;
-                _sustainedReleaseTracker.Observe(_families, DateTimeOffset.Now);
-                foreach (var sustainedOutcome in _sustainedReleaseTracker.DrainCompleted())
-                    QueueCalibrationWrite(() => _calibrationMetricsStore.AppendSustainedRelease(sustainedOutcome));
-            }
-            else if (_sustainedReleaseDiagnosticsActive)
-            {
-                _sustainedReleaseTracker.Stop(DateTimeOffset.Now);
-                _sustainedReleaseTracker.DrainCompleted();
-                _sustainedReleaseDiagnosticsActive = false;
-            }
+            _sustainedReleaseTracker.Observe(_families, candidateObservedAt);
+            DrainSustainedReleaseOutcomes();
             foreach (var outcome in _applicationBackoffTracker.DrainCompletedOutcomes())
             {
                 var completedOutcome = outcome;
@@ -1679,6 +1671,9 @@ public partial class MainWindow : Window
             pendingReboundObservationComponents: learningFilters.PendingComponents,
             stableSuppressedComponents: learningFilters.StableComponents,
             cappedComponents: _memoryCaps.CappedComponentKeys,
+            releasePacingFamilies: _releasePacingPolicy.BlockedFamilyKeys(now, _sustainedReleaseTracker),
+            enforceWindowlessQuietPeriod: true,
+            workingTaskProcessIds: _taskActivityTracker.WorkingTaskProcessIds(_families, now),
             frozenComponents: _freezes.FrozenComponentKeys,
             automaticThresholdOverrides: ApplicationOptimizationRulePolicy.CreateAutomaticThresholdOverrides(
                 ApplicationOptimizationRuleSettings.Resolve(_settings),
@@ -3630,6 +3625,9 @@ public partial class MainWindow : Window
                     pendingReboundObservationComponents: learningFilters.PendingComponents,
                     stableSuppressedComponents: learningFilters.StableComponents,
             cappedComponents: _memoryCaps.CappedComponentKeys,
+            releasePacingFamilies: _releasePacingPolicy.BlockedFamilyKeys(planNow, _sustainedReleaseTracker),
+            enforceWindowlessQuietPeriod: true,
+            workingTaskProcessIds: _taskActivityTracker.WorkingTaskProcessIds(_families, planNow),
             frozenComponents: _freezes.FrozenComponentKeys,
                     automaticThresholdOverrides: followAutomaticRuleOverrides);
             if (longIdle)
@@ -3890,13 +3888,10 @@ public partial class MainWindow : Window
                 if (familyHasReliableMeasurement)
                 {
                     var releasedBytes = Math.Max(0, familyBefore - familyAfter);
-                    if (_settings.DiagnosticDataCollectionEnabled)
-                    {
-                        _sustainedReleaseDiagnosticsActive = true;
-                        _sustainedReleaseTracker.Begin(
-                            candidate.Family, succeededProcessIds, familyAfter, releasedBytes,
-                            runContext, DateTimeOffset.Now, workingSetBeforeTrimBytesForPrevious: null);
-                    }
+                    _sustainedReleaseTracker.Begin(
+                        candidate.Family, succeededProcessIds, familyAfter, releasedBytes,
+                        runContext, DateTimeOffset.Now, workingSetBeforeTrimBytesForPrevious: null);
+                    DrainSustainedReleaseOutcomes();
                     _applicationReboundDetailTracker.Track(
                         candidate.Family.Key,
                         candidate.Family.DisplayName,
@@ -5472,13 +5467,10 @@ public partial class MainWindow : Window
                 }
 
                 if (trackedProcessIds.Count == 0) continue;
-                if (_settings.DiagnosticDataCollectionEnabled)
-                {
-                    _sustainedReleaseDiagnosticsActive = true;
-                    _sustainedReleaseTracker.Begin(
-                        family, trackedProcessIds, after, before - after,
-                        null, DateTimeOffset.Now, workingSetBeforeTrimBytesForPrevious: null);
-                }
+                _sustainedReleaseTracker.Begin(
+                    family, trackedProcessIds, after, before - after,
+                    null, DateTimeOffset.Now, workingSetBeforeTrimBytesForPrevious: null);
+                DrainSustainedReleaseOutcomes();
                 _globalReclaimDetailTracker.Track(
                     family.Key,
                     family.DisplayName,
@@ -11586,6 +11578,16 @@ public partial class MainWindow : Window
         }
     }
 
+    private void DrainSustainedReleaseOutcomes()
+    {
+        foreach (var outcome in _sustainedReleaseTracker.DrainCompleted())
+        {
+            _releasePacingPolicy.RecordOutcome(outcome);
+            if (_settings.DiagnosticDataCollectionEnabled)
+                QueueCalibrationWrite(() => _calibrationMetricsStore.AppendSustainedRelease(outcome));
+        }
+    }
+
     private void RecordCandidateCalibration(
         OptimizationPlan plan,
         OptimizationSettings settings,
@@ -11623,6 +11625,9 @@ public partial class MainWindow : Window
                 pendingReboundObservationComponents: learningFilters.PendingComponents,
                 stableSuppressedComponents: learningFilters.StableComponents,
             cappedComponents: _memoryCaps.CappedComponentKeys,
+            releasePacingFamilies: _releasePacingPolicy.BlockedFamilyKeys(recordedAt, _sustainedReleaseTracker),
+            enforceWindowlessQuietPeriod: true,
+            workingTaskProcessIds: _taskActivityTracker.WorkingTaskProcessIds(_families, recordedAt),
             frozenComponents: _freezes.FrozenComponentKeys);
             if (runContext.Trigger != OptimizationTriggerKind.LongIdle) return readOnlyPlan;
             var minimumIdle = TimeSpan.FromMinutes(
@@ -11888,6 +11893,9 @@ public partial class MainWindow : Window
             pendingReboundObservationComponents: learningFilters.PendingComponents,
             stableSuppressedComponents: learningFilters.StableComponents,
             cappedComponents: _memoryCaps.CappedComponentKeys,
+            releasePacingFamilies: _releasePacingPolicy.BlockedFamilyKeys(now, _sustainedReleaseTracker),
+            enforceWindowlessQuietPeriod: true,
+            workingTaskProcessIds: _taskActivityTracker.WorkingTaskProcessIds(_families, now),
             frozenComponents: _freezes.FrozenComponentKeys);
         var runContext = CreateOptimizationRunContext(
             _settings,
@@ -11962,6 +11970,9 @@ public partial class MainWindow : Window
             pendingReboundObservationComponents: learningFilters.PendingComponents,
             stableSuppressedComponents: learningFilters.StableComponents,
             cappedComponents: _memoryCaps.CappedComponentKeys,
+            releasePacingFamilies: _releasePacingPolicy.BlockedFamilyKeys(now, _sustainedReleaseTracker),
+            enforceWindowlessQuietPeriod: true,
+            workingTaskProcessIds: _taskActivityTracker.WorkingTaskProcessIds(_families, now),
             frozenComponents: _freezes.FrozenComponentKeys);
         var metric = LargeMemoryOpportunityPolicy.CreateMetric(
             runContext,

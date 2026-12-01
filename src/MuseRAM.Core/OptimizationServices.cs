@@ -350,12 +350,15 @@ public static class ApplicationFamilyGrouper
 public sealed class CandidateIdleTracker
 {
     public const int MinimumReliableLowActivitySamples = 2;
+    public static readonly TimeSpan WindowlessQuietPeriod = TimeSpan.FromMinutes(2);
     private readonly Dictionary<int, History> _history = new();
 
     public IReadOnlyDictionary<int, CandidateIdleReadiness> Observe(
         IReadOnlyList<ProcessFamilySnapshot> families,
-        OptimizationSettings settings)
+        OptimizationSettings settings,
+        DateTimeOffset? now = null)
     {
+        var observedAt = now ?? DateTimeOffset.Now;
         var result = new Dictionary<int, CandidateIdleReadiness>();
         var seenProcessIds = new HashSet<int>();
         foreach (var process in families.SelectMany(family => family.Processes))
@@ -373,15 +376,22 @@ public sealed class CandidateIdleTracker
             var lowActivitySamples = isReliablyLowActivity
                 ? previousLowActivitySamples + 1
                 : 0;
+            var lowActivitySince = isReliablyLowActivity
+                ? (hasSameIdentity ? history!.LowActivitySince : null) ?? observedAt
+                : (DateTimeOffset?)null;
             _history[process.ProcessId] = new History(
                 process.StartTimeFileTimeUtc,
                 process.Name,
                 process.ExecutablePath,
-                lowActivitySamples);
+                lowActivitySamples,
+                lowActivitySince);
             result[process.ProcessId] = new CandidateIdleReadiness(
                 process.ProcessId,
                 lowActivitySamples,
-                lowActivitySamples >= MinimumReliableLowActivitySamples);
+                lowActivitySamples >= MinimumReliableLowActivitySamples)
+            {
+                LowActivitySince = lowActivitySince
+            };
         }
 
         foreach (var processId in _history.Keys.Where(processId => !seenProcessIds.Contains(processId)).ToArray())
@@ -401,7 +411,8 @@ public sealed class CandidateIdleTracker
         long? StartTimeFileTimeUtc,
         string Name,
         string? ExecutablePath,
-        int ConsecutiveReliableLowActivitySamples);
+        int ConsecutiveReliableLowActivitySamples,
+        DateTimeOffset? LowActivitySince);
 }
 
 public sealed class OptimizationPlanner
@@ -435,7 +446,10 @@ public sealed class OptimizationPlanner
         IReadOnlySet<string>? stableSuppressedComponents = null,
         IReadOnlyList<AutomaticOptimizationThresholdOverride>? automaticThresholdOverrides = null,
         IReadOnlySet<string>? cappedComponents = null,
-        IReadOnlySet<string>? frozenComponents = null)
+        IReadOnlySet<string>? frozenComponents = null,
+        IReadOnlySet<string>? releasePacingFamilies = null,
+        bool enforceWindowlessQuietPeriod = false,
+        IReadOnlySet<int>? workingTaskProcessIds = null)
     {
         var unattendedSafety = !manual || enforceUnattendedSafety;
         if (!manual && !settings.IgnoreMemoryPressureThreshold && !HasMemoryPressure(memory, settings))
@@ -502,6 +516,16 @@ public sealed class OptimizationPlanner
             var initialReasons = family.Processes.Count < originalFamily.Processes.Count
                 ? new[] { CandidateExclusionReason.Protected }
                 : Array.Empty<CandidateExclusionReason>();
+            if (unattendedSafety && releasePacingFamilies?.Contains(family.Key) == true)
+            {
+                evaluations.Add(new CandidateEvaluation(
+                    family.Key, family.DisplayName, false, originalFamily.Processes.Count, 0,
+                    initialReasons.Append(CandidateExclusionReason.ReleasePacing).ToArray())
+                {
+                    TotalWorkingSetBytes = family.WorkingSetBytes
+                });
+                continue;
+            }
             var familyComponentKeys = ApplicationComponentIdentity.GroupProcesses(family).Keys;
             var hasBlockedComponent = automaticBackoffComponents is not null &&
                                       familyComponentKeys.Any(automaticBackoffComponents.Contains);
@@ -562,7 +586,9 @@ public sealed class OptimizationPlanner
                     string.Equals(item.FamilyKey, family.Key, StringComparison.OrdinalIgnoreCase)).ToArray(),
                 cappedComponents,
                 foregroundProcessIds,
-                frozenComponents);
+                frozenComponents,
+                enforceWindowlessQuietPeriod,
+                workingTaskProcessIds);
             evaluations.Add(assessment.Evaluation);
             if (assessment.Candidate is not null) candidatesByPolicy.Add(assessment.Candidate);
         }
@@ -610,7 +636,9 @@ public sealed class OptimizationPlanner
         IReadOnlyList<AutomaticOptimizationThresholdOverride>? thresholdOverrides,
         IReadOnlySet<string>? cappedComponents = null,
         IReadOnlySet<int>? foregroundProcessIds = null,
-        IReadOnlySet<string>? frozenComponents = null)
+        IReadOnlySet<string>? frozenComponents = null,
+        bool enforceWindowlessQuietPeriod = false,
+        IReadOnlySet<int>? workingTaskProcessIds = null)
     {
         var reasons = initialReasons.ToHashSet();
         var familyHasActiveProcess = family.Processes.Any(process =>
@@ -666,7 +694,9 @@ public sealed class OptimizationPlanner
                 ignoreWorkingSetMinimum: overrideSatisfied,
                 cappedComponents: cappedComponents,
                 foregroundProcessIds: foregroundProcessIds,
-                frozenComponents: frozenComponents);
+                frozenComponents: frozenComponents,
+                enforceWindowlessQuietPeriod: enforceWindowlessQuietPeriod,
+                workingTaskProcessIds: workingTaskProcessIds);
             if (processReasons.Count == 0)
             {
                 if (overrideSatisfied) overrideTargets.Add(process);
@@ -718,10 +748,14 @@ public sealed class OptimizationPlanner
         bool ignoreWorkingSetMinimum,
         IReadOnlySet<string>? cappedComponents = null,
         IReadOnlySet<int>? foregroundProcessIds = null,
-        IReadOnlySet<string>? frozenComponents = null)
+        IReadOnlySet<string>? frozenComponents = null,
+        bool enforceWindowlessQuietPeriod = false,
+        IReadOnlySet<int>? workingTaskProcessIds = null)
     {
         var reasons = new List<CandidateExclusionReason>();
         var componentKey = ApplicationComponentIdentity.ForProcess(familyKey, process);
+        if (requireIdleConfirmation && workingTaskProcessIds?.Contains(process.ProcessId) == true)
+            reasons.Add(CandidateExclusionReason.TaskProcessWorking);
         if (frozenComponents?.Contains(componentKey) == true)
             reasons.Add(CandidateExclusionReason.Frozen);
         if (cappedComponents?.Contains(componentKey) == true)
@@ -748,6 +782,12 @@ public sealed class OptimizationPlanner
         if (requireIdleConfirmation && candidateIdleReadiness is not null &&
             (!candidateIdleReadiness.TryGetValue(process.ProcessId, out var readiness) ||
              readiness.ConsecutiveReliableLowActivitySamples < requiredLowActivitySamples))
+            reasons.Add(CandidateExclusionReason.IdleConfirmationPending);
+        if (requireIdleConfirmation && enforceWindowlessQuietPeriod &&
+            !process.HasVisibleWindow && !process.HasMinimizedWindow &&
+            (candidateIdleReadiness?.GetValueOrDefault(process.ProcessId)?.LowActivitySince is not { } lowSince ||
+             now - lowSince < CandidateIdleTracker.WindowlessQuietPeriod) &&
+            !reasons.Contains(CandidateExclusionReason.IdleConfirmationPending))
             reasons.Add(CandidateExclusionReason.IdleConfirmationPending);
         if (!CanTrimInFamilyContext(
                 process,
@@ -1149,6 +1189,7 @@ public static class CandidatePreviewPolicy
         new HashSet<CandidateExclusionReason>
         {
             CandidateExclusionReason.AutomaticBackoff,
+            CandidateExclusionReason.ReleasePacing,
             CandidateExclusionReason.ReboundObservationPending
         };
 
@@ -1156,13 +1197,15 @@ public static class CandidatePreviewPolicy
         new HashSet<CandidateExclusionReason>
         {
             CandidateExclusionReason.AutomaticBackoff,
+            CandidateExclusionReason.ReleasePacing,
             CandidateExclusionReason.ReboundObservationPending,
             CandidateExclusionReason.StableStateSuppression,
             CandidateExclusionReason.UnreliableActivitySample,
             CandidateExclusionReason.IdleConfirmationPending,
             CandidateExclusionReason.CurrentCpuActivity,
             CandidateExclusionReason.CurrentIoActivity,
-            CandidateExclusionReason.ActiveProcessRelationship
+            CandidateExclusionReason.ActiveProcessRelationship,
+            CandidateExclusionReason.TaskProcessWorking
         };
 
     public static ProcessFamilySnapshot? CreateBaseEligibleFamily(

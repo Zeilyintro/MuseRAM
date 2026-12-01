@@ -3172,3 +3172,15 @@ public sealed class CalibrationMetricsStoreTests
             TargetProcessIds = targetCount > 0 ? new[] { 10544 } : Array.Empty<int>()
         };
 }
+
+public sealed class ReformRetentionPresentationTests
+{
+    [Theory]
+    [InlineData(CandidateExclusionReason.ReleasePacing, ProcessRetentionIndicator.AutomaticBackoff)]
+    [InlineData(CandidateExclusionReason.TaskProcessWorking, ProcessRetentionIndicator.RelationshipActivity)]
+    public void ReformReasonsUseExistingRetentionIndicators(
+        CandidateExclusionReason reason, ProcessRetentionIndicator expected)
+    {
+        Assert.Equal(expected, ProcessRetentionPresentation.ResolveLifecycle(new[] { reason }));
+    }
+}
