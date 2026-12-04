@@ -2762,6 +2762,47 @@ public class ProtectionRulesTests
         Assert.NotSame(second, rules.CreateContext(new[] { other }));
     }
 
+    // 2026-12-04: the normalization moved from LINQ to a single pass (it was ~40 % of MuseRAM's
+    // allocations while hidden); it must give exactly what the LINQ version gave.
+    [Theory]
+    [InlineData("NovaQuest")]
+    [InlineData("novaquest")]
+    [InlineData("Nova Quest-Helper_64.exe")]
+    [InlineData("  ")]
+    [InlineData("...")]
+    [InlineData("Ünïcödé Ÿ İstanbul ΣΙΣΥΦΟΣ")]
+    [InlineData("微信 WeChatAppEx 3.9")]
+    [InlineData("Adobe Premiere Pro 2025")]
+    public void SearchTokenMatchesTheOriginalLinqNormalization(string value)
+    {
+        var expected = string.IsNullOrWhiteSpace(value)
+            ? string.Empty
+            : new string(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+        Assert.Equal(expected, ProtectionRules.NormalizeSearchToken(value));
+    }
+
+    [Theory]
+    [InlineData("NovaQuestHelper", @"F:\Games\NovaQuest\bin\NovaQuestHelper.exe", true)]
+    [InlineData("novaquest_crash", @"F:\Games\NovaQuest\novaquest_crash.exe", true)]
+    [InlineData("NovaQuestHelper", @"F:\Other\NovaQuestHelper.exe", false)]
+    [InlineData("NovaHelper", @"F:\Games\NovaQuest\NovaHelper.exe", false)]
+    public void SuiteComponentsNeedASharedSpecificNameAndDirectory(string name, string path, bool related)
+    {
+        var rules = new ProtectionRules(new[] { ProtectedPath });
+        var process = Snapshot(30, name, path, false, string.Empty);
+
+        Assert.Equal(related, rules.CreateContext(new[] { process }).RelatedProcessIds.Contains(30));
+    }
+
+    [Fact]
+    public void GenericSuitePrefixIsNotEnoughToRelateComponents()
+    {
+        var rules = new ProtectionRules(new[] { @"F:\Games\UpdaterSuite\UpdaterSuite.exe" });
+        var process = Snapshot(31, "UpdaterSuiteAgent", @"F:\Games\UpdaterSuite\UpdaterSuiteAgent.exe", false, string.Empty);
+
+        Assert.DoesNotContain(31, rules.CreateContext(new[] { process }).RelatedProcessIds);
+    }
+
     [Fact]
     public void RelatedLauncherWindowIsProtectedByTitleToken()
     {

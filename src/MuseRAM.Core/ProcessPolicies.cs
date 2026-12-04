@@ -95,6 +95,12 @@ public sealed class ProtectionRules
     private readonly HashSet<string> _exactPaths;
     private readonly HashSet<string> _wholeFamilyPaths;
     private readonly HashSet<string> _wholeFamilyNames;
+    // Protected side of the suite check, prepared once: MatchesProtectedSuite runs for every
+    // process x every whole-family path on each sample, and normalizing both names there was
+    // ~40 % of MuseRAM's allocations while hidden (2026-12-04: ~150 of 316 MB/min).
+    private readonly SuiteEntry[] _suiteEntries;
+
+    private sealed record SuiteEntry(string NameToken, string? Directory);
 
     public ProtectionRules(
         IEnumerable<string>? executablePaths = null,
@@ -141,6 +147,11 @@ public sealed class ProtectionRules
             .Where(name => !string.IsNullOrWhiteSpace(name))
             .Select(name => name!)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _suiteEntries = _wholeFamilyPaths
+            .Select(path => new SuiteEntry(
+                NormalizeSearchToken(Path.GetFileNameWithoutExtension(path)),
+                Path.GetDirectoryName(path)))
+            .ToArray();
     }
 
     public ProtectionContext CreateContext(IEnumerable<ProcessSnapshot> processes)
@@ -215,47 +226,37 @@ public sealed class ProtectionRules
 
     private bool MatchesProtectedSuite(ProcessSnapshot process)
     {
-        if (string.IsNullOrWhiteSpace(process.ExecutablePath)) return false;
-        return _wholeFamilyPaths.Any(protectedPath => AreSuiteComponents(
-            protectedPath,
-            Path.GetFileNameWithoutExtension(protectedPath),
-            process.ExecutablePath,
-            process.Name));
-    }
-
-    private static bool AreSuiteComponents(
-        string protectedPath,
-        string protectedName,
-        string candidatePath,
-        string candidateName)
-    {
-        var namePrefix = CommonPrefix(
-            NormalizeSearchToken(protectedName),
-            NormalizeSearchToken(candidateName));
-        if (namePrefix.Length < 6 || GenericSuitePrefixes.Any(prefix =>
-                namePrefix.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+        if (_suiteEntries.Length == 0 || string.IsNullOrWhiteSpace(process.ExecutablePath)) return false;
+        var candidateToken = NormalizeSearchToken(process.Name);
+        string? candidateDirectory = null;
+        foreach (var entry in _suiteEntries)
         {
-            return false;
+            if (!IsSuiteNamePrefix(entry.NameToken, candidateToken)) continue;
+            candidateDirectory ??= Path.GetDirectoryName(process.ExecutablePath);
+            var commonDirectory = CommonDirectory(entry.Directory, candidateDirectory);
+            if (commonDirectory is not null && IsSpecificProductDirectory(commonDirectory)) return true;
         }
-
-        var commonDirectory = CommonDirectory(
-            Path.GetDirectoryName(protectedPath),
-            Path.GetDirectoryName(candidatePath));
-        return commonDirectory is not null && IsSpecificProductDirectory(commonDirectory);
+        return false;
     }
 
-    private static readonly HashSet<string> GenericSuitePrefixes = new(StringComparer.OrdinalIgnoreCase)
+    // Both tokens come from NormalizeSearchToken (lower-case letters and digits): their common
+    // prefix must be at least 6 characters and not start with a generic word such as "update".
+    private static bool IsSuiteNamePrefix(string protectedToken, string candidateToken)
+    {
+        var length = Math.Min(protectedToken.Length, candidateToken.Length);
+        var index = 0;
+        while (index < length && protectedToken[index] == candidateToken[index]) index++;
+        if (index < 6) return false;
+        var prefix = protectedToken.AsSpan(0, index);
+        foreach (var generic in GenericSuitePrefixes)
+            if (prefix.StartsWith(generic, StringComparison.OrdinalIgnoreCase)) return false;
+        return true;
+    }
+
+    private static readonly string[] GenericSuitePrefixes =
     {
         "application", "client", "helper", "launcher", "service", "setup", "update", "updater"
     };
-
-    private static string CommonPrefix(string left, string right)
-    {
-        var length = Math.Min(left.Length, right.Length);
-        var index = 0;
-        while (index < length && char.ToLowerInvariant(left[index]) == char.ToLowerInvariant(right[index])) index++;
-        return left[..index];
-    }
 
     private static string? CommonDirectory(string? left, string? right)
     {
@@ -347,10 +348,31 @@ public sealed class ProtectionRules
         processName.EndsWith("launcher", StringComparison.OrdinalIgnoreCase) ||
         processName.EndsWith("updater", StringComparison.OrdinalIgnoreCase);
 
-    private static string NormalizeSearchToken(string? value) =>
-        string.IsNullOrWhiteSpace(value)
-            ? string.Empty
-            : new string(value.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+    /// <summary>Letters and digits only, lower-cased invariantly; returns the input itself when it already is.</summary>
+    internal static string NormalizeSearchToken(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+        var count = 0;
+        var changed = false;
+        foreach (var character in value)
+        {
+            if (!char.IsLetterOrDigit(character))
+            {
+                changed = true;
+                continue;
+            }
+            count++;
+            if (char.ToLowerInvariant(character) != character) changed = true;
+        }
+        if (!changed) return value;
+        if (count == 0) return string.Empty;
+        return string.Create(count, value, static (span, source) =>
+        {
+            var index = 0;
+            foreach (var character in source)
+                if (char.IsLetterOrDigit(character)) span[index++] = char.ToLowerInvariant(character);
+        });
+    }
 
     private static string NormalizeName(string value) =>
         value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? value[..^4] : value;
