@@ -1960,6 +1960,18 @@
                     <Border Style="{StaticResource SettingRowStyle}">
                       <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                          <TextBlock Text="{DynamicResource ReleaseInterfaceWhenHidden}" Style="{StaticResource SettingTitleStyle}" />
+                          <TextBlock Text="{DynamicResource ReleaseInterfaceWhenHiddenHint}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <CheckBox x:Name="ReleaseInterfaceWhenHiddenCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
+                                  AutomationProperties.Name="{DynamicResource ReleaseInterfaceWhenHidden}"
+                                  Checked="ReleaseInterfaceWhenHiddenCheckBox_OnChanged" Unchecked="ReleaseInterfaceWhenHiddenCheckBox_OnChanged" />
+                      </Grid>
+                    </Border>
+                    <Border Style="{StaticResource SettingRowStyle}">
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
                           <TextBlock Text="{DynamicResource WindowSizeSetting}" Style="{StaticResource SettingTitleStyle}" />
                           <TextBlock Text="{DynamicResource WindowSizeSettingHint}" Style="{StaticResource SettingDescriptionStyle}" />

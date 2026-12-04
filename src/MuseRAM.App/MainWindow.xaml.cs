@@ -367,6 +367,7 @@ public partial class MainWindow : Window
                 _settings.CustomStableStateSuppressionProfiles.Count > 0;
             FollowSystemThemeCheckBox.IsChecked = _settings.FollowSystemTheme;
             TrayClickOpensMainWindowCheckBox.IsChecked = _settings.TrayClickOpensMainWindow;
+            ReleaseInterfaceWhenHiddenCheckBox.IsChecked = _settings.ReleaseInterfaceWhenHidden;
             SynchronizeColorThemeControls();
             TrayMemoryUsageIconCheckBox.IsChecked = _settings.ShowMemoryUsageInTrayIcon;
             SynchronizeUpdateFrequencyPresentation();
@@ -10218,6 +10219,19 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ReleaseInterfaceWhenHiddenCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    {
+        if (_syncingControls) return;
+        var requested = ReleaseInterfaceWhenHiddenCheckBox.IsChecked == true;
+        if (requested == _settings.ReleaseInterfaceWhenHidden) return;
+        if (!TryUpdateSettings(settings => settings.ReleaseInterfaceWhenHidden = requested))
+        {
+            _syncingControls = true;
+            ReleaseInterfaceWhenHiddenCheckBox.IsChecked = _settings.ReleaseInterfaceWhenHidden;
+            _syncingControls = false;
+        }
+    }
+
     private void ColorTheme_OnChecked(object sender, RoutedEventArgs e)
     {
         if (_syncingControls || sender is not System.Windows.Controls.RadioButton { Tag: string tag }) return;
@@ -12694,6 +12708,7 @@ public partial class MainWindow : Window
     {
         LogWindowAnimationState("hide-to-tray-before");
         Hide();
+        ReleaseInterfaceWhileHidden();
         LogWindowAnimationState("hide-to-tray-after");
     }
 
@@ -12712,6 +12727,7 @@ public partial class MainWindow : Window
             CompositionTarget.Rendering -= CompositionTarget_OnRendering;
             CompositionTarget.Rendering += CompositionTarget_OnRendering;
         }
+        RestoreReleasedInterface();
         Show();
         LogWindowAnimationState("restore-after-show");
         WindowState = WindowState.Normal;

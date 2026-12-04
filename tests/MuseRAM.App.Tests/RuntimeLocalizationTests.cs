@@ -265,6 +265,7 @@ public sealed class RuntimeLocalizationTests
             "CloseDialogTitle", "CloseDialogMessage", "CloseDialogExit", "CloseDialogTray",
             "CloseDialogRemember", "FollowSystemTheme",
             "TrayMemoryUsageIcon", "TrayMemoryUsageIconDescription", "TrayMemoryUsageFormat",
+            "ReleaseInterfaceWhenHidden", "ReleaseInterfaceWhenHiddenHint",
             "BackToOverview"
         };
 

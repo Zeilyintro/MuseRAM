@@ -792,6 +792,28 @@ public sealed class MainWindowLayoutContractTests
     }
 
     [Fact]
+    public void HiddenWindowReleasesItsInterfaceOnlyWhileInTheTray()
+    {
+        var document = LoadDocument();
+        var code = CodeText();
+        var toggle = FindNamedElement(document, "ReleaseInterfaceWhenHiddenCheckBox");
+        var hide = MethodBody(code, "private void HideToTray()", "private void RestoreFromTray()");
+        var restore = MethodBody(code, "private void RestoreFromTray()", "private void CompositionTarget_OnRendering");
+        var release = MethodBody(code, "private void ReleaseInterfaceWhileHidden()", "private void RestoreReleasedInterface()");
+
+        Assert.Equal("{StaticResource SafetyToggleStyle}", (string?)toggle.Attribute("Style"));
+        Assert.Equal("ReleaseInterfaceWhenHiddenCheckBox_OnChanged", (string?)toggle.Attribute("Checked"));
+        Assert.Equal("ReleaseInterfaceWhenHiddenCheckBox_OnChanged", (string?)toggle.Attribute("Unchecked"));
+        Assert.Contains("ReleaseInterfaceWhenHiddenCheckBox.IsChecked = _settings.ReleaseInterfaceWhenHidden", code);
+        // Released only after the window is hidden; put back before it is shown, so the first frame has the pages.
+        Assert.True(hide.IndexOf("Hide();", StringComparison.Ordinal) < hide.IndexOf("ReleaseInterfaceWhileHidden();", StringComparison.Ordinal));
+        Assert.True(restore.IndexOf("RestoreReleasedInterface();", StringComparison.Ordinal) < restore.IndexOf("Show();", StringComparison.Ordinal));
+        Assert.Contains("_settings.ReleaseInterfaceWhenHidden", release);
+        Assert.Contains("CloseManagedPopups();", release);
+        Assert.Contains("RenderMode.SoftwareOnly", release);
+    }
+
+    [Fact]
     public void TrayMemoryUsageIconIsOptionalAndReusesTheExistingMemoryRefresh()
     {
         var document = LoadDocument();

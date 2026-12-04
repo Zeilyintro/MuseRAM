@@ -66,6 +66,11 @@ public sealed class LocalSettings
     public double? WindowHeight { get; set; }
     /// <summary>Left-clicking the tray icon opens the main window instead of the quick panel.</summary>
     public bool TrayClickOpensMainWindow { get; set; }
+    /// <summary>
+    /// When the main window goes to the tray, take its interface off the window and release its
+    /// render resources (see MainWindow.HiddenRelease.cs). Reopening is slightly slower.
+    /// </summary>
+    public bool ReleaseInterfaceWhenHidden { get; set; } = true;
     /// <summary>Colour family name (see <see cref="ThemeFamily"/>); unknown values read as blue.</summary>
     public string ColorTheme { get; set; } = nameof(ThemeFamily.Blue);
     public bool FollowSystemTheme { get; set; }
@@ -187,6 +192,7 @@ public sealed class LocalSettings
         WindowWidth = WindowWidth,
         WindowHeight = WindowHeight,
         TrayClickOpensMainWindow = TrayClickOpensMainWindow,
+        ReleaseInterfaceWhenHidden = ReleaseInterfaceWhenHidden,
         ColorTheme = ColorTheme,
         FollowSystemTheme = FollowSystemTheme,
         ShowMemoryUsageInTrayIcon = ShowMemoryUsageInTrayIcon,

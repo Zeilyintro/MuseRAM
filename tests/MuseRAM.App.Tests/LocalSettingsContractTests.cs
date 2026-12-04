@@ -84,6 +84,7 @@ public sealed class LocalSettingsContractTests
         Assert.False(settings.StartWithWindows);
         Assert.True(settings.LightTheme);
         Assert.False(settings.FollowSystemTheme);
+        Assert.True(settings.ReleaseInterfaceWhenHidden);
         Assert.False(settings.EnhancedSafety);
         Assert.False(settings.IgnoreMemoryPressureThreshold);
         Assert.False(settings.IntelligentCandidateSelection);
@@ -262,6 +263,7 @@ public sealed class LocalSettingsContractTests
         Assert.True(clone.RuntimeProgressPersistenceEnabled);
         Assert.True(clone.QuickCandidateSelection);
         Assert.True(new LocalSettings { BackgroundMemoryCapEnabled = true }.DeepClone().BackgroundMemoryCapEnabled);
+        Assert.False(new LocalSettings { ReleaseInterfaceWhenHidden = false }.DeepClone().ReleaseInterfaceWhenHidden);
         Assert.Equal(40, clone.CandidateDisplayLimit);
         Assert.Equal(StableStateSuppressionMode.FasterReevaluation, clone.StableStateSuppressionMode);
         Assert.Equal(9, clone.CustomStableStateSuppression.MinimumSamples);
