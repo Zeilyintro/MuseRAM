@@ -1,4 +1,4 @@
-﻿namespace MuseRAM.Core;
+namespace MuseRAM.Core;
 
 public static class ReboundObservationPolicy
 {
@@ -277,7 +277,24 @@ public static class ApplicationFamilyGrouper
             childDirectory.StartsWith(parentDirectory + "\\", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static FamilyIdentity? IdentityFromPath(string? executablePath)
+    private static readonly BoundedIdentityCache<string, FamilyIdentity?> PathIdentityCache = new();
+    private static readonly BoundedIdentityCache<string, bool> SharedDirectoryCache = new();
+    private static readonly string WindowsDirectory = NormalizePath(
+        Environment.GetFolderPath(Environment.SpecialFolder.Windows)).TrimEnd('\\');
+    private static readonly string[] SharedDirectories =
+    {
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
+    };
+
+    private static FamilyIdentity? IdentityFromPath(string? executablePath) =>
+        IdentityCachePaths.CanCache(executablePath)
+            ? PathIdentityCache.GetOrAdd(executablePath!, static path => IdentityFromPathCore(path))
+            : IdentityFromPathCore(executablePath);
+
+    private static FamilyIdentity? IdentityFromPathCore(string? executablePath)
     {
         if (string.IsNullOrWhiteSpace(executablePath)) return null;
 
@@ -315,10 +332,13 @@ public static class ApplicationFamilyGrouper
              parent.StartsWith(child, StringComparison.OrdinalIgnoreCase));
     }
 
-    private static bool IsSharedDirectory(string directory)
+    private static bool IsSharedDirectory(string directory) =>
+        SharedDirectoryCache.GetOrAdd(directory, static path => IsSharedDirectoryCore(path));
+
+    private static bool IsSharedDirectoryCore(string directory)
     {
         var candidate = NormalizePath(directory).TrimEnd('\\');
-        var windows = NormalizePath(Environment.GetFolderPath(Environment.SpecialFolder.Windows)).TrimEnd('\\');
+        var windows = WindowsDirectory;
         if (windows.Length > 0 &&
             (candidate.Equals(windows, StringComparison.OrdinalIgnoreCase) ||
              candidate.StartsWith(windows + "\\", StringComparison.OrdinalIgnoreCase)))
@@ -326,15 +346,10 @@ public static class ApplicationFamilyGrouper
             return true;
         }
 
-        return new[]
-        {
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
-        }.Where(path => !string.IsNullOrWhiteSpace(path))
-         .Select(path => NormalizePath(path).TrimEnd('\\'))
-         .Any(path => candidate.Equals(path, StringComparison.OrdinalIgnoreCase));
+        foreach (var path in SharedDirectories)
+            if (!string.IsNullOrWhiteSpace(path) &&
+                candidate.Equals(NormalizePath(path).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 
     private static string NormalizePath(string path) => path.Trim().Replace('/', '\\').ToLowerInvariant();
@@ -463,39 +478,44 @@ public sealed class OptimizationPlanner
 
         var intelligentSelection = settings.IntelligentCandidateSelection &&
             (unattendedSafety || intelligentPreview);
-        var allProcesses = families.SelectMany(family => family.Processes).ToArray();
+        var allProcesses = new List<ProcessSnapshot>();
+        var parentById = new Dictionary<int, int?>();
+        var activeProcessIds = new HashSet<int>();
+        var foregroundProcessIds = new HashSet<int>();
+        foreach (var family in families)
+            foreach (var process in family.Processes)
+            {
+                allProcesses.Add(process);
+                // GroupBy(...).First() used the first occurrence of duplicate PIDs.
+                parentById.TryAdd(process.ProcessId, process.ParentProcessId);
+                if (IsForegroundOrActive(process, settings)) activeProcessIds.Add(process.ProcessId);
+                if (process.IsForeground) foregroundProcessIds.Add(process.ProcessId);
+            }
         var protectionContext = protection.CreateContext(allProcesses);
-        var parentById = allProcesses
-            .GroupBy(process => process.ProcessId)
-            .ToDictionary(group => group.Key, group => group.First().ParentProcessId);
-        var activeProcessIds = allProcesses
-            .Where(process => IsForegroundOrActive(process, settings))
-            .Select(process => process.ProcessId)
-            .ToHashSet();
-        var foregroundProcessIds = allProcesses
-            .Where(process => process.IsForeground)
-            .Select(process => process.ProcessId)
-            .ToHashSet();
         var evaluations = new List<CandidateEvaluation>(families.Count);
         var candidatesByPolicy = new List<OptimizationCandidate>(families.Count);
         foreach (var originalFamily in families)
         {
-            var bypassProcessIds = automaticThresholdOverrides?
-                .Where(item => item.BypassProtection &&
-                               string.Equals(item.FamilyKey, originalFamily.Key, StringComparison.OrdinalIgnoreCase))
-                .SelectMany(item => item.ProcessIds)
-                .ToHashSet() ?? new HashSet<int>();
+            List<AutomaticOptimizationThresholdOverride>? familyOverrides = null;
+            HashSet<int>? bypassProcessIds = null;
+            if (automaticThresholdOverrides is not null)
+                foreach (var item in automaticThresholdOverrides)
+                {
+                    if (!string.Equals(item.FamilyKey, originalFamily.Key, StringComparison.OrdinalIgnoreCase)) continue;
+                    (familyOverrides ??= new()).Add(item);
+                    if (item.BypassProtection) (bypassProcessIds ??= new()).UnionWith(item.ProcessIds);
+                }
             var unprotected = protection.FilterUnprotectedProcesses(originalFamily, protectionContext);
-            var unprotectedProcessIds = unprotected?.Processes
-                .Select(process => process.ProcessId)
-                .ToHashSet() ?? new HashSet<int>();
-            var allowedProcesses = originalFamily.Processes
-                .Where(process => unprotectedProcessIds.Contains(process.ProcessId) ||
-                                  bypassProcessIds.Contains(process.ProcessId))
-                .ToArray();
-            var family = allowedProcesses.Length == 0
+            var unprotectedProcessIds = new HashSet<int>();
+            if (unprotected is not null)
+                foreach (var process in unprotected.Processes) unprotectedProcessIds.Add(process.ProcessId);
+            var allowedProcesses = new List<ProcessSnapshot>(originalFamily.Processes.Count);
+            foreach (var process in originalFamily.Processes)
+                if (unprotectedProcessIds.Contains(process.ProcessId) ||
+                    bypassProcessIds?.Contains(process.ProcessId) == true) allowedProcesses.Add(process);
+            var family = allowedProcesses.Count == 0
                 ? null
-                : originalFamily with { Processes = allowedProcesses };
+                : originalFamily with { Processes = allowedProcesses.ToArray() };
             if (family is null)
             {
                 evaluations.Add(new CandidateEvaluation(
@@ -526,9 +546,20 @@ public sealed class OptimizationPlanner
                 });
                 continue;
             }
-            var familyComponentKeys = ApplicationComponentIdentity.GroupProcesses(family).Keys;
-            var hasBlockedComponent = automaticBackoffComponents is not null &&
-                                      familyComponentKeys.Any(automaticBackoffComponents.Contains);
+            var hasBlockedComponent = false;
+            var hasPendingComponent = false;
+            if (automaticBackoffComponents is not null || pendingReboundObservationComponents is not null)
+            {
+                var seenComponentKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var process in family.Processes)
+                {
+                    var key = ApplicationComponentIdentity.ForProcess(family.Key, process);
+                    // GroupProcesses exposed the first key spelling for each component.
+                    if (!seenComponentKeys.Add(key)) continue;
+                    if (automaticBackoffComponents?.Contains(key) == true) hasBlockedComponent = true;
+                    if (pendingReboundObservationComponents?.Contains(key) == true) hasPendingComponent = true;
+                }
+            }
             if (unattendedSafety &&
                 (automaticBackoffFamilies?.Contains(family.Key) == true || hasBlockedComponent))
             {
@@ -546,8 +577,6 @@ public sealed class OptimizationPlanner
                 });
                 continue;
             }
-            var hasPendingComponent = pendingReboundObservationComponents is not null &&
-                                      familyComponentKeys.Any(pendingReboundObservationComponents.Contains);
             if (unattendedSafety &&
                 (pendingReboundObservationFamilies?.Contains(family.Key) == true || hasPendingComponent))
             {
@@ -582,8 +611,7 @@ public sealed class OptimizationPlanner
                 automaticBackoffComponents,
                 pendingReboundObservationComponents,
                 stableSuppressedComponents,
-                automaticThresholdOverrides?.Where(item =>
-                    string.Equals(item.FamilyKey, family.Key, StringComparison.OrdinalIgnoreCase)).ToArray(),
+                familyOverrides,
                 cappedComponents,
                 foregroundProcessIds,
                 frozenComponents,
@@ -640,9 +668,10 @@ public sealed class OptimizationPlanner
         bool enforceWindowlessQuietPeriod = false,
         IReadOnlySet<int>? workingTaskProcessIds = null)
     {
-        var reasons = initialReasons.ToHashSet();
-        var familyHasActiveProcess = family.Processes.Any(process =>
-            activeProcessIds.Contains(process.ProcessId));
+        var reasons = new HashSet<CandidateExclusionReason>(initialReasons);
+        var familyHasActiveProcess = false;
+        foreach (var process in family.Processes)
+            if (activeProcessIds.Contains(process.ProcessId)) { familyHasActiveProcess = true; break; }
         var familyBackgroundWaitSatisfied = activity is not null &&
             activity.IdleFor >= settings.VisibleWindowIdleDelay;
         var isVisibleWindowWaiting = !ForegroundTrimPolicy.IsAllowed(settings) &&
@@ -659,14 +688,18 @@ public sealed class OptimizationPlanner
         }
 
         var overrides = thresholdOverrides ?? Array.Empty<AutomaticOptimizationThresholdOverride>();
-        var overriddenProcessIds = overrides.SelectMany(item => item.ProcessIds).ToHashSet();
-        var satisfiedOverrideProcessIds = overrides
-            .Where(item => family.Processes
-                .Where(process => item.ProcessIds.Contains(process.ProcessId) && process.HasReliableActivitySample)
-                .Sum(process => Math.Max(0, process.WorkingSetBytes)) >= item.ThresholdBytes)
-            .SelectMany(item => item.ProcessIds)
-            .ToHashSet();
-        if (overriddenProcessIds.Except(satisfiedOverrideProcessIds).Any())
+        var overriddenProcessIds = new HashSet<int>();
+        var satisfiedOverrideProcessIds = new HashSet<int>();
+        foreach (var item in overrides)
+        {
+            overriddenProcessIds.UnionWith(item.ProcessIds);
+            long workingSetBytes = 0;
+            foreach (var process in family.Processes)
+                if (item.ProcessIds.Contains(process.ProcessId) && process.HasReliableActivitySample)
+                    workingSetBytes = checked(workingSetBytes + Math.Max(0, process.WorkingSetBytes));
+            if (workingSetBytes >= item.ThresholdBytes) satisfiedOverrideProcessIds.UnionWith(item.ProcessIds);
+        }
+        if (!overriddenProcessIds.IsSubsetOf(satisfiedOverrideProcessIds))
             reasons.Add(CandidateExclusionReason.BelowFamilyWorkingSet);
 
         var normalTargets = new List<ProcessSnapshot>(family.Processes.Count);
@@ -676,7 +709,7 @@ public sealed class OptimizationPlanner
             var overridden = overriddenProcessIds.Contains(process.ProcessId);
             var overrideSatisfied = satisfiedOverrideProcessIds.Contains(process.ProcessId);
             if (overridden && !overrideSatisfied) continue;
-            var processReasons = ProcessExclusionReasons(
+            var included = ProcessExclusionReasons(
                 process,
                 settings,
                 lastTrimTimes,
@@ -696,21 +729,31 @@ public sealed class OptimizationPlanner
                 foregroundProcessIds: foregroundProcessIds,
                 frozenComponents: frozenComponents,
                 enforceWindowlessQuietPeriod: enforceWindowlessQuietPeriod,
-                workingTaskProcessIds: workingTaskProcessIds);
-            if (processReasons.Count == 0)
+                workingTaskProcessIds: workingTaskProcessIds,
+                reasons: reasons);
+            if (included)
             {
-                if (overrideSatisfied) overrideTargets.Add(process);
-                else normalTargets.Add(process);
+                if (overrideSatisfied)
+                {
+                    overrideTargets.Add(process);
+                }
+                else
+                {
+                    normalTargets.Add(process);
+                }
             }
-            else reasons.UnionWith(processReasons);
         }
-        if (normalTargets.Sum(process => Math.Max(0, process.WorkingSetBytes)) <
-            settings.MinimumFamilyWorkingSetBytes)
+        long normalWorkingSetBytes = 0;
+        foreach (var process in normalTargets)
+            normalWorkingSetBytes = checked(normalWorkingSetBytes + Math.Max(0, process.WorkingSetBytes));
+        if (normalWorkingSetBytes < settings.MinimumFamilyWorkingSetBytes)
         {
             if (normalTargets.Count > 0) reasons.Add(CandidateExclusionReason.BelowFamilyWorkingSet);
             normalTargets.Clear();
         }
-        var targets = normalTargets.Concat(overrideTargets).ToArray();
+        var targets = new ProcessSnapshot[normalTargets.Count + overrideTargets.Count];
+        normalTargets.CopyTo(targets);
+        overrideTargets.CopyTo(targets, normalTargets.Count);
         if (targets.Length == 0)
             return Assessment(family, originalProcessCount, targets, null, reasons);
 
@@ -718,19 +761,22 @@ public sealed class OptimizationPlanner
             family.Key,
             family.DisplayName,
             family.ExecutableDirectory,
-            targets.ToArray());
+            targets);
         if (isVisibleWindowWaiting)
             return Assessment(family, originalProcessCount, targets, null, reasons);
+        long potentialReleaseBytes = 0;
+        foreach (var process in targets)
+            potentialReleaseBytes = checked(potentialReleaseBytes + Math.Max(0, process.WorkingSetBytes));
         var candidate = new OptimizationCandidate(
             family,
-            targets.ToArray(),
+            targets,
             targetFamily.IdleConfidenceScore,
-            targets.Sum(process => Math.Max(0, process.WorkingSetBytes)),
+            potentialReleaseBytes,
             BuildReason(targetFamily));
         return Assessment(family, originalProcessCount, targets, candidate, reasons);
     }
 
-    private static IReadOnlyList<CandidateExclusionReason> ProcessExclusionReasons(
+    private static bool ProcessExclusionReasons(
         ProcessSnapshot process,
         OptimizationSettings settings,
         IReadOnlyDictionary<int, DateTimeOffset> lastTrimTimes,
@@ -746,49 +792,51 @@ public sealed class OptimizationPlanner
         IReadOnlySet<string>? pendingReboundObservationComponents,
         IReadOnlySet<string>? stableSuppressedComponents,
         bool ignoreWorkingSetMinimum,
+        HashSet<CandidateExclusionReason> reasons,
         IReadOnlySet<string>? cappedComponents = null,
         IReadOnlySet<int>? foregroundProcessIds = null,
         IReadOnlySet<string>? frozenComponents = null,
         bool enforceWindowlessQuietPeriod = false,
         IReadOnlySet<int>? workingTaskProcessIds = null)
     {
-        var reasons = new List<CandidateExclusionReason>();
+        var included = true;
         var componentKey = ApplicationComponentIdentity.ForProcess(familyKey, process);
         if (requireIdleConfirmation && workingTaskProcessIds?.Contains(process.ProcessId) == true)
-            reasons.Add(CandidateExclusionReason.TaskProcessWorking);
+            Exclude(CandidateExclusionReason.TaskProcessWorking);
         if (frozenComponents?.Contains(componentKey) == true)
-            reasons.Add(CandidateExclusionReason.Frozen);
+            Exclude(CandidateExclusionReason.Frozen);
         if (cappedComponents?.Contains(componentKey) == true)
-            reasons.Add(CandidateExclusionReason.MemoryCapped);
+            Exclude(CandidateExclusionReason.MemoryCapped);
         if (requireIdleConfirmation && automaticBackoffComponents?.Contains(componentKey) == true)
-            reasons.Add(CandidateExclusionReason.AutomaticBackoff);
+            Exclude(CandidateExclusionReason.AutomaticBackoff);
         if (requireIdleConfirmation && pendingReboundObservationComponents?.Contains(componentKey) == true)
-            reasons.Add(CandidateExclusionReason.ReboundObservationPending);
+            Exclude(CandidateExclusionReason.ReboundObservationPending);
         if (requireIdleConfirmation && stableSuppressedComponents?.Contains(componentKey) == true)
-            reasons.Add(CandidateExclusionReason.StableStateSuppression);
-        if (process.ProcessId == Environment.ProcessId) reasons.Add(CandidateExclusionReason.MuseRamProcess);
+            Exclude(CandidateExclusionReason.StableStateSuppression);
+        if (process.ProcessId == Environment.ProcessId) Exclude(CandidateExclusionReason.MuseRamProcess);
         if (!ignoreWorkingSetMinimum && process.WorkingSetBytes < settings.MinimumProcessWorkingSetBytes)
-            reasons.Add(CandidateExclusionReason.BelowProcessWorkingSet);
-        if (!process.HasReliableActivitySample) reasons.Add(CandidateExclusionReason.UnreliableActivitySample);
+            Exclude(CandidateExclusionReason.BelowProcessWorkingSet);
+        if (!process.HasReliableActivitySample) Exclude(CandidateExclusionReason.UnreliableActivitySample);
         if (!ForegroundTrimPolicy.IsAllowed(settings) && process.IsForeground)
-            reasons.Add(CandidateExclusionReason.Foreground);
+            Exclude(CandidateExclusionReason.Foreground);
         if (process.CpuPercent >= settings.ActiveCpuThresholdPercent)
-            reasons.Add(CandidateExclusionReason.CurrentCpuActivity);
+            Exclude(CandidateExclusionReason.CurrentCpuActivity);
         if (process.IoBytesPerSecond >= settings.ActiveIoThresholdBytesPerSecond)
-            reasons.Add(CandidateExclusionReason.CurrentIoActivity);
+            Exclude(CandidateExclusionReason.CurrentIoActivity);
         var requiredLowActivitySamples = settings.QuickCandidateSelection
             ? 1
             : CandidateIdleTracker.MinimumReliableLowActivitySamples;
-        if (requireIdleConfirmation && candidateIdleReadiness is not null &&
+        var idleConfirmationPending = requireIdleConfirmation && candidateIdleReadiness is not null &&
             (!candidateIdleReadiness.TryGetValue(process.ProcessId, out var readiness) ||
-             readiness.ConsecutiveReliableLowActivitySamples < requiredLowActivitySamples))
-            reasons.Add(CandidateExclusionReason.IdleConfirmationPending);
+             readiness.ConsecutiveReliableLowActivitySamples < requiredLowActivitySamples);
+        if (idleConfirmationPending)
+            Exclude(CandidateExclusionReason.IdleConfirmationPending);
         if (requireIdleConfirmation && enforceWindowlessQuietPeriod &&
             !process.HasVisibleWindow && !process.HasMinimizedWindow &&
             (candidateIdleReadiness?.GetValueOrDefault(process.ProcessId)?.LowActivitySince is not { } lowSince ||
              now - lowSince < CandidateIdleTracker.WindowlessQuietPeriod) &&
-            !reasons.Contains(CandidateExclusionReason.IdleConfirmationPending))
-            reasons.Add(CandidateExclusionReason.IdleConfirmationPending);
+            !idleConfirmationPending)
+            Exclude(CandidateExclusionReason.IdleConfirmationPending);
         if (!CanTrimInFamilyContext(
                 process,
                 activeProcessIds,
@@ -796,21 +844,27 @@ public sealed class OptimizationPlanner
                 familyHasActiveProcess,
                 settings,
                 foregroundProcessIds))
-            reasons.Add(CandidateExclusionReason.ActiveProcessRelationship);
+            Exclude(CandidateExclusionReason.ActiveProcessRelationship);
         if (ProcessTrimHistoryPolicy.IsCoolingDown(
                 process,
                 lastTrimTimes,
                 lastTrimProcessStartTimes,
                 now,
                 settings.ProcessCooldown))
-            reasons.Add(CandidateExclusionReason.ProcessCooldown);
-        return reasons;
+            Exclude(CandidateExclusionReason.ProcessCooldown);
+        return included;
+
+        void Exclude(CandidateExclusionReason reason)
+        {
+            reasons.Add(reason);
+            included = false;
+        }
     }
 
     private static CandidateAssessment Assessment(
         ProcessFamilySnapshot family,
         int processCount,
-        IReadOnlyCollection<ProcessSnapshot> targets,
+        ProcessSnapshot[] targets,
         OptimizationCandidate? candidate,
         IEnumerable<CandidateExclusionReason> reasons)
     {
@@ -818,7 +872,9 @@ public sealed class OptimizationPlanner
             family.Key,
             family.DisplayName,
             family.ExecutableDirectory,
-            targets.ToArray());
+            targets);
+        var targetProcessIds = new int[targets.Length];
+        for (var index = 0; index < targets.Length; index++) targetProcessIds[index] = targets[index].ProcessId;
         return new CandidateAssessment(
             candidate,
             new CandidateEvaluation(
@@ -826,14 +882,14 @@ public sealed class OptimizationPlanner
                 family.DisplayName,
                 candidate is not null,
                 processCount,
-                targets.Count,
+                targets.Length,
                 reasons.OrderBy(reason => reason).ToArray())
             {
                 LegacyIdleScore = scoredFamily.IdleScore,
                 IdleConfidenceScore = scoredFamily.IdleConfidenceScore,
                 TargetWorkingSetBytes = scoredFamily.WorkingSetBytes,
                 TotalWorkingSetBytes = family.WorkingSetBytes,
-                TargetProcessIds = targets.Select(process => process.ProcessId).ToArray()
+                TargetProcessIds = targetProcessIds
             });
     }
 
@@ -850,16 +906,19 @@ public sealed class OptimizationPlanner
         // descendant always blocks, even for helpers. Otherwise helpers of a foreground parent (e.g.
         // steamwebhelper under the Steam window) were selected every round and then skipped at
         // execution, repeating every cooldown while the user stayed in that program.
-        if (!ForegroundTrimPolicy.IsAllowed(settings) && foregroundProcessIds is { Count: > 0 } &&
-            foregroundProcessIds.Any(foregroundId =>
-                foregroundId != process.ProcessId &&
-                (IsAncestor(foregroundId, process.ProcessId, parentById) ||
-                 IsAncestor(process.ProcessId, foregroundId, parentById))))
-            return false;
-        var activeAncestors = activeProcessIds.Any(activeId =>
-            IsAncestor(activeId, process.ProcessId, parentById));
-        var activeDescendants = activeProcessIds.Any(activeId =>
-            IsAncestor(process.ProcessId, activeId, parentById));
+        if (!ForegroundTrimPolicy.IsAllowed(settings) && foregroundProcessIds is not null)
+            foreach (var foregroundId in foregroundProcessIds)
+                if (foregroundId != process.ProcessId &&
+                    (IsAncestor(foregroundId, process.ProcessId, parentById) ||
+                     IsAncestor(process.ProcessId, foregroundId, parentById))) return false;
+        var activeAncestors = false;
+        var activeDescendants = false;
+        foreach (var activeId in activeProcessIds)
+        {
+            if (!activeAncestors && IsAncestor(activeId, process.ProcessId, parentById)) activeAncestors = true;
+            if (!activeDescendants && IsAncestor(process.ProcessId, activeId, parentById)) activeDescendants = true;
+            if (activeAncestors && activeDescendants) break;
+        }
         if (!activeAncestors && !activeDescendants) return true;
         if (settings.EnhancedSafety || activeDescendants) return false;
 
@@ -878,8 +937,9 @@ public sealed class OptimizationPlanner
         var normalized = processName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
             ? processName[..^4]
             : processName;
-        return AuxiliaryProcessTokens.Any(token =>
-            normalized.Contains(token, StringComparison.OrdinalIgnoreCase));
+        foreach (var token in AuxiliaryProcessTokens)
+            if (normalized.Contains(token, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 
     private static bool IsAncestor(
@@ -888,9 +948,11 @@ public sealed class OptimizationPlanner
         IReadOnlyDictionary<int, int?> parentById)
     {
         var current = parentById.GetValueOrDefault(processId);
-        var visited = new HashSet<int>();
-        for (var depth = 0; current.HasValue && depth < 16 && visited.Add(current.Value); depth++)
+        Span<int> visited = stackalloc int[16];
+        for (var depth = 0; current.HasValue && depth < 16; depth++)
         {
+            if (visited[..depth].Contains(current.Value)) break;
+            visited[depth] = current.Value;
             if (current.Value == possibleAncestorId) return true;
             current = parentById.GetValueOrDefault(current.Value);
         }

@@ -258,7 +258,22 @@ public sealed class ProtectionRules
         "application", "client", "helper", "launcher", "service", "setup", "update", "updater"
     };
 
-    private static string? CommonDirectory(string? left, string? right)
+    private static readonly BoundedIdentityCache<(string Left, string Right), string?> CommonDirectoryCache = new();
+    private static readonly BoundedIdentityCache<string, bool> ProductDirectoryCache = new();
+    private static readonly (string Path, int MinimumSegments)[] ProductBases =
+    {
+        (Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), 2),
+        (Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), 2),
+        (Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), 1),
+        (Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), 1)
+    };
+
+    private static string? CommonDirectory(string? left, string? right) =>
+        IdentityCachePaths.CanCache(left) && IdentityCachePaths.CanCache(right)
+            ? CommonDirectoryCache.GetOrAdd((left!, right!), static pair => CommonDirectoryCore(pair.Left, pair.Right))
+            : CommonDirectoryCore(left, right);
+
+    private static string? CommonDirectoryCore(string? left, string? right)
     {
         if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)) return null;
         try
@@ -282,17 +297,16 @@ public sealed class ProtectionRules
         return null;
     }
 
-    private static bool IsSpecificProductDirectory(string directory)
+    private static bool IsSpecificProductDirectory(string directory) =>
+        IdentityCachePaths.CanCache(directory)
+            ? ProductDirectoryCache.GetOrAdd(directory, static path => IsSpecificProductDirectoryCore(path))
+            : IsSpecificProductDirectoryCore(directory);
+
+    private static bool IsSpecificProductDirectoryCore(string directory)
     {
-        var bases = new[]
+        foreach (var (basePath, minimumSegments) in ProductBases)
         {
-            (Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), 2),
-            (Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), 2),
-            (Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), 1),
-            (Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), 1)
-        };
-        foreach (var (basePath, minimumSegments) in bases.Where(item => !string.IsNullOrWhiteSpace(item.Item1)))
-        {
+            if (string.IsNullOrWhiteSpace(basePath)) continue;
             if (!directory.StartsWith(basePath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) continue;
             return Path.GetRelativePath(basePath, directory)
                 .Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries)

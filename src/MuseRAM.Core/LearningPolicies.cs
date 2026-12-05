@@ -1,5 +1,36 @@
 namespace MuseRAM.Core;
 
+// Values are immutable; the lock also makes the clear-on-capacity policy a strict bound.
+internal sealed class BoundedIdentityCache<TKey, TValue> where TKey : notnull
+{
+    internal const int Capacity = 4096;
+    private readonly Dictionary<TKey, TValue> _entries = new();
+    private readonly object _gate = new();
+
+    internal int Count { get { lock (_gate) return _entries.Count; } }
+
+    internal TValue GetOrAdd(TKey key, Func<TKey, TValue> factory)
+    {
+        lock (_gate)
+        {
+            if (_entries.TryGetValue(key, out var value)) return value;
+            value = factory(key);
+            if (_entries.Count >= Capacity) _entries.Clear();
+            _entries.Add(key, value);
+            return value;
+        }
+    }
+}
+
+internal static class IdentityCachePaths
+{
+    // Relative paths depend on the current directory, so retain their original live resolution. Callers parse either
+    // the raw or the trimmed string, so only cache when both are the same fully qualified path (rv-07: a UNC path with
+    // a leading space is fully qualified after trimming but relative as written).
+    internal static bool CanCache(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && path.Length == path.Trim().Length && Path.IsPathFullyQualified(path);
+}
+
 public readonly record struct WindowsPackageApplicationIdentity(
     string FamilyKey,
     string PackageRootDirectory,
@@ -22,7 +53,37 @@ public static class InstalledApplicationIdentity
         System.Text.RegularExpressions.RegexOptions.CultureInvariant |
         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
-    public static bool TryResolveWindowsPackage(
+    private static readonly BoundedIdentityCache<string, WindowsPackageApplicationIdentity?> PackageCache = new();
+    private static readonly BoundedIdentityCache<string, VersionedDirectoryApplicationIdentity?> VersionCache = new();
+    private static readonly string[] GenericInstallRoots =
+    {
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
+    };
+
+    public static bool TryResolveWindowsPackage(string? executablePath, out WindowsPackageApplicationIdentity identity)
+    {
+        if (!IdentityCachePaths.CanCache(executablePath))
+            return TryResolveWindowsPackageCore(executablePath, out identity);
+        var result = PackageCache.GetOrAdd(executablePath!, static path =>
+            TryResolveWindowsPackageCore(path, out var value) ? value : null);
+        identity = result.GetValueOrDefault();
+        return result.HasValue;
+    }
+
+    public static bool TryResolveVersionedDirectory(string? executablePath, out VersionedDirectoryApplicationIdentity identity)
+    {
+        if (!IdentityCachePaths.CanCache(executablePath))
+            return TryResolveVersionedDirectoryCore(executablePath, out identity);
+        var result = VersionCache.GetOrAdd(executablePath!, static path =>
+            TryResolveVersionedDirectoryCore(path, out var value) ? value : null);
+        identity = result.GetValueOrDefault();
+        return result.HasValue;
+    }
+
+    private static bool TryResolveWindowsPackageCore(
         string? executablePath,
         out WindowsPackageApplicationIdentity identity)
     {
@@ -57,7 +118,7 @@ public static class InstalledApplicationIdentity
         }
     }
 
-    public static bool TryResolveVersionedDirectory(
+    private static bool TryResolveVersionedDirectoryCore(
         string? executablePath,
         out VersionedDirectoryApplicationIdentity identity)
     {
@@ -87,15 +148,10 @@ public static class InstalledApplicationIdentity
     private static bool IsGenericInstallRoot(string directory)
     {
         var candidate = directory.TrimEnd('\\');
-        return new[]
-            {
-                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
-            }
-            .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Any(path => string.Equals(path.TrimEnd('\\'), candidate, StringComparison.OrdinalIgnoreCase));
+        foreach (var path in GenericInstallRoots)
+            if (!string.IsNullOrWhiteSpace(path) &&
+                string.Equals(path.TrimEnd('\\'), candidate, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
     }
 }
 
@@ -106,7 +162,14 @@ public static class ApplicationComponentIdentity
     public static string ForProcess(string familyKey, ProcessSnapshot process) =>
         ForExecutable(familyKey, process.ExecutablePath);
 
+    private static readonly BoundedIdentityCache<(string Family, string Path), string> ComponentCache = new();
+
     public static string ForExecutable(string familyKey, string? executablePath) =>
+        IdentityCachePaths.CanCache(executablePath)
+            ? ComponentCache.GetOrAdd((familyKey, executablePath!), static key => ForExecutableCore(key.Family, key.Path))
+            : ForExecutableCore(familyKey, executablePath);
+
+    private static string ForExecutableCore(string familyKey, string? executablePath) =>
         InstalledApplicationIdentity.TryResolveWindowsPackage(executablePath, out var package)
             ? familyKey + Separator + "package:" + package.RelativeExecutablePath
             : InstalledApplicationIdentity.TryResolveVersionedDirectory(executablePath, out var versioned)
@@ -116,14 +179,23 @@ public static class ApplicationComponentIdentity
             : familyKey;
 
     public static IReadOnlyDictionary<string, ProcessSnapshot[]> GroupProcesses(
-        ProcessFamilySnapshot family) => family.Processes
-        .GroupBy(
-            process => ForProcess(family.Key, process),
-            StringComparer.OrdinalIgnoreCase)
-        .ToDictionary(
-            group => group.Key,
-            group => group.ToArray(),
-            StringComparer.OrdinalIgnoreCase);
+        ProcessFamilySnapshot family)
+    {
+        var groups = new Dictionary<string, List<ProcessSnapshot>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var process in family.Processes)
+        {
+            var key = ForProcess(family.Key, process);
+            if (!groups.TryGetValue(key, out var group))
+            {
+                group = new List<ProcessSnapshot>();
+                groups.Add(key, group);
+            }
+            group.Add(process);
+        }
+        var result = new Dictionary<string, ProcessSnapshot[]>(groups.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in groups) result.Add(pair.Key, pair.Value.ToArray());
+        return result;
+    }
 }
 
 public static class StableStateSuppressionPolicy

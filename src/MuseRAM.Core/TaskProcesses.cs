@@ -9,35 +9,43 @@ public static class TaskProcessPolicy
 
     public static bool IsTaskProcess(ProcessSnapshot process, IReadOnlyList<ProcessFamilySnapshot> families)
     {
-        var processes = families.SelectMany(family => family.Processes)
-            .GroupBy(item => item.ProcessId).ToDictionary(group => group.Key, group => group.First());
-        var familyById = FamilyById(families);
-        return IsTaskProcess(process, processes, familyById);
+        var processes = ProcessTable(families);
+        return IsTaskProcess(process, processes);
     }
 
-    internal static Dictionary<int, string> FamilyById(IReadOnlyList<ProcessFamilySnapshot> families) =>
-        families.SelectMany(family => family.Processes.Select(process => (process.ProcessId, family.Key)))
-            .GroupBy(item => item.ProcessId).ToDictionary(group => group.Key, group => group.First().Key);
+    internal readonly record struct ProcessEntry(ProcessSnapshot Process, string FamilyKey);
+
+    internal static Dictionary<int, ProcessEntry> ProcessTable(IReadOnlyList<ProcessFamilySnapshot> families)
+    {
+        var processes = new Dictionary<int, ProcessEntry>();
+        foreach (var family in families)
+            foreach (var process in family.Processes)
+                processes.TryAdd(process.ProcessId, new ProcessEntry(process, family.Key));
+        return processes;
+    }
 
     internal static bool IsTaskProcess(
         ProcessSnapshot process,
-        IReadOnlyDictionary<int, ProcessSnapshot> processes,
-        IReadOnlyDictionary<int, string> familyById)
+        IReadOnlyDictionary<int, ProcessEntry> processes)
     {
         if (process.HasVisibleWindow || process.HasMinimizedWindow ||
-            !familyById.TryGetValue(process.ProcessId, out var familyKey)) return false;
-        var visited = new HashSet<int> { process.ProcessId };
+            !processes.TryGetValue(process.ProcessId, out var entry)) return false;
+        var familyKey = entry.FamilyKey;
+        Span<int> visited = stackalloc int[17];
+        visited[0] = process.ProcessId;
+        var visitedCount = 1;
         var current = process;
         for (var depth = 0; depth < 16; depth++)
         {
-            if (current.ParentProcessId is not { } parentId || !visited.Add(parentId) ||
-                !processes.TryGetValue(parentId, out var parent) || !IsValidParent(parent, current)) break;
+            if (current.ParentProcessId is not { } parentId || visited[..visitedCount].Contains(parentId) ||
+                !processes.TryGetValue(parentId, out var parentEntry) || !IsValidParent(parentEntry.Process, current)) break;
+            visited[visitedCount++] = parentId;
+            var parent = parentEntry.Process;
             var name = parent.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
                 ? parent.Name[..^4] : parent.Name;
             if (!ShellNames.Contains(name) &&
                 !SystemProcessPolicy.IsAlwaysExcluded(parent.Name, parent.ExecutablePath) &&
-                familyById.TryGetValue(parentId, out var parentFamily) &&
-                !string.Equals(familyKey, parentFamily, StringComparison.OrdinalIgnoreCase)) return true;
+                !string.Equals(familyKey, parentEntry.FamilyKey, StringComparison.OrdinalIgnoreCase)) return true;
             current = parent;
         }
         return false;
@@ -58,14 +66,14 @@ public sealed class TaskActivityTracker
 
     public void Observe(IReadOnlyList<ProcessFamilySnapshot> families, DateTimeOffset now)
     {
-        var processes = families.SelectMany(family => family.Processes)
-            .GroupBy(process => process.ProcessId).ToDictionary(group => group.Key, group => group.First());
+        var processes = TaskProcessPolicy.ProcessTable(families);
         foreach (var pair in _lastWorked.ToArray())
             if (!processes.TryGetValue(pair.Key, out var process) ||
-                process.StartTimeFileTimeUtc != pair.Value.StartTimeFileTimeUtc)
+                process.Process.StartTimeFileTimeUtc != pair.Value.StartTimeFileTimeUtc)
                 _lastWorked.Remove(pair.Key);
-        foreach (var process in processes.Values)
+        foreach (var entry in processes.Values)
         {
+            var process = entry.Process;
             if (process.StartTimeFileTimeUtc is not { } start || !process.HasReliableActivitySample) continue;
             if (process.CpuPercent >= TaskWorkCpuPercent || process.IoBytesPerSecond >= TaskWorkIoBytesPerSecond)
                 _lastWorked[process.ProcessId] = new WorkSample(start, now);
@@ -74,26 +82,27 @@ public sealed class TaskActivityTracker
 
     public IReadOnlySet<int> WorkingTaskProcessIds(IReadOnlyList<ProcessFamilySnapshot> families, DateTimeOffset now)
     {
-        var processes = families.SelectMany(family => family.Processes)
-            .GroupBy(process => process.ProcessId).ToDictionary(group => group.Key, group => group.First());
-        var familyById = TaskProcessPolicy.FamilyById(families);
+        var processes = TaskProcessPolicy.ProcessTable(families);
         var workingTrees = new HashSet<int>();
         foreach (var pair in _lastWorked)
         {
             if (now - pair.Value.LastWorkedAt >= TaskIdleGrace ||
-                !processes.TryGetValue(pair.Key, out var current) ||
-                current.StartTimeFileTimeUtc != pair.Value.StartTimeFileTimeUtc) continue;
-            var visited = new HashSet<int>();
-            while (visited.Add(current.ProcessId))
+                !processes.TryGetValue(pair.Key, out var entry) ||
+                entry.Process.StartTimeFileTimeUtc != pair.Value.StartTimeFileTimeUtc) continue;
+            var current = entry.Process;
+            // Valid parent start times strictly decrease, so a cycle cannot pass IsValidParent.
+            while (true)
             {
                 workingTrees.Add(current.ProcessId);
                 if (current.ParentProcessId is not { } parentId || !processes.TryGetValue(parentId, out var parent) ||
-                    !TaskProcessPolicy.IsValidParent(parent, current)) break;
-                current = parent;
+                    !TaskProcessPolicy.IsValidParent(parent.Process, current)) break;
+                current = parent.Process;
             }
         }
-        return workingTrees.Where(id => TaskProcessPolicy.IsTaskProcess(processes[id], processes, familyById))
-            .ToHashSet();
+        var result = new HashSet<int>();
+        foreach (var id in workingTrees)
+            if (TaskProcessPolicy.IsTaskProcess(processes[id].Process, processes)) result.Add(id);
+        return result;
     }
 
     private sealed record WorkSample(long StartTimeFileTimeUtc, DateTimeOffset LastWorkedAt);
