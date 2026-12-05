@@ -61,25 +61,65 @@ public sealed class ReleasePacingTests
     }
 
     [Fact]
-    public void PendingRetentionBlocksBeforeFirstCompletedOutcomeAndClampsLatestSample()
+    public void PendingRetentionClampsLatestSample()
     {
-        var policy = new ReleasePacingPolicy();
         var tracker = new SustainedReleaseTracker();
         Assert.Null(tracker.CurrentRetentionRatio("app"));
         tracker.Begin(Family(100), [10001], 100, 200, null, Start);
         Assert.Equal(1d, tracker.CurrentRetentionRatio("APP"));
         tracker.Observe([Family(200)], Start.AddMinutes(1));
         Assert.Equal(0.5d, tracker.CurrentRetentionRatio("app"));
-        Assert.Empty(policy.BlockedFamilyKeys(Start.AddMinutes(1), tracker));
-        tracker.Observe([Family(201)], Start.AddMinutes(2));
-        Assert.Contains("app", policy.BlockedFamilyKeys(Start.AddMinutes(2), tracker));
         tracker.Observe([Family(900)], Start.AddMinutes(3));
         Assert.Equal(0d, tracker.CurrentRetentionRatio("app"));
         tracker.Observe([Family(90)], Start.AddMinutes(4));
         Assert.Equal(1d, tracker.CurrentRetentionRatio("app"));
-        Assert.Empty(policy.BlockedFamilyKeys(Start.AddMinutes(4), tracker));
         tracker.Stop(Start.AddMinutes(5));
         Assert.Null(tracker.CurrentRetentionRatio("app"));
+    }
+
+    [Fact]
+    public void TrackedFamilyIsTrimmedAgainOnlyAfterGrowingPastItsSizeBeforeTrim()
+    {
+        var policy = new ReleasePacingPolicy();
+        var tracker = new SustainedReleaseTracker();
+        Assert.Null(tracker.HasGrownPastSizeBeforeTrim("app"));
+        tracker.Begin(Family(1000), [10001], 100, 900, null, Start);
+        Assert.Contains("app", policy.BlockedFamilyKeys(Start, tracker));
+        tracker.Observe([Family(600)], Start.AddMinutes(1));
+        Assert.Contains("app", policy.BlockedFamilyKeys(Start.AddMinutes(1), tracker));
+        tracker.Observe([Family(1000)], Start.AddMinutes(2));
+        Assert.Contains("APP", policy.BlockedFamilyKeys(Start.AddMinutes(2), tracker));
+        tracker.Observe([Family(1001)], Start.AddMinutes(3));
+        Assert.True(tracker.HasGrownPastSizeBeforeTrim("app"));
+        Assert.Empty(policy.BlockedFamilyKeys(Start.AddMinutes(3), tracker));
+        tracker.Observe([Family(400)], Start.AddMinutes(4));
+        Assert.Contains("app", policy.BlockedFamilyKeys(Start.AddMinutes(4), tracker));
+        tracker.Stop(Start.AddMinutes(5));
+        Assert.Null(tracker.HasGrownPastSizeBeforeTrim("app"));
+        Assert.Empty(policy.BlockedFamilyKeys(Start.AddMinutes(5), tracker));
+    }
+
+    [Fact]
+    public void GrowthInAnotherProcessOfTheFamilyCountsAsNewMemory()
+    {
+        var policy = new ReleasePacingPolicy();
+        var tracker = new SustainedReleaseTracker();
+        tracker.Begin(Family(1000), [10001], 100, 900, null, Start);
+        var trimmed = Family(150).Processes[0];
+        var grown = Family(150) with { Processes = [trimmed, trimmed with { ProcessId = 10002, WorkingSetBytes = 900 }] };
+        tracker.Observe([grown], Start.AddMinutes(1));
+        Assert.Empty(policy.BlockedFamilyKeys(Start.AddMinutes(1), tracker));
+    }
+
+    [Fact]
+    public void PoorOutcomeBlockStillAppliesAfterTrackingEnds()
+    {
+        var policy = new ReleasePacingPolicy();
+        var tracker = new SustainedReleaseTracker();
+        policy.RecordOutcome(Outcome(30));
+        tracker.Begin(Family(1000), [10001], 100, 900, null, Start);
+        tracker.Observe([Family(2000)], Start.AddMinutes(1));
+        Assert.Contains("app", policy.BlockedFamilyKeys(Start.AddMinutes(1), tracker));
     }
 
     [Fact]

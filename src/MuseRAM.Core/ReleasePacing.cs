@@ -43,8 +43,10 @@ public sealed class ReleasePacingPolicy
     public IReadOnlySet<string> BlockedFamilyKeys(DateTimeOffset now, SustainedReleaseTracker tracker)
     {
         ForgetExpired(now);
+        // While a trim is still tracked, trim the family again only once it holds more than right before that trim:
+        // below that it is mostly regrowing what was just trimmed (2026-12-04 replay: 25% vs 48% sustained).
         return _families.Keys.Concat(tracker.TrackingFamilyKeys()).Where(key => HasActiveBlock(key, now) ||
-            tracker.CurrentRetentionRatio(key) is { } ratio && ratio < PoorRetentionRatio)
+            tracker.HasGrownPastSizeBeforeTrim(key) == false)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 

@@ -57,6 +57,7 @@ public sealed class SustainedReleaseTracker
             ProcessStartTimes = trimmedProcessIds.Distinct().ToDictionary(id => id,
                 id => family.Processes.FirstOrDefault(process => process.ProcessId == id)?.StartTimeFileTimeUtc),
             StartedAt = now,
+            FamilyBytesBeforeTrim = family.WorkingSetBytes,
             ReleasedBytes = releasedBytes,
             AfterTrim = Math.Max(0, workingSetAfterTrimBytes),
             Last = Math.Max(0, workingSetAfterTrimBytes),
@@ -88,8 +89,11 @@ public sealed class SustainedReleaseTracker
 
         var processes = families.SelectMany(family => family.Processes)
             .ToLookup(process => process.ProcessId);
+        var familyBytes = families.GroupBy(family => family.Key, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.Sum(family => family.WorkingSetBytes), StringComparer.OrdinalIgnoreCase);
         foreach (var pending in _pending.Values.ToArray())
         {
+            pending.CurrentFamilyBytes = familyBytes.TryGetValue(pending.FamilyKey, out var bytes) ? bytes : 0;
             var remaining = pending.ProcessStartTimes.SelectMany(identity => processes[identity.Key]
                 .Where(process => !identity.Value.HasValue ||
                     process.StartTimeFileTimeUtc == identity.Value)).ToArray();
@@ -119,6 +123,15 @@ public sealed class SustainedReleaseTracker
     }
 
     public IReadOnlyList<string> TrackingFamilyKeys() => _pending.Keys.ToArray();
+
+    /// <summary>
+    /// While a trim is tracked: whether the family now holds more than it did right before that trim, i.e. it gained
+    /// new memory rather than only regrowing what was trimmed. Null when the family is not being tracked.
+    /// </summary>
+    public bool? HasGrownPastSizeBeforeTrim(string familyKey) =>
+        _pending.TryGetValue(familyKey, out var pending)
+            ? pending.CurrentFamilyBytes is { } current && current > pending.FamilyBytesBeforeTrim
+            : null;
 
     public double? CurrentRetentionRatio(string familyKey)
     {
@@ -177,6 +190,8 @@ public sealed class SustainedReleaseTracker
         public OptimizationRunContext? RunContext;
         public required Dictionary<int, long?> ProcessStartTimes;
         public DateTimeOffset StartedAt;
+        public long FamilyBytesBeforeTrim;
+        public long? CurrentFamilyBytes;
         public long ReleasedBytes;
         public long AfterTrim;
         public long Last;
