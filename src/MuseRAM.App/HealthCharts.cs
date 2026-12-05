@@ -1415,6 +1415,7 @@ public sealed class HealthSelfLiveChart : FrameworkElement
     // Memory moves in steps (a collection, a burst of allocations); drawn as is, every step is a
     // hard corner. The line is softened over a few seconds; the figure beside it stays exact.
     private const double SmoothingSeconds = 1.5;
+    private const int GlideFrameRate = 15;
 
     public static readonly DependencyProperty StrokeProperty = DependencyProperty.Register(
         nameof(Stroke), typeof(Brush), typeof(HealthSelfLiveChart),
@@ -1574,7 +1575,10 @@ public sealed class HealthSelfLiveChart : FrameworkElement
 
         if (lead > 0)
         {
-            _shift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, -lead, Glide));
+            var slide = new DoubleAnimation(0, -lead, Glide);
+            // A few pixels a second needs nowhere near the display rate; each frame is UI-thread work.
+            Timeline.SetDesiredFrameRate(slide, GlideFrameRate);
+            _shift.BeginAnimation(TranslateTransform.XProperty, slide);
         }
         else
         {
