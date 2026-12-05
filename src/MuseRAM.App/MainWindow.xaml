@@ -2104,7 +2104,7 @@
                           <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                           <TextBlock Text="{DynamicResource LongIdleMinutes}" Style="{StaticResource CaptionStyle}" VerticalAlignment="Bottom" />
-                          <Slider x:Name="LongIdleMinutesSlider" Style="{StaticResource EditorSliderStyle}" Minimum="30" Maximum="360" TickFrequency="10" IsSnapToTickEnabled="True"
+                          <Slider x:Name="LongIdleMinutesSlider" Style="{StaticResource EditorSliderStyle}" Minimum="5" Maximum="60" TickFrequency="5" IsSnapToTickEnabled="True"
                                   Grid.Row="1" Grid.ColumnSpan="2"
                                   AutomationProperties.Name="{DynamicResource LongIdleMinutes}"
                                   ToolTip="{DynamicResource LongIdleMinutesHelp}"

@@ -1883,6 +1883,8 @@ public sealed class MainWindowLayoutContractTests
         Assert.True(resourceSampling > noActionExit);
         Assert.Contains("if (recordOptimizationRun)", optimization);
         Assert.Contains("LongIdleOptimizationPolicy.CanEvaluate", code);
+        Assert.Contains("LongIdleOptimizationPolicy.Evaluate", code);
+        Assert.Contains("_awayEpisode.AlreadyOptimizedThisAway", code);
         Assert.Contains("_lastCandidateCalibrations.TryGetValue(runContext.Trigger", code);
         Assert.Contains("OptimizationTriggerKind.Automatic or OptimizationTriggerKind.LongIdle", code);
     }
@@ -2409,7 +2411,7 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
 
         Assert.Contains("x:Name=\"LongIdleOptimizationCheckBox\"", layout);
-        Assert.Contains("x:Name=\"LongIdleMinutesSlider\" Style=\"{StaticResource EditorSliderStyle}\" Minimum=\"30\" Maximum=\"360\"", layout);
+        Assert.Contains("x:Name=\"LongIdleMinutesSlider\" Style=\"{StaticResource EditorSliderStyle}\" Minimum=\"5\" Maximum=\"60\"", layout);
         Assert.Contains("LongIdleMinutesPanel.Visibility = requested ? Visibility.Visible : Visibility.Collapsed", code);
         Assert.Contains("Text=\"{Binding IdleStatus}\"", layout);
         Assert.Contains("Text=\"{DynamicResource IdleStatusColumn}\"", layout);
@@ -2428,7 +2430,8 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("var planningSettings = longIdle", code);
         Assert.Contains("settings with { MaxApplications = 0 }", code);
         Assert.Contains("settings.MaxApplications);", code);
-        Assert.Contains("!OptimizationPlanner.HasMemoryPressure", code);
+        Assert.Contains("LongIdleOptimizationPolicy.Evaluate(", code);
+        Assert.Contains("OptimizationPlanner.HasMemoryPressure(_currentMemory, automaticSettings),", code);
         Assert.Contains("_lastSuccessfulOptimizationAt", code);
     }
 

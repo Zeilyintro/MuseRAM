@@ -246,21 +246,21 @@ public sealed class ScheduledOptimizationPolicyTests
 public sealed class LongIdleOptimizationPolicyTests
 {
     [Theory]
-    [InlineData(0, 30)]
+    [InlineData(0, 5)]
     [InlineData(30, 30)]
     [InlineData(60, 60)]
-    [InlineData(360, 360)]
-    [InlineData(999, 360)]
+    [InlineData(360, 60)]
+    [InlineData(999, 60)]
     public void MinutesAreClampedToTheTestRange(int value, int expected) =>
         Assert.Equal(expected, LongIdleOptimizationPolicy.NormalizeMinutes(value));
 
     [Fact]
     public void BecomesDueOnlyAtTheConfiguredBoundary()
     {
-        var lastSuccess = new DateTimeOffset(2026, 7, 29, 10, 0, 0, TimeSpan.Zero);
-
-        Assert.False(LongIdleOptimizationPolicy.IsDue(lastSuccess, lastSuccess.AddMinutes(59), 60));
-        Assert.True(LongIdleOptimizationPolicy.IsDue(lastSuccess, lastSuccess.AddMinutes(60), 60));
+        Assert.Equal(AwayOptimizationEvaluation.Present, LongIdleOptimizationPolicy.Evaluate(
+            new UserPresenceSnapshot(TimeSpan.FromMinutes(59), false, false), 60, false, true, false));
+        Assert.Equal(AwayOptimizationEvaluation.Due, LongIdleOptimizationPolicy.Evaluate(
+            new UserPresenceSnapshot(TimeSpan.FromMinutes(60), false, false), 60, false, true, false));
     }
 
     [Fact]

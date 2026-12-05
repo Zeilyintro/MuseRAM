@@ -112,6 +112,8 @@ public partial class MainWindow : Window
     private DateTimeOffset? _lastMonitoringCalibrationAt;
     private DateTimeOffset? _lastLargeMemoryOpportunityAt;
     private DateTimeOffset? _lastLongIdleEvaluationAt;
+    private readonly IUserPresence _userPresence = new UserPresence();
+    private readonly AwayEpisodeTracker _awayEpisode = new();
     private DateTimeOffset? _lastRuntimeProgressSaveAt;
     private TimeSpan _lastProcessCaptureDuration;
     private ProcessCaptureDiagnostics _lastProcessCaptureDiagnostics;
@@ -598,13 +600,16 @@ public partial class MainWindow : Window
                 }
                 var automaticSettings = _settings.ResolveOptimizationSettings(manual: false);
                 var longIdleNow = DateTimeOffset.UtcNow;
-                var longIdleDue = _settings.LongIdleOptimizationEnabled &&
-                                  !OptimizationPlanner.HasMemoryPressure(_currentMemory, automaticSettings) &&
-                                  CanRunUnattendedOptimization() &&
-                                  LongIdleOptimizationPolicy.IsDue(
-                                      _lastSuccessfulOptimizationAt,
-                                      longIdleNow,
-                                      _settings.LongIdleOptimizationMinutes) &&
+                var presence = ObserveLongIdlePresence();
+                var longIdleEvaluation = _settings.LongIdleOptimizationEnabled
+                    ? LongIdleOptimizationPolicy.Evaluate(
+                        presence,
+                        _settings.LongIdleOptimizationMinutes,
+                        OptimizationPlanner.HasMemoryPressure(_currentMemory, automaticSettings),
+                        CanRunUnattendedOptimization(),
+                        _awayEpisode.AlreadyOptimizedThisAway)
+                    : AwayOptimizationEvaluation.Disabled;
+                var longIdleDue = longIdleEvaluation == AwayOptimizationEvaluation.Due &&
                                   LongIdleOptimizationPolicy.CanEvaluate(
                                       _lastLongIdleEvaluationAt,
                                       longIdleNow);
@@ -3488,6 +3493,7 @@ public partial class MainWindow : Window
         ApplicationOptimizationRule? applicationRule = null)
     {
         if (_state.IsBusy) return;
+        var longIdleEpisodeId = longIdle ? _awayEpisode.EpisodeId : 0;
         var runId = Guid.NewGuid().ToString("N");
         var runStartedAt = DateTimeOffset.UtcNow;
         var runContext = CreateOptimizationRunContext(
@@ -3841,6 +3847,11 @@ public partial class MainWindow : Window
                     }
                     if (succeeded == 0) BeginApplicationReboundRun(reboundStartedAt, reboundRunKind);
                     succeeded++;
+                    if (longIdle)
+                    {
+                        ObserveLongIdlePresence();
+                        _awayEpisode.RecordOptimization(longIdleEpisodeId, succeeded);
+                    }
                     if (applicationRule is not null)
                         successfulApplicationRuleProcesses.Add(process);
                     if (process.StartTimeFileTimeUtc is { } startTimeFileTimeUtc)
@@ -8458,23 +8469,23 @@ public partial class MainWindow : Window
         }
     }
 
+    private UserPresenceSnapshot ObserveLongIdlePresence()
+    {
+        var presence = _userPresence.Read();
+        _awayEpisode.Observe(presence, _settings.LongIdleOptimizationMinutes);
+        if (presence.IsReliable && presence.InputIdle < TimeSpan.FromMinutes(
+                LongIdleOptimizationPolicy.NormalizeMinutes(_settings.LongIdleOptimizationMinutes)))
+            _lastLongIdleEvaluationAt = null;
+        return presence;
+    }
+
     private void UpdateLongIdleOptimizationStatus(DateTimeOffset now)
     {
         if (LongIdleStatusText is null) return;
+        var presence = ObserveLongIdlePresence();
         if (!_settings.LongIdleOptimizationEnabled)
         {
             LongIdleStatusText.Text = string.Empty;
-            return;
-        }
-
-        var interval = TimeSpan.FromMinutes(
-            LongIdleOptimizationPolicy.NormalizeMinutes(_settings.LongIdleOptimizationMinutes));
-        var remaining = interval - (now - _lastSuccessfulOptimizationAt);
-        if (remaining > TimeSpan.Zero)
-        {
-            LongIdleStatusText.Text = TF(
-                "LongIdleStatusWaitingFormat",
-                Math.Max(1, (int)Math.Ceiling(remaining.TotalMinutes)));
             return;
         }
 
@@ -8485,25 +8496,27 @@ public partial class MainWindow : Window
         }
 
         var automaticSettings = _settings.ResolveOptimizationSettings(manual: false);
-        if (OptimizationPlanner.HasMemoryPressure(_currentMemory, automaticSettings))
+        var minutes = LongIdleOptimizationPolicy.NormalizeMinutes(_settings.LongIdleOptimizationMinutes);
+        var evaluation = LongIdleOptimizationPolicy.Evaluate(
+            presence,
+            minutes,
+            OptimizationPlanner.HasMemoryPressure(_currentMemory, automaticSettings),
+            CanRunUnattendedOptimization(),
+            _awayEpisode.AlreadyOptimizedThisAway);
+        var cooldownRemaining = _automaticOptimizationSafetyAnchor is { } safetyAnchor
+            ? automaticSettings.AutoCooldown - (now - safetyAnchor)
+            : TimeSpan.Zero;
+        LongIdleStatusText.Text = evaluation switch
         {
-            LongIdleStatusText.Text = T("LongIdleStatusMemoryPressure");
-            return;
-        }
-
-        if (_automaticOptimizationSafetyAnchor is { } safetyAnchor)
-        {
-            var cooldownRemaining = automaticSettings.AutoCooldown - (DateTimeOffset.Now - safetyAnchor);
-            if (cooldownRemaining > TimeSpan.Zero)
-            {
-                LongIdleStatusText.Text = TF(
-                    "LongIdleStatusCooldownFormat",
-                    Math.Max(1, (int)Math.Ceiling(cooldownRemaining.TotalSeconds)));
-                return;
-            }
-        }
-
-        LongIdleStatusText.Text = T("LongIdleStatusEligible");
+            AwayOptimizationEvaluation.Present => TF(
+                "LongIdleStatusPresentFormat", minutes, Math.Max(0, (int)presence.InputIdle.TotalMinutes)),
+            AwayOptimizationEvaluation.Presentation => T("LongIdleStatusPresentation"),
+            AwayOptimizationEvaluation.DoneThisAway => T("LongIdleStatusDoneThisAway"),
+            AwayOptimizationEvaluation.MemoryPressure => T("LongIdleStatusMemoryPressure"),
+            AwayOptimizationEvaluation.Cooldown => TF(
+                "LongIdleStatusCooldownFormat", Math.Max(1, (int)Math.Ceiling(cooldownRemaining.TotalSeconds))),
+            _ => T("LongIdleStatusEligible")
+        };
     }
 
     private void ScheduledOptimizationIntervalBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)

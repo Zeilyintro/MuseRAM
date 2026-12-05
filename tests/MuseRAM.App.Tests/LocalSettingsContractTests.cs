@@ -80,7 +80,7 @@ public sealed class LocalSettingsContractTests
         Assert.False(settings.GlobalReclaimStartupDelayEnabled);
         Assert.Equal(5, settings.GlobalReclaimStartupDelayMinutes);
         Assert.False(settings.LongIdleOptimizationEnabled);
-        Assert.Equal(60, settings.LongIdleOptimizationMinutes);
+        Assert.Equal(10, settings.LongIdleOptimizationMinutes);
         Assert.False(settings.StartWithWindows);
         Assert.True(settings.LightTheme);
         Assert.False(settings.FollowSystemTheme);
@@ -867,7 +867,7 @@ public sealed class LocalSettingsContractTests
                 ScheduledOptimizationEnabled = true,
                 ScheduledOptimizationIntervalMinutes = 720,
                 LongIdleOptimizationEnabled = true,
-                LongIdleOptimizationMinutes = 180,
+                LongIdleOptimizationMinutes = 45,
                 StartWithWindows = true,
                 LightTheme = false,
                 FollowSystemTheme = true,
@@ -893,7 +893,7 @@ public sealed class LocalSettingsContractTests
             Assert.True(reloaded.ScheduledOptimizationEnabled);
             Assert.Equal(720, reloaded.ScheduledOptimizationIntervalMinutes);
             Assert.True(reloaded.LongIdleOptimizationEnabled);
-            Assert.Equal(180, reloaded.LongIdleOptimizationMinutes);
+            Assert.Equal(45, reloaded.LongIdleOptimizationMinutes);
             Assert.True(reloaded.StartWithWindows);
             Assert.True(reloaded.LightTheme);
             Assert.True(reloaded.FollowSystemTheme);

@@ -745,19 +745,30 @@ public static class GlobalReclaimSchedulePolicy
 
 public static class LongIdleOptimizationPolicy
 {
-    public const int DefaultMinutes = 60;
-    public const int MinimumMinutes = 30;
-    public const int MaximumMinutes = 360;
+    public const int DefaultMinutes = 10;
+    public const int MinimumMinutes = 5;
+    public const int MaximumMinutes = 60;
     public static readonly TimeSpan EvaluationInterval = TimeSpan.FromSeconds(30);
 
     public static int NormalizeMinutes(int minutes) =>
         Math.Clamp(minutes, MinimumMinutes, MaximumMinutes);
 
-    public static bool IsDue(
-        DateTimeOffset lastSuccessfulOptimizationAt,
-        DateTimeOffset now,
-        int minutes) =>
-        now - lastSuccessfulOptimizationAt >= TimeSpan.FromMinutes(NormalizeMinutes(minutes));
+    public static AwayOptimizationEvaluation Evaluate(
+        UserPresenceSnapshot presence,
+        int minutes,
+        bool memoryPressure,
+        bool canRunUnattended,
+        bool alreadyOptimizedThisAway)
+    {
+        if (!presence.IsReliable || presence.InputIdle < TimeSpan.FromMinutes(NormalizeMinutes(minutes)))
+            return AwayOptimizationEvaluation.Present;
+        if (presence.DisplayRequired || presence.FullScreenOrPresentation)
+            return AwayOptimizationEvaluation.Presentation;
+        if (alreadyOptimizedThisAway) return AwayOptimizationEvaluation.DoneThisAway;
+        if (memoryPressure) return AwayOptimizationEvaluation.MemoryPressure;
+        if (!canRunUnattended) return AwayOptimizationEvaluation.Cooldown;
+        return AwayOptimizationEvaluation.Due;
+    }
 
     public static bool CanEvaluate(DateTimeOffset? lastEvaluationAt, DateTimeOffset now) =>
         !lastEvaluationAt.HasValue || now - lastEvaluationAt.Value >= EvaluationInterval;
