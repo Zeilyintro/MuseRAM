@@ -1395,7 +1395,7 @@ public sealed class HealthSparkline : FrameworkElement
 
 
 /// <summary>
-/// MuseRAM's own memory over the last minute, Task Manager style: newest at the right,
+/// MuseRAM's own memory over the last 30 seconds, Task Manager style: newest at the right,
 /// gliding left. While the page is open it gets a point a second; before that, the readings the
 /// background sampler takes anyway (every 3 to 15 seconds) are kept, so opening the page shows
 /// how the figure rose when the window opened instead of starting from nothing.
@@ -1407,10 +1407,10 @@ public sealed class HealthSparkline : FrameworkElement
 /// </summary>
 public sealed class HealthSelfLiveChart : FrameworkElement
 {
-    public static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
+    public static readonly TimeSpan Window = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan Glide = TimeSpan.FromSeconds(1);
-    // Enough for a minute at one point a second, plus slack.
-    private const int Capacity = 100;
+    // Enough for 30 seconds at one point a second, plus the smoothing reach and slack.
+    private const int Capacity = 64;
     private const double MinimumScale = 16d * 1024 * 1024;
     // Memory moves in steps (a collection, a burst of allocations); drawn as is, every step is a
     // hard corner. The line is softened over a few seconds; the figure beside it stays exact.
