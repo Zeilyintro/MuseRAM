@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -68,6 +69,9 @@ public partial class MainWindow
     // Held only while the report page is visible, for the process detail view.
     private IReadOnlyList<HealthHour>? _healthHours;
     private HealthReport? _healthReport;
+    private static readonly TimeSpan HealthReuseWindow = TimeSpan.FromSeconds(60);
+    private DateTimeOffset _healthRenderedAt;
+    private int _healthRenderedRange;
     private string? _healthDetailKey;
     // Focused line in each trend chart, kept across refreshes by series name.
     private string? _healthTrendFocusName;
@@ -89,15 +93,29 @@ public partial class MainWindow
             UpdateHealthSelfLive();
             if (HealthPage.IsVisible)
             {
-                RefreshHealthReport();
+                // Coming back from another page shortly after a render: the charts are still
+                // current, skip the re-render that made every switch to this page hitch.
+                if (_healthReport is null || _healthRenderedRange != _healthRangeHours ||
+                    DateTimeOffset.Now - _healthRenderedAt >= HealthReuseWindow)
+                    RefreshHealthReport();
                 return;
             }
-            // The tray should not keep a week of parsed hours around.
-            _healthHours = null;
-            _healthReport = null;
+            // Leaving for another page keeps the data; only the tray drops it (below).
+            if (!IsVisible) DropHealthData();
+        };
+        // The tray should not keep a week of parsed hours around.
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) DropHealthData();
         };
         HealthTopBars.ItemActivated += (_, index) => ToggleHealthDetail(index);
         HealthTopBars.HoveredItemChanged += (_, index) => PreviewTopAppInTrend(index);
+    }
+
+    private void DropHealthData()
+    {
+        _healthHours = null;
+        _healthReport = null;
     }
 
     /// <summary>Called after each process capture, with the families it produced.</summary>
@@ -293,7 +311,12 @@ public partial class MainWindow
         if (version != _healthRefreshVersion || !HealthPage.IsVisible) return;
         _healthHours = hours;
         _healthReport = report;
+        var renderStarted = Stopwatch.StartNew();
         RenderHealthReport(report, weekly);
+        _healthRenderedAt = DateTimeOffset.Now;
+        _healthRenderedRange = range;
+        if (renderStarted.ElapsedMilliseconds >= 16)
+            _diagnosticLog.Info($"Health report render {renderStarted.ElapsedMilliseconds} ms.");
         // The dot counts the past week; the page lists the selected range.
         var weeklyRows = CreateObservationRows(weekly, weekly);
         MarkHealthRowsSeen(weeklyRows);
@@ -498,6 +521,8 @@ public partial class MainWindow
 
     private void SampleHealthSelf()
     {
+        // A one-second reading can wait out a wheel glide; it would otherwise land mid-scroll.
+        if (SmoothScroll.IsGliding) return;
         if (SelfMemory.Read() is not { } reading)
         {
             HealthSelfPanel.Visibility = Visibility.Collapsed;

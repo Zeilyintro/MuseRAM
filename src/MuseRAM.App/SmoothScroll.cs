@@ -91,14 +91,40 @@ public static class SmoothScroll
         if (_hooked) return;
         _hooked = true;
         _lastFrame = TimeSpan.Zero;
+        _glideFrames = 0;
+        _glideSlowFrames = 0;
+        _glideMaxFrameMs = 0;
+        _glideStartedAt = TimeSpan.Zero;
+        _glideViewerName = viewer.Name;
         CompositionTarget.Rendering += OnRendering;
     }
+
+    /// <summary>True while a wheel glide is animating; periodic page refreshes wait for it.</summary>
+    public static bool IsGliding => _hooked;
+
+    /// <summary>Raised when the last active glide ends, so deferred refreshes can catch up.</summary>
+    public static event Action? GlideEnded;
+
+    /// <summary>Called once per glide with a one-line frame summary (diagnostics, 2026-12-05).</summary>
+    public static Action<string>? GlideFinished { get; set; }
+    private static int _glideFrames;
+    private static int _glideSlowFrames;
+    private static double _glideMaxFrameMs;
+    private static TimeSpan _glideStartedAt;
+    private static string _glideViewerName = string.Empty;
 
     private static void OnRendering(object? sender, EventArgs e)
     {
         var now = e is RenderingEventArgs rendering ? rendering.RenderingTime : TimeSpan.Zero;
         var elapsed = _lastFrame == TimeSpan.Zero ? 16 : (now - _lastFrame).TotalMilliseconds;
         if (elapsed <= 0) return; // The same frame reported twice.
+        if (_lastFrame != TimeSpan.Zero)
+        {
+            _glideFrames++;
+            if (elapsed > 25) _glideSlowFrames++;
+            if (elapsed > _glideMaxFrameMs) _glideMaxFrameMs = elapsed;
+        }
+        else _glideStartedAt = now;
         _lastFrame = now;
         var share = FrameShare(Math.Min(elapsed, 50));
         foreach (var (viewer, glide) in Active.ToArray())
@@ -118,6 +144,12 @@ public static class SmoothScroll
         if (Active.Count > 0) return;
         CompositionTarget.Rendering -= OnRendering;
         _hooked = false;
+        GlideEnded?.Invoke();
+        var durationMs = (now - _glideStartedAt).TotalMilliseconds;
+        if (_glideFrames > 0 && durationMs > 0)
+            GlideFinished?.Invoke(
+                $"Scroll glide {(_glideViewerName.Length > 0 ? _glideViewerName : "?")}: {_glideFrames} frames in {durationMs:0} ms " +
+                $"({_glideFrames * 1000 / durationMs:0} fps), over 25 ms {_glideSlowFrames}, longest {_glideMaxFrameMs:0} ms.");
     }
 
     private static ScrollViewer? InnermostScrollable(DependencyObject? source, int delta)

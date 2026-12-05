@@ -264,9 +264,12 @@ public partial class MainWindow : Window
         InitializeMemoryCaps();
         InitializeFreeze();
         InitializeHealth();
+        InitializePageTiming();
         ProtectionPage.IsVisibleChanged += (_, _) =>
         {
-            if (ProtectionPage.IsVisible && _protectedListStale) RefreshProtectedList();
+            // Refresh after the page's first frame: show the last rows at once, then update them.
+            if (ProtectionPage.IsVisible && _protectedListStale)
+                Dispatcher.BeginInvoke(() => RefreshProtectedList(), DispatcherPriority.Background);
         };
         BenefitLearningList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(BenefitLearningList_OnScrollChanged));
         SelectCandidateFilter("All");
@@ -553,7 +556,8 @@ public partial class MainWindow : Window
             if (_applicationBackoffTracker.LearningRevision != learningRevision)
                 SaveBenefitLearning();
             UpdateBenefitLearningStatus();
-            RefreshProtectedList();
+            if (SmoothScroll.IsGliding) _sampleRefreshDeferred = true;
+            else RefreshProtectedList();
             _applicationBackoffTracker.UpdateLongTermRetryPermissions(
                 _families,
                 severeMemoryPressure,
@@ -561,7 +565,8 @@ public partial class MainWindow : Window
                 longTermRetryGrowthSettings,
                 DateTimeOffset.Now);
             UpdateMemoryMetricsIfDue(_currentMemory);
-            UpdateVisibleProcessCollections();
+            if (SmoothScroll.IsGliding) _sampleRefreshDeferred = true;
+            else UpdateVisibleProcessCollections();
             if (!_state.IsBusy)
             {
                 var applicationRule = FindDueApplicationRule(applicationRules, DateTimeOffset.UtcNow);
@@ -7396,6 +7401,7 @@ public partial class MainWindow : Window
 
     private void SelectNavigation(Grid page, string title)
     {
+        var switchStarted = Stopwatch.StartNew();
         _currentPageName = page.Name;
         var pageChanged = page.Visibility != Visibility.Visible;
         foreach (var candidate in new[] { OverviewPage, ProcessesPage, ProtectionPage, ApplicationRulesPage, HistoryPage, CustomPage, SettingsPage, HealthPage })
@@ -7408,6 +7414,7 @@ public partial class MainWindow : Window
         UpdateNavSelectionIndicator(animate: true);
         UpdateVisibleProcessCollections();
         if (page == HistoryPage) SelectHistoryAnalysisTab(_historyAnalysisTab);
+        if (pageChanged && IsLoaded) TimePageSwitch(page.Name, switchStarted);
     }
 
     private void HistoryAnalysisTab_OnClick(object sender, RoutedEventArgs e)
