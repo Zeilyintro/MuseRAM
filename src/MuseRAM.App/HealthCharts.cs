@@ -1392,3 +1392,148 @@ public sealed class HealthSparkline : FrameworkElement
         }
     }
 }
+
+/// <summary>One recorded hour of MuseRAM's own memory, with the rows its hover card shows.</summary>
+public sealed record HealthSelfPoint(DateTimeOffset Hour, double Average, double Peak, double Minimum, IReadOnlyList<ChartTooltipRow> Rows);
+
+/// <summary>
+/// MuseRAM's own memory as a small line on its own scale, beside the trend chart rather than in
+/// it: a few tens of MB would only lie flat on a scale of several GB. The line is the hourly
+/// average; a soft band behind it spans each hour's lowest to highest, which is where opening
+/// the window shows. Hovering an hour shows a card under the line.
+/// </summary>
+public sealed class HealthSelfTrendChart : HoverChart
+{
+    public static readonly DependencyProperty PointsProperty = DependencyProperty.Register(
+        nameof(Points), typeof(IReadOnlyList<HealthSelfPoint>), typeof(HealthSelfTrendChart),
+        new FrameworkPropertyMetadata(Array.Empty<HealthSelfPoint>(), FrameworkPropertyMetadataOptions.AffectsRender, OnPointsChanged));
+    public static readonly DependencyProperty StrokeProperty = RegisterBrush<HealthSelfTrendChart>(nameof(Stroke));
+    public static readonly DependencyProperty CursorBrushProperty = RegisterBrush<HealthSelfTrendChart>(nameof(CursorBrush));
+    /// <summary>Card title: {0} the hour start.</summary>
+    public static readonly DependencyProperty TitleFormatProperty = RegisterText<HealthSelfTrendChart>(nameof(TitleFormat));
+
+    private static readonly DependencyProperty ProgressProperty = DependencyProperty.Register(
+        "Progress", typeof(double), typeof(HealthSelfTrendChart),
+        new FrameworkPropertyMetadata(1d, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    private const double PadX = 4;
+    private const double PadTop = 4;
+    private const double PadBottom = 4;
+
+    public IReadOnlyList<HealthSelfPoint> Points { get => (IReadOnlyList<HealthSelfPoint>)GetValue(PointsProperty); set => SetValue(PointsProperty, value); }
+    public Brush Stroke { get => (Brush)GetValue(StrokeProperty); set => SetValue(StrokeProperty, value); }
+    public Brush CursorBrush { get => (Brush)GetValue(CursorBrushProperty); set => SetValue(CursorBrushProperty, value); }
+    public string TitleFormat { get => (string)GetValue(TitleFormatProperty); set => SetValue(TitleFormatProperty, value); }
+
+    // Too narrow to hold the card beside the line; it sits underneath, kept inside the right edge
+    // because the chart is placed at the right of its row.
+    protected override bool TooltipBelow => true;
+    protected override bool TooltipBelowRightAligned => true;
+
+    private static void OnPointsChanged(DependencyObject owner, DependencyPropertyChangedEventArgs e)
+    {
+        var chart = (HealthSelfTrendChart)owner;
+        if (MotionPolicy.Current.IsEnabled && chart.IsLoaded && chart.IsVisible)
+        {
+            chart.BeginAnimation(ProgressProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(560))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+        }
+        else
+        {
+            chart.BeginAnimation(ProgressProperty, null);
+            chart.SetValue(ProgressProperty, 1d);
+        }
+        chart.RefreshHover();
+    }
+
+    private (double Low, double High) Scale()
+    {
+        var points = Points;
+        var low = points.Min(point => point.Minimum);
+        var high = points.Max(point => point.Peak);
+        // A nearly flat series stays a calm line instead of magnifying a few MB of noise.
+        var minimumSpan = Math.Max(high * 0.2, 4d * 1024 * 1024);
+        if (high - low < minimumSpan)
+        {
+            var middle = (high + low) / 2;
+            low = Math.Max(0, middle - minimumSpan / 2);
+            high = low + minimumSpan;
+        }
+        return (low, high);
+    }
+
+    private double X(int index) => Points.Count <= 1
+        ? ActualWidth / 2
+        : PadX + (ActualWidth - PadX * 2) * index / (Points.Count - 1);
+
+    protected override void OnRender(DrawingContext context)
+    {
+        var points = Points;
+        if (points is null || points.Count == 0 || ActualWidth <= 12 || ActualHeight <= 10) return;
+        var (low, high) = Scale();
+        var height = ActualHeight - PadTop - PadBottom;
+        var bottom = PadTop + height;
+        var progress = (double)GetValue(ProgressProperty);
+        // Grows from the baseline, as the trend chart does.
+        double Y(double value) => bottom - (value - low) / (high - low) * height * progress;
+        var color = Stroke is SolidColorBrush solid ? solid.Color : Colors.Gray;
+
+        if (points.Count == 1)
+        {
+            context.DrawEllipse(Stroke, null, new Point(X(0), Y(points[0].Average)), 2.5, 2.5);
+            return;
+        }
+
+        var band = new StreamGeometry();
+        using (var stream = band.Open())
+        {
+            stream.BeginFigure(new Point(X(0), Y(points[0].Peak)), true, true);
+            for (var index = 1; index < points.Count; index++) stream.LineTo(new Point(X(index), Y(points[index].Peak)), false, true);
+            for (var index = points.Count - 1; index >= 0; index--) stream.LineTo(new Point(X(index), Y(points[index].Minimum)), false, true);
+        }
+        band.Freeze();
+        var bandBrush = new SolidColorBrush(Color.FromArgb(40, color.R, color.G, color.B));
+        bandBrush.Freeze();
+        context.DrawGeometry(bandBrush, null, band);
+
+        var line = new StreamGeometry();
+        using (var stream = line.Open())
+        {
+            var averages = points.Select((point, index) => new Point(X(index), Y(point.Average))).ToArray();
+            stream.BeginFigure(averages[0], false, false);
+            HealthSparkline.AddMonotoneCurve(stream, averages);
+        }
+        line.Freeze();
+        var pen = new Pen(Stroke, 1.5) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        pen.Freeze();
+        context.DrawGeometry(null, pen, line);
+
+        var hover = HoverIndex;
+        if (hover >= 0 && hover < points.Count)
+        {
+            var x = X(hover);
+            var cursor = new Pen(CursorBrush, 1);
+            cursor.Freeze();
+            context.DrawLine(cursor, new Point(x, PadTop - 2), new Point(x, bottom + 2));
+            context.DrawEllipse(Stroke, null, new Point(x, Y(points[hover].Average)), 3, 3);
+        }
+        else
+        {
+            context.DrawEllipse(Stroke, null, new Point(X(points.Count - 1), Y(points[^1].Average)), 2.5, 2.5);
+        }
+    }
+
+    protected override (int Index, string? Title, IReadOnlyList<ChartTooltipRow> Rows, Point? Anchor)? FindHover(Point position)
+    {
+        var points = Points;
+        if (points is null || points.Count == 0 || ActualWidth <= 0) return null;
+        var index = points.Count == 1
+            ? 0
+            : (int)Math.Round(Math.Clamp((position.X - PadX) / (ActualWidth - PadX * 2), 0, 1) * (points.Count - 1));
+        var point = points[index];
+        var title = string.Format(CultureInfo.CurrentCulture, TitleFormat, point.Hour.LocalDateTime);
+        return (index, title, point.Rows, new Point(X(index), ActualHeight));
+    }
+}

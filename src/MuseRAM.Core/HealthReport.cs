@@ -88,7 +88,36 @@ public sealed record HealthAppHour(
 public sealed record HealthHour(
     DateTimeOffset Start,
     HealthSystemHour System,
-    IReadOnlyList<HealthAppHour> Apps);
+    IReadOnlyList<HealthAppHour> Apps)
+{
+    /// <summary>MuseRAM's own memory over the hour; null in files written before it was recorded.</summary>
+    public HealthSelfHour? Self { get; init; }
+}
+
+/// <summary>
+/// MuseRAM's own private working set over one hour (the process is left out of the families),
+/// and how long its main window was open, which is what usually lifts it.
+/// </summary>
+public sealed record HealthSelfHour(
+    double CoverageSeconds,
+    long AveragePrivateWorkingSetBytes,
+    long PeakPrivateWorkingSetBytes,
+    long MinimumPrivateWorkingSetBytes,
+    double WindowOpenSeconds)
+{
+    public static HealthSelfHour? Merge(IEnumerable<HealthSelfHour?> parts)
+    {
+        var list = parts.Where(part => part is { CoverageSeconds: > 0 }).Select(part => part!).ToArray();
+        if (list.Length == 0) return null;
+        var coverage = list.Sum(part => part.CoverageSeconds);
+        return new HealthSelfHour(
+            Math.Min(3600, coverage),
+            (long)(list.Sum(part => (double)part.AveragePrivateWorkingSetBytes * part.CoverageSeconds) / coverage),
+            list.Max(part => part.PeakPrivateWorkingSetBytes),
+            list.Min(part => part.MinimumPrivateWorkingSetBytes),
+            Math.Min(3600, list.Sum(part => part.WindowOpenSeconds)));
+    }
+}
 
 public static class HealthRecordingPolicy
 {
@@ -119,6 +148,7 @@ public sealed class HealthAccumulator
     private readonly HashSet<(int ProcessId, long Start)> _knownProcesses = new();
     private readonly HashSet<(int ProcessId, long Start)> _seenProcesses = new();
     private SystemBucket _system = new();
+    private SelfBucket _self = new();
     private DateTimeOffset? _hourStart;
     private DateTimeOffset? _lastObservedAt;
 
@@ -129,7 +159,9 @@ public sealed class HealthAccumulator
         DateTimeOffset localNow,
         MemorySnapshot memory,
         IReadOnlyList<ProcessFamilySnapshot> families,
-        MemoryComposition? composition = null)
+        MemoryComposition? composition = null,
+        long selfPrivateWorkingSetBytes = 0,
+        bool windowOpen = false)
     {
         var hour = HealthRecordingPolicy.HourStart(localNow);
         HealthHour? completed = null;
@@ -147,6 +179,7 @@ public sealed class HealthAccumulator
         if (weight <= 0) return completed;
 
         _system.Add(weight, memory, composition);
+        _self.Add(weight, selfPrivateWorkingSetBytes, windowOpen);
         _seenProcesses.Clear();
         foreach (var family in families)
         {
@@ -178,6 +211,7 @@ public sealed class HealthAccumulator
     {
         _apps.Clear();
         _system = new SystemBucket();
+        _self = new SelfBucket();
     }
 
     private HealthHour Build(DateTimeOffset hour) => new(
@@ -187,7 +221,33 @@ public sealed class HealthAccumulator
             .Select(bucket => bucket.Build())
             .Where(HealthRecordingPolicy.ShouldRecord)
             .OrderByDescending(app => app.AveragePrivateBytes)
-            .ToArray());
+            .ToArray())
+    {
+        Self = _self.Build()
+    };
+
+    private sealed class SelfBucket
+    {
+        private double _coverage;
+        private double _sum;
+        private long _peak;
+        private long _minimum = long.MaxValue;
+        private double _windowOpen;
+
+        public void Add(double weight, long privateWorkingSet, bool windowOpen)
+        {
+            if (privateWorkingSet <= 0) return;
+            _coverage += weight;
+            _sum += privateWorkingSet * weight;
+            _peak = Math.Max(_peak, privateWorkingSet);
+            _minimum = Math.Min(_minimum, privateWorkingSet);
+            if (windowOpen) _windowOpen += weight;
+        }
+
+        public HealthSelfHour? Build() => _coverage <= 0
+            ? null
+            : new HealthSelfHour(Math.Round(_coverage), (long)(_sum / _coverage), _peak, _minimum, Math.Round(_windowOpen));
+    }
 
     private sealed class SystemBucket
     {
@@ -473,7 +533,10 @@ public sealed class HealthDataStore
             .GroupBy(app => app.Key, StringComparer.OrdinalIgnoreCase)
             .Select(group => MergeApp(group.ToArray()))
             .ToArray();
-        return new HealthHour(parts[0].Start, system, apps);
+        return new HealthHour(parts[0].Start, system, apps)
+        {
+            Self = HealthSelfHour.Merge(parts.Select(part => part.Self))
+        };
     }
 
     private static HealthAppHour MergeApp(IReadOnlyList<HealthAppHour> parts)
@@ -514,7 +577,7 @@ public sealed class HealthDataStore
         };
     }
 
-    // Compact line: {"t":"2026-11-19T20:00:00+08:00","s":[...8 numbers],"a":[["key","name",...16 numbers],...]}
+    // Compact line: {"t":"2026-11-19T20:00:00+08:00","s":[...8 numbers],"a":[["key","name",...16 numbers],...],"m":[...5 numbers]}
     internal static string Serialize(HealthHour hour)
     {
         using var stream = new MemoryStream();
@@ -571,6 +634,16 @@ public sealed class HealthDataStore
                 writer.WriteEndArray();
             }
             writer.WriteEndArray();
+            if (hour.Self is { } self)
+            {
+                writer.WriteStartArray("m");
+                writer.WriteNumberValue(self.CoverageSeconds);
+                writer.WriteNumberValue(self.AveragePrivateWorkingSetBytes);
+                writer.WriteNumberValue(self.PeakPrivateWorkingSetBytes);
+                writer.WriteNumberValue(self.MinimumPrivateWorkingSetBytes);
+                writer.WriteNumberValue(self.WindowOpenSeconds);
+                writer.WriteEndArray();
+            }
             writer.WriteEndObject();
         }
         return Encoding.UTF8.GetString(stream.ToArray());
@@ -625,7 +698,10 @@ public sealed class HealthDataStore
                     AveragePrivateWorkingSetBytes = item.GetArrayLength() >= 19 ? item[18].GetInt64() : 0
                 });
             }
-            hour = new HealthHour(start, system, apps);
+            HealthSelfHour? selfHour = null;
+            if (root.TryGetProperty("m", out var m) && m.ValueKind == JsonValueKind.Array && m.GetArrayLength() >= 5)
+                selfHour = new HealthSelfHour(m[0].GetDouble(), m[1].GetInt64(), m[2].GetInt64(), m[3].GetInt64(), m[4].GetDouble());
+            hour = new HealthHour(start, system, apps) { Self = selfHour };
             return true;
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException or FormatException)
@@ -699,7 +775,23 @@ public sealed record HealthReport(
     public HealthTrend Trend { get; init; } = HealthTrend.Empty;
     /// <summary>Average memory composition over the range; null when no hour recorded it.</summary>
     public HealthCompositionHour? AverageComposition { get; init; }
+    /// <summary>MuseRAM's own memory per hour, aligned with <see cref="Trend"/>; null when no hour recorded it.</summary>
+    public HealthSelfTrend? Self { get; init; }
 }
+
+/// <summary>
+/// MuseRAM's own private working set per hour of the range (null where not recorded), with the
+/// range's average, median, lowest and highest, and the latest recorded hour.
+/// </summary>
+public sealed record HealthSelfTrend(
+    IReadOnlyList<DateTimeOffset> Hours,
+    IReadOnlyList<HealthSelfHour?> Values,
+    long Average,
+    long Median,
+    long Minimum,
+    long Peak,
+    long Latest,
+    double WindowOpenSeconds);
 
 /// <summary>One hour of the heat grid: what the hover card shows.</summary>
 public sealed record HealthHeatCell(
@@ -809,6 +901,7 @@ public static class HealthReportBuilder
             PeakLoadAt = peak?.Start,
             Trend = Trend(hours, since, rangeHours, topApps),
             AverageComposition = HealthCompositionHour.Average(hours.Select(hour => hour.System.Composition)),
+            Self = SelfTrend(hours, since, rangeHours),
             DailyTight = Days(since, localNow, rangeHours)
                 .Select(date =>
                 {
@@ -890,6 +983,31 @@ public static class HealthReportBuilder
                 rest.Length,
                 rest.Sum(entry => (double)entry.AveragePrivateBytes));
         }
+    }
+
+    internal static HealthSelfTrend? SelfTrend(IReadOnlyList<HealthHour> hours, DateTimeOffset since, int rangeHours)
+    {
+        var starts = Enumerable.Range(0, rangeHours).Select(offset => since.AddHours(offset)).ToArray();
+        var byStart = hours.Where(hour => hour.Self is { CoverageSeconds: > 0 })
+            .GroupBy(hour => hour.Start)
+            .ToDictionary(group => group.Key, group => group.First().Self!);
+        if (byStart.Count == 0) return null;
+        var values = starts.Select(start => byStart.GetValueOrDefault(start)).ToArray();
+        var recorded = values.Where(value => value is not null).Select(value => value!).ToArray();
+        var coverage = recorded.Sum(value => value.CoverageSeconds);
+        var averages = recorded.Select(value => value.AveragePrivateWorkingSetBytes).Order().ToArray();
+        var median = averages.Length % 2 == 1
+            ? averages[averages.Length / 2]
+            : (averages[averages.Length / 2 - 1] + averages[averages.Length / 2]) / 2;
+        return new HealthSelfTrend(
+            starts,
+            values,
+            (long)(recorded.Sum(value => (double)value.AveragePrivateWorkingSetBytes * value.CoverageSeconds) / coverage),
+            median,
+            recorded.Min(value => value.MinimumPrivateWorkingSetBytes),
+            recorded.Max(value => value.PeakPrivateWorkingSetBytes),
+            recorded[^1].AveragePrivateWorkingSetBytes,
+            recorded.Sum(value => value.WindowOpenSeconds));
     }
 
     /// <summary>One app's hourly averages over the range, for its detail view; null where it was not recorded.</summary>

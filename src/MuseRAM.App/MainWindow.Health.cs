@@ -105,7 +105,13 @@ public partial class MainWindow
         HealthHour? finished;
         try
         {
-            finished = _healthAccumulator.Observe(DateTimeOffset.Now, _currentMemory, _families, ReadComposition());
+            finished = _healthAccumulator.Observe(
+                DateTimeOffset.Now,
+                _currentMemory,
+                _families,
+                ReadComposition(),
+                _processSampler.LastSelfPrivateWorkingSetBytes,
+                IsVisible && WindowState != WindowState.Minimized);
         }
         catch (Exception exception)
         {
@@ -443,6 +449,52 @@ public partial class MainWindow
         HealthTrend.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
         HealthTrendNowCaption.Visibility = HealthTrendNowValue.Visibility = HealthTrend.Visibility;
         HealthTrendEmpty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        RenderHealthSelf(report.Self, empty);
+    }
+
+    /// <summary>
+    /// MuseRAM's own memory beside the trend: the latest hour's average, a small line on its own
+    /// scale, and the range summary on hover. Hidden until an hour has recorded it.
+    /// </summary>
+    private void RenderHealthSelf(HealthSelfTrend? self, bool trendEmpty)
+    {
+        if (self is null || trendEmpty)
+        {
+            HealthSelfPanel.Visibility = Visibility.Collapsed;
+            HealthSelfTrend.Points = Array.Empty<HealthSelfPoint>();
+            return;
+        }
+        string Duration(double seconds) => seconds < 3600
+            ? TF("HealthSelfMinutesFormat", seconds / 60)
+            : TF("HealthSelfHoursFormat", seconds / 3600);
+        var line = HealthBrush("MutedBrush");
+        var none = System.Windows.Media.Brushes.Transparent;
+        HealthSelfTrend.Points = self.Hours
+            .Zip(self.Values)
+            .Where(pair => pair.Second is not null)
+            .Select(pair => new HealthSelfPoint(
+                pair.First,
+                pair.Second!.AveragePrivateWorkingSetBytes,
+                pair.Second.PeakPrivateWorkingSetBytes,
+                pair.Second.MinimumPrivateWorkingSetBytes,
+                new[]
+                {
+                    new ChartTooltipRow(line, T("HealthSelfAverage"), DisplayFormat.Bytes(pair.Second.AveragePrivateWorkingSetBytes), true),
+                    new ChartTooltipRow(none, T("HealthSelfPeak"), DisplayFormat.Bytes(pair.Second.PeakPrivateWorkingSetBytes)),
+                    new ChartTooltipRow(none, T("HealthSelfMinimum"), DisplayFormat.Bytes(pair.Second.MinimumPrivateWorkingSetBytes)),
+                    new ChartTooltipRow(none, T("HealthSelfWindowOpen"), Duration(pair.Second.WindowOpenSeconds))
+                }))
+            .ToArray();
+        HealthSelfCaption.Text = TF("HealthTrendNowFormat", T("HealthSelfName"));
+        HealthSelfValue.Text = DisplayFormat.Bytes(self.Latest);
+        HealthSelfSummary.ToolTip = TF(
+            "HealthSelfSummaryFormat",
+            DisplayFormat.Bytes(self.Average),
+            DisplayFormat.Bytes(self.Median),
+            DisplayFormat.Bytes(self.Minimum),
+            DisplayFormat.Bytes(self.Peak),
+            Duration(self.WindowOpenSeconds));
+        HealthSelfPanel.Visibility = Visibility.Visible;
     }
 
     private void SetHealthTrendFocus(int focus)

@@ -214,6 +214,12 @@ public abstract class HoverChart : FrameworkElement
     /// </summary>
     protected virtual bool TooltipBelow => false;
 
+    /// <summary>
+    /// With <see cref="TooltipBelow"/>: the card may reach left past the chart but never past its
+    /// right edge, for small charts at the right of a row that are narrower than the card.
+    /// </summary>
+    protected virtual bool TooltipBelowRightAligned => false;
+
     /// <summary>Called when the hovered item changes so the chart can redraw its highlight.</summary>
     protected virtual void OnHoverChanged() => InvalidateVisual();
 
@@ -255,7 +261,9 @@ public abstract class HoverChart : FrameworkElement
         if (TooltipBelow)
         {
             // Thin strips: a card beside the target would sit on top of the neighbouring parts.
-            var left = Math.Clamp(target.X - size.Width / 2, 0, Math.Max(0, ActualWidth - size.Width));
+            var left = TooltipBelowRightAligned
+                ? Math.Min(target.X - size.Width / 2, ActualWidth - size.Width)
+                : Math.Clamp(target.X - size.Width / 2, 0, Math.Max(0, ActualWidth - size.Width));
             _tooltip.MoveTo(left, ActualHeight + BelowGap);
             _tooltip.Present(true);
             SetHoverIndex(index);

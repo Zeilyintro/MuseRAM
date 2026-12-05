@@ -18,6 +18,8 @@ public sealed class ProcessSampler
     public ProcessCaptureDiagnostics LastCaptureDiagnostics { get; private set; }
     /// <summary>Whole-machine process totals from the last capture, including processes the snapshots leave out.</summary>
     public ProcessCaptureTotals LastCaptureTotals { get; private set; }
+    /// <summary>MuseRAM's own private working set from the last capture; the snapshots leave it out.</summary>
+    public long LastSelfPrivateWorkingSetBytes { get; private set; }
 
     /// <summary>
     /// Private working sets of every process (system ones too), and the Memory Compression store
@@ -82,6 +84,7 @@ public sealed class ProcessSampler
                     var processId = entry.ProcessId;
                     if (processId == currentProcessId)
                     {
+                        LastSelfPrivateWorkingSetBytes = Math.Max(0, entry.PrivateWorkingSetBytes);
                         continue;
                     }
                     _listedIds.Add(processId);

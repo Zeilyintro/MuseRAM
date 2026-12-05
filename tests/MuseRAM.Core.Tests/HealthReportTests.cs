@@ -21,6 +21,8 @@ public sealed class HealthReportTests
         Assert.True(self.PrivateBytes > 0);
         Assert.True(self.HandleCount > 0);
         Assert.Contains(snapshots, snapshot => snapshot.PrivateBytes > 0 && snapshot.HandleCount > 0);
+        // Left out of the snapshots, but its own private working set is kept for the health report.
+        Assert.True(sampler.LastSelfPrivateWorkingSetBytes > 0);
     }
 
     [Fact]
@@ -287,6 +289,59 @@ public sealed class HealthReportTests
     }
 
     [Fact]
+    public void OwnMemoryIsRecordedPerHourWithWindowTimeAndSummarised()
+    {
+        var accumulator = new HealthAccumulator();
+        var start = Day.AddHours(8);
+        // 3 s at 30 MB, 3 s at 60 MB with the window open, then 30 s (capped) at 20 MB.
+        accumulator.Observe(start, Memory(50), Array.Empty<ProcessFamilySnapshot>(), null, 30 * Mb, windowOpen: false);
+        accumulator.Observe(start.AddSeconds(3), Memory(50), Array.Empty<ProcessFamilySnapshot>(), null, 60 * Mb, windowOpen: true);
+        accumulator.Observe(start.AddSeconds(63), Memory(50), Array.Empty<ProcessFamilySnapshot>(), null, 20 * Mb, windowOpen: false);
+        var hour = accumulator.Observe(start.AddHours(1), Memory(50), Array.Empty<ProcessFamilySnapshot>())!;
+
+        var self = Assert.IsType<HealthSelfHour>(hour.Self);
+        Assert.Equal(36, self.CoverageSeconds);
+        Assert.Equal((long)((3d * 30 + 3d * 60 + 30d * 20) / 36 * Mb), self.AveragePrivateWorkingSetBytes);
+        Assert.Equal(60 * Mb, self.PeakPrivateWorkingSetBytes);
+        Assert.Equal(20 * Mb, self.MinimumPrivateWorkingSetBytes);
+        Assert.Equal(3, self.WindowOpenSeconds);
+        Assert.True(HealthDataStore.TryDeserialize(HealthDataStore.Serialize(hour), out var read));
+        Assert.Equal(self, read.Self);
+
+        // A restart within the hour is merged on read.
+        var merged = HealthDataStore.Merge(new[]
+        {
+            hour,
+            hour with { Self = new HealthSelfHour(36, 40 * Mb, 90 * Mb, 25 * Mb, 30) }
+        });
+        var both = Assert.Single(merged).Self!;
+        Assert.Equal(72, both.CoverageSeconds);
+        Assert.Equal(90 * Mb, both.PeakPrivateWorkingSetBytes);
+        Assert.Equal(20 * Mb, both.MinimumPrivateWorkingSetBytes);
+        Assert.Equal(33, both.WindowOpenSeconds);
+
+        // The report: per hour aligned with the range, median of the hourly averages, latest hour.
+        var hours = new[]
+        {
+            Hour(Day.AddHours(1), 3600, load: 50) with { Self = new HealthSelfHour(3600, 30 * Mb, 40 * Mb, 25 * Mb, 0) },
+            Hour(Day.AddHours(2), 3600, load: 50),
+            Hour(Day.AddHours(3), 3600, load: 50) with { Self = new HealthSelfHour(3600, 50 * Mb, 70 * Mb, 28 * Mb, 600) },
+            Hour(Day.AddHours(4), 3600, load: 50) with { Self = new HealthSelfHour(3600, 34 * Mb, 36 * Mb, 30 * Mb, 0) }
+        };
+        var report = HealthReportBuilder.Build(hours, Day.AddHours(4).AddMinutes(30), 24);
+        var trend = Assert.IsType<HealthSelfTrend>(report.Self);
+        Assert.Equal(24, trend.Values.Count);
+        Assert.Equal(3, trend.Values.Count(value => value is not null));
+        Assert.Equal(34 * Mb, trend.Median);
+        Assert.Equal(25 * Mb, trend.Minimum);
+        Assert.Equal(70 * Mb, trend.Peak);
+        Assert.Equal(34 * Mb, trend.Latest);
+        Assert.Equal(38 * Mb, trend.Average);
+        Assert.Equal(600, trend.WindowOpenSeconds);
+        Assert.Null(HealthReportBuilder.Build(new[] { Hour(Day.AddHours(1), 3600, load: 50) }, Day.AddHours(2), 24).Self);
+    }
+
+    [Fact]
     public void HourlyCompositionIsAveragedStoredAndOldFilesStillLoad()
     {
         var accumulator = new HealthAccumulator();
@@ -309,6 +364,7 @@ public sealed class HealthReportTests
         Assert.True(HealthDataStore.TryDeserialize(old, out var legacy));
         Assert.Null(legacy.System.Composition);
         Assert.Equal(0, legacy.Apps[0].AveragePrivateWorkingSetBytes);
+        Assert.Null(legacy.Self);
 
         // An hour without page lists does not hide the lists of the hours that had them.
         var noLists = new HealthCompositionHour(600, 1 * Gb, 0, 0, 0, 0, 0, 9 * Gb, false);
