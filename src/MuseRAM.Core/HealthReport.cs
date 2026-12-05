@@ -791,7 +791,14 @@ public sealed record HealthSelfTrend(
     long Minimum,
     long Peak,
     long Latest,
-    double WindowOpenSeconds);
+    double WindowOpenSeconds)
+{
+    /// <summary>
+    /// Average over the hours the window stayed closed throughout: what MuseRAM costs from the
+    /// tray, which a live reading taken with the window open can never show. Null without such hours.
+    /// </summary>
+    public long? TrayAverage { get; init; }
+}
 
 /// <summary>One hour of the heat grid: what the hover card shows.</summary>
 public sealed record HealthHeatCell(
@@ -1007,7 +1014,19 @@ public static class HealthReportBuilder
             recorded.Min(value => value.MinimumPrivateWorkingSetBytes),
             recorded.Max(value => value.PeakPrivateWorkingSetBytes),
             recorded[^1].AveragePrivateWorkingSetBytes,
-            recorded.Sum(value => value.WindowOpenSeconds));
+            recorded.Sum(value => value.WindowOpenSeconds))
+        {
+            TrayAverage = TrayAverage(recorded)
+        };
+    }
+
+    private static long? TrayAverage(IReadOnlyList<HealthSelfHour> hours)
+    {
+        var tray = hours.Where(hour => hour.WindowOpenSeconds <= 0).ToArray();
+        var coverage = tray.Sum(hour => hour.CoverageSeconds);
+        return coverage <= 0
+            ? null
+            : (long)(tray.Sum(hour => (double)hour.AveragePrivateWorkingSetBytes * hour.CoverageSeconds) / coverage);
     }
 
     /// <summary>One app's hourly averages over the range, for its detail view; null where it was not recorded.</summary>

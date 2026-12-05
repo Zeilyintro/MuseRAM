@@ -1393,147 +1393,262 @@ public sealed class HealthSparkline : FrameworkElement
     }
 }
 
-/// <summary>One recorded hour of MuseRAM's own memory, with the rows its hover card shows.</summary>
-public sealed record HealthSelfPoint(DateTimeOffset Hour, double Average, double Peak, double Minimum, IReadOnlyList<ChartTooltipRow> Rows);
 
 /// <summary>
-/// MuseRAM's own memory as a small line on its own scale, beside the trend chart rather than in
-/// it: a few tens of MB would only lie flat on a scale of several GB. The line is the hourly
-/// average; a soft band behind it spans each hour's lowest to highest, which is where opening
-/// the window shows. Hovering an hour shows a card under the line.
+/// MuseRAM's own memory over the last minute, Task Manager style: newest at the right,
+/// gliding left. While the page is open it gets a point a second; before that, the readings the
+/// background sampler takes anyway (every 3 to 15 seconds) are kept, so opening the page shows
+/// how the figure rose when the window opened instead of starting from nothing.
+/// The solid line is the private working set; a lighter line under it is the part in use, where
+/// known (live points only), so the gap between them is what the .NET heap could hand back.
+/// A dashed line marks the average from the tray.
+/// The curves are rebuilt once a second while shown and not at all while hidden; between points
+/// only a translate transform is animated, which the render thread moves on its own.
 /// </summary>
-public sealed class HealthSelfTrendChart : HoverChart
+public sealed class HealthSelfLiveChart : FrameworkElement
 {
-    public static readonly DependencyProperty PointsProperty = DependencyProperty.Register(
-        nameof(Points), typeof(IReadOnlyList<HealthSelfPoint>), typeof(HealthSelfTrendChart),
-        new FrameworkPropertyMetadata(Array.Empty<HealthSelfPoint>(), FrameworkPropertyMetadataOptions.AffectsRender, OnPointsChanged));
-    public static readonly DependencyProperty StrokeProperty = RegisterBrush<HealthSelfTrendChart>(nameof(Stroke));
-    public static readonly DependencyProperty CursorBrushProperty = RegisterBrush<HealthSelfTrendChart>(nameof(CursorBrush));
-    /// <summary>Card title: {0} the hour start.</summary>
-    public static readonly DependencyProperty TitleFormatProperty = RegisterText<HealthSelfTrendChart>(nameof(TitleFormat));
+    public static readonly TimeSpan Window = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan Glide = TimeSpan.FromSeconds(1);
+    // Enough for a minute at one point a second, plus slack.
+    private const int Capacity = 100;
+    private const double MinimumScale = 16d * 1024 * 1024;
+    // Memory moves in steps (a collection, a burst of allocations); drawn as is, every step is a
+    // hard corner. The line is softened over a few seconds; the figure beside it stays exact.
+    private const double SmoothingSeconds = 1.5;
 
-    private static readonly DependencyProperty ProgressProperty = DependencyProperty.Register(
-        "Progress", typeof(double), typeof(HealthSelfTrendChart),
-        new FrameworkPropertyMetadata(1d, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty StrokeProperty = DependencyProperty.Register(
+        nameof(Stroke), typeof(Brush), typeof(HealthSelfLiveChart),
+        new FrameworkPropertyMetadata(Brushes.SteelBlue, FrameworkPropertyMetadataOptions.AffectsRender, (owner, _) => ((HealthSelfLiveChart)owner).DrawTrace(false)));
+    public static readonly DependencyProperty LabelBrushProperty = DependencyProperty.Register(
+        nameof(LabelBrush), typeof(Brush), typeof(HealthSelfLiveChart),
+        new FrameworkPropertyMetadata(Brushes.Gray, FrameworkPropertyMetadataOptions.AffectsRender));
+    /// <summary>Behind the tray label, so it stays readable where the trace passes under it.</summary>
+    public static readonly DependencyProperty LabelBackgroundProperty = DependencyProperty.Register(
+        nameof(LabelBackground), typeof(Brush), typeof(HealthSelfLiveChart),
+        new FrameworkPropertyMetadata(Brushes.Transparent, FrameworkPropertyMetadataOptions.AffectsRender));
+    /// <summary>Label of the tray line: {0} the formatted average.</summary>
+    public static readonly DependencyProperty TrayFormatProperty = DependencyProperty.Register(
+        nameof(TrayFormat), typeof(string), typeof(HealthSelfLiveChart),
+        new FrameworkPropertyMetadata("{0}", FrameworkPropertyMetadataOptions.AffectsRender));
 
-    private const double PadX = 4;
-    private const double PadTop = 4;
-    private const double PadBottom = 4;
+    private readonly DrawingVisual _trace = new();
+    // The tray label, above the trace.
+    private readonly DrawingVisual _overlay = new();
+    private readonly TranslateTransform _shift = new();
+    // Ring of readings: time (UTC ticks), total, and the reclaimable part (NaN where unknown).
+    private readonly long[] _times = new long[Capacity];
+    private readonly double[] _totals = new double[Capacity];
+    private readonly double[] _reclaimables = new double[Capacity];
+    private int _count;
+    private int _next;
+    private double? _trayAverage;
+    // Top of the vertical scale: jumps up at once, eases down, so the lines do not lurch.
+    private double _scale;
 
-    public IReadOnlyList<HealthSelfPoint> Points { get => (IReadOnlyList<HealthSelfPoint>)GetValue(PointsProperty); set => SetValue(PointsProperty, value); }
-    public Brush Stroke { get => (Brush)GetValue(StrokeProperty); set => SetValue(StrokeProperty, value); }
-    public Brush CursorBrush { get => (Brush)GetValue(CursorBrushProperty); set => SetValue(CursorBrushProperty, value); }
-    public string TitleFormat { get => (string)GetValue(TitleFormatProperty); set => SetValue(TitleFormatProperty, value); }
-
-    // Too narrow to hold the card beside the line; it sits underneath, kept inside the right edge
-    // because the chart is placed at the right of its row.
-    protected override bool TooltipBelow => true;
-    protected override bool TooltipBelowRightAligned => true;
-
-    private static void OnPointsChanged(DependencyObject owner, DependencyPropertyChangedEventArgs e)
+    public HealthSelfLiveChart()
     {
-        var chart = (HealthSelfTrendChart)owner;
-        if (MotionPolicy.Current.IsEnabled && chart.IsLoaded && chart.IsVisible)
+        ClipToBounds = true;
+        _trace.Transform = _shift;
+        AddVisualChild(_trace);
+        AddVisualChild(_overlay);
+        IsVisibleChanged += (_, _) =>
         {
-            chart.BeginAnimation(ProgressProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(560))
+            if (IsVisible) DrawTrace(false);
+            else StopGlide();
+        };
+    }
+
+    public Brush Stroke { get => (Brush)GetValue(StrokeProperty); set => SetValue(StrokeProperty, value); }
+    public Brush LabelBrush { get => (Brush)GetValue(LabelBrushProperty); set => SetValue(LabelBrushProperty, value); }
+    public Brush LabelBackground { get => (Brush)GetValue(LabelBackgroundProperty); set => SetValue(LabelBackgroundProperty, value); }
+    public string TrayFormat { get => (string)GetValue(TrayFormatProperty); set => SetValue(TrayFormatProperty, value); }
+
+    public int Count => _count;
+
+    /// <summary>Average memory from the tray, drawn as a dashed reference; null hides it.</summary>
+    public double? TrayAverage
+    {
+        get => _trayAverage;
+        set
+        {
+            if (_trayAverage == value) return;
+            _trayAverage = value;
+            InvalidateVisual();
+        }
+    }
+
+    protected override int VisualChildrenCount => 2;
+
+    protected override Visual GetVisualChild(int index) => index switch
+    {
+        0 => _trace,
+        1 => _overlay,
+        _ => throw new ArgumentOutOfRangeException(nameof(index))
+    };
+
+    private double PixelsPerSecond => ActualWidth / Window.TotalSeconds;
+
+    /// <summary>
+    /// Adds a reading; <paramref name="reclaimable"/> is NaN when not known. While hidden it is
+    /// only stored; while shown the trace is redrawn and glides one second's width.
+    /// </summary>
+    public void Add(DateTimeOffset time, double total, double reclaimable)
+    {
+        if (total <= 0) return;
+        _times[_next] = time.UtcTicks;
+        _totals[_next] = total;
+        _reclaimables[_next] = double.IsNaN(reclaimable) ? double.NaN : Math.Clamp(reclaimable, 0, total);
+        _next = (_next + 1) % Capacity;
+        _count = Math.Min(Capacity, _count + 1);
+        if (IsVisible) DrawTrace(true);
+    }
+
+    private int Slot(int index) => (_next - _count + index + Capacity) % Capacity;
+
+    private void StopGlide()
+    {
+        _shift.BeginAnimation(TranslateTransform.XProperty, null);
+        _shift.X = 0;
+    }
+
+    protected override void OnRenderSizeChanged(SizeChangedInfo sizeInfo)
+    {
+        base.OnRenderSizeChanged(sizeInfo);
+        DrawTrace(false);
+    }
+
+    private double Y(double value) => ActualHeight - 2 - value / _scale * (ActualHeight - 6);
+
+    /// <param name="glide">True for a new live point: ease the scale and slide in over the next second.</param>
+    private void DrawTrace(bool glide)
+    {
+        if (!IsVisible) return;
+        var now = DateTimeOffset.UtcNow.UtcTicks;
+        var oldest = now - Window.Ticks - TimeSpan.TicksPerSecond * 20;
+        var first = 0;
+        while (first < _count && _times[Slot(first)] < oldest) first++;
+
+        var target = 0d;
+        for (var index = first; index < _count; index++) target = Math.Max(target, _totals[Slot(index)]);
+        if (_trayAverage is { } tray) target = Math.Max(target, tray);
+        target = Math.Max(target * 1.2, MinimumScale);
+        _scale = !glide || target >= _scale || _scale <= 0 ? target : _scale + (target - _scale) * 0.25;
+        InvalidateVisual();
+
+        // Drawn one glide ahead, so sliding by that much over the next second keeps time.
+        var pixels = PixelsPerSecond;
+        var lead = glide && MotionPolicy.Current.IsEnabled ? pixels * Glide.TotalSeconds : 0;
+        double X(long ticks) => ActualWidth - 1 + lead - (now - ticks) / (double)TimeSpan.TicksPerSecond * pixels;
+
+        using (var context = _trace.RenderOpen())
+        {
+            var visible = _count - first;
+            if (visible >= 2 && ActualWidth > 8 && ActualHeight > 8)
             {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            });
+                var totals = new Point[visible];
+                for (var index = 0; index < visible; index++)
+                {
+                    var slot = Slot(first + index);
+                    totals[index] = new Point(X(_times[slot]), Y(Smoothed(first + index, first, _count, inUse: false)));
+                }
+                // The in-use line covers the newest run of points that know their reclaimable part.
+                var known = 0;
+                while (known < visible && !double.IsNaN(_reclaimables[Slot(_count - 1 - known)])) known++;
+                if (known >= 2)
+                {
+                    var used = new Point[known];
+                    for (var index = 0; index < known; index++)
+                    {
+                        var slot = Slot(_count - known + index);
+                        used[index] = new Point(X(_times[slot]), Y(Smoothed(
+                            _count - known + index, _count - known, _count, inUse: true)));
+                    }
+                    var color = Stroke is SolidColorBrush solid ? solid.Color : Colors.SteelBlue;
+                    var light = new SolidColorBrush(Color.FromArgb(110, color.R, color.G, color.B));
+                    light.Freeze();
+                    context.DrawGeometry(null, Pen(light, 1.5), Curve(used));
+                }
+                context.DrawGeometry(null, Pen(Stroke, 2), Curve(totals));
+            }
+        }
+
+        if (lead > 0)
+        {
+            _shift.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0, -lead, Glide));
         }
         else
         {
-            chart.BeginAnimation(ProgressProperty, null);
-            chart.SetValue(ProgressProperty, 1d);
+            StopGlide();
         }
-        chart.RefreshHover();
     }
 
-    private (double Low, double High) Scale()
+    /// <summary>
+    /// Gaussian average by time around point <paramref name="index"/>, over points in
+    /// [<paramref name="from"/>, <paramref name="to"/>), of the total or, with <paramref name="inUse"/>, the part in use. Background readings 3 to 15 seconds apart
+    /// barely touch each other; live points a second apart blend over two or three neighbours.
+    /// </summary>
+    private double Smoothed(int index, int from, int to, bool inUse)
     {
-        var points = Points;
-        var low = points.Min(point => point.Minimum);
-        var high = points.Max(point => point.Peak);
-        // A nearly flat series stays a calm line instead of magnifying a few MB of noise.
-        var minimumSpan = Math.Max(high * 0.2, 4d * 1024 * 1024);
-        if (high - low < minimumSpan)
+        var center = _times[Slot(index)];
+        var reach = (long)(SmoothingSeconds * 3 * TimeSpan.TicksPerSecond);
+        double sum = 0, weights = 0;
+        for (var other = index; other >= from; other--)
         {
-            var middle = (high + low) / 2;
-            low = Math.Max(0, middle - minimumSpan / 2);
-            high = low + minimumSpan;
+            var slot = Slot(other);
+            var distance = center - _times[slot];
+            if (distance > reach) break;
+            var seconds = distance / (double)TimeSpan.TicksPerSecond / SmoothingSeconds;
+            var weight = Math.Exp(-0.5 * seconds * seconds);
+            sum += (inUse ? _totals[slot] - _reclaimables[slot] : _totals[slot]) * weight;
+            weights += weight;
         }
-        return (low, high);
+        for (var other = index + 1; other < to; other++)
+        {
+            var slot = Slot(other);
+            var distance = _times[slot] - center;
+            if (distance > reach) break;
+            var seconds = distance / (double)TimeSpan.TicksPerSecond / SmoothingSeconds;
+            var weight = Math.Exp(-0.5 * seconds * seconds);
+            sum += (inUse ? _totals[slot] - _reclaimables[slot] : _totals[slot]) * weight;
+            weights += weight;
+        }
+        return sum / weights;
     }
 
-    private double X(int index) => Points.Count <= 1
-        ? ActualWidth / 2
-        : PadX + (ActualWidth - PadX * 2) * index / (Points.Count - 1);
+    private static Pen Pen(Brush brush, double thickness)
+    {
+        var pen = new Pen(brush, thickness) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+        pen.Freeze();
+        return pen;
+    }
 
+    private static StreamGeometry Curve(IReadOnlyList<Point> points)
+    {
+        var geometry = new StreamGeometry();
+        using (var stream = geometry.Open())
+        {
+            stream.BeginFigure(points[0], false, false);
+            HealthSparkline.AddMonotoneCurve(stream, points);
+        }
+        geometry.Freeze();
+        return geometry;
+    }
+
+    /// <summary>The tray reference stays put while the trace slides under its label.</summary>
     protected override void OnRender(DrawingContext context)
     {
-        var points = Points;
-        if (points is null || points.Count == 0 || ActualWidth <= 12 || ActualHeight <= 10) return;
-        var (low, high) = Scale();
-        var height = ActualHeight - PadTop - PadBottom;
-        var bottom = PadTop + height;
-        var progress = (double)GetValue(ProgressProperty);
-        // Grows from the baseline, as the trend chart does.
-        double Y(double value) => bottom - (value - low) / (high - low) * height * progress;
-        var color = Stroke is SolidColorBrush solid ? solid.Color : Colors.Gray;
-
-        if (points.Count == 1)
-        {
-            context.DrawEllipse(Stroke, null, new Point(X(0), Y(points[0].Average)), 2.5, 2.5);
-            return;
-        }
-
-        var band = new StreamGeometry();
-        using (var stream = band.Open())
-        {
-            stream.BeginFigure(new Point(X(0), Y(points[0].Peak)), true, true);
-            for (var index = 1; index < points.Count; index++) stream.LineTo(new Point(X(index), Y(points[index].Peak)), false, true);
-            for (var index = points.Count - 1; index >= 0; index--) stream.LineTo(new Point(X(index), Y(points[index].Minimum)), false, true);
-        }
-        band.Freeze();
-        var bandBrush = new SolidColorBrush(Color.FromArgb(40, color.R, color.G, color.B));
-        bandBrush.Freeze();
-        context.DrawGeometry(bandBrush, null, band);
-
-        var line = new StreamGeometry();
-        using (var stream = line.Open())
-        {
-            var averages = points.Select((point, index) => new Point(X(index), Y(point.Average))).ToArray();
-            stream.BeginFigure(averages[0], false, false);
-            HealthSparkline.AddMonotoneCurve(stream, averages);
-        }
-        line.Freeze();
-        var pen = new Pen(Stroke, 1.5) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-        pen.Freeze();
-        context.DrawGeometry(null, pen, line);
-
-        var hover = HoverIndex;
-        if (hover >= 0 && hover < points.Count)
-        {
-            var x = X(hover);
-            var cursor = new Pen(CursorBrush, 1);
-            cursor.Freeze();
-            context.DrawLine(cursor, new Point(x, PadTop - 2), new Point(x, bottom + 2));
-            context.DrawEllipse(Stroke, null, new Point(x, Y(points[hover].Average)), 3, 3);
-        }
-        else
-        {
-            context.DrawEllipse(Stroke, null, new Point(X(points.Count - 1), Y(points[^1].Average)), 2.5, 2.5);
-        }
-    }
-
-    protected override (int Index, string? Title, IReadOnlyList<ChartTooltipRow> Rows, Point? Anchor)? FindHover(Point position)
-    {
-        var points = Points;
-        if (points is null || points.Count == 0 || ActualWidth <= 0) return null;
-        var index = points.Count == 1
-            ? 0
-            : (int)Math.Round(Math.Clamp((position.X - PadX) / (ActualWidth - PadX * 2), 0, 1) * (points.Count - 1));
-        var point = points[index];
-        var title = string.Format(CultureInfo.CurrentCulture, TitleFormat, point.Hour.LocalDateTime);
-        return (index, title, point.Rows, new Point(X(index), ActualHeight));
+        using var overlay = _overlay.RenderOpen();
+        if (_trayAverage is not { } tray || ActualWidth <= 8 || ActualHeight <= 8) return;
+        if (_scale <= 0) _scale = Math.Max(tray * 1.2, MinimumScale);
+        var y = Math.Round(Y(tray)) + 0.5;
+        var dash = new Pen(LabelBrush, 1) { DashStyle = new DashStyle(new[] { 3d, 3d }, 0) };
+        dash.Freeze();
+        context.DrawLine(dash, new Point(0, y), new Point(ActualWidth, y));
+        var label = HealthChartText.Format(this, this,
+            string.Format(CultureInfo.CurrentCulture, TrayFormat, DisplayFormat.Bytes((long)tray)), LabelBrush, 10);
+        // Above the line when there is room, otherwise just below it.
+        var labelY = y - label.Height - 1 >= 0 ? y - label.Height - 1 : y + 2;
+        overlay.DrawRoundedRectangle(LabelBackground, null, new Rect(0, labelY, label.Width + 6, label.Height), 3, 3);
+        overlay.DrawText(label, new Point(3, labelY));
     }
 }

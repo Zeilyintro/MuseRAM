@@ -83,8 +83,10 @@ public partial class MainWindow
             RefreshHealthBadge();
         };
         timer.Start();
+        StateChanged += (_, _) => UpdateHealthSelfLive();
         HealthPage.IsVisibleChanged += (_, _) =>
         {
+            UpdateHealthSelfLive();
             if (HealthPage.IsVisible)
             {
                 RefreshHealthReport();
@@ -102,6 +104,7 @@ public partial class MainWindow
     private void ObserveHealth()
     {
         if (_currentMemory.TotalPhysicalBytes == 0) return;
+        KeepHealthSelfReading();
         HealthHour? finished;
         try
         {
@@ -449,51 +452,60 @@ public partial class MainWindow
         HealthTrend.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
         HealthTrendNowCaption.Visibility = HealthTrendNowValue.Visibility = HealthTrend.Visibility;
         HealthTrendEmpty.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
-        RenderHealthSelf(report.Self, empty);
+        RenderHealthSelf(report.Self);
+    }
+
+    /// <summary>The tray average for the live chart's reference line; the live part runs on its own timer.</summary>
+    private void RenderHealthSelf(HealthSelfTrend? self) =>
+        HealthSelfLive.TrayAverage = self?.TrayAverage is { } tray ? tray : null;
+
+    // Runs only while the health page is on screen; null otherwise, so the tray holds no timer.
+    private DispatcherTimer? _healthSelfTimer;
+
+    /// <summary>
+    /// Reads MuseRAM's own memory every second while the health page is on screen, and stops
+    /// when the page is left, the window goes to the tray or is minimized. The trace keeps the
+    /// background sampler's readings in between (<see cref="KeepHealthSelfReading"/>), so it
+    /// picks up where it was rather than starting over.
+    /// </summary>
+    private void UpdateHealthSelfLive()
+    {
+        var shown = HealthPage.IsVisible && WindowState != WindowState.Minimized;
+        if (shown && _healthSelfTimer is null)
+        {
+            _healthSelfTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1) };
+            _healthSelfTimer.Tick += (_, _) => SampleHealthSelf();
+            _healthSelfTimer.Start();
+            SampleHealthSelf();
+        }
+        else if (!shown && _healthSelfTimer is not null)
+        {
+            _healthSelfTimer.Stop();
+            _healthSelfTimer = null;
+        }
     }
 
     /// <summary>
-    /// MuseRAM's own memory beside the trend: the latest hour's average, a small line on its own
-    /// scale, and the range summary on hover. Hidden until an hour has recorded it.
+    /// After each background capture: keeps its reading of MuseRAM itself for the trace (no extra
+    /// sampling). Skipped while the page reads every second itself.
     /// </summary>
-    private void RenderHealthSelf(HealthSelfTrend? self, bool trendEmpty)
+    private void KeepHealthSelfReading()
     {
-        if (self is null || trendEmpty)
+        if (_healthSelfTimer is not null) return;
+        var bytes = _processSampler.LastSelfPrivateWorkingSetBytes;
+        if (bytes > 0) HealthSelfLive.Add(DateTimeOffset.UtcNow, bytes, double.NaN);
+    }
+
+    private void SampleHealthSelf()
+    {
+        if (SelfMemory.Read() is not { } reading)
         {
             HealthSelfPanel.Visibility = Visibility.Collapsed;
-            HealthSelfTrend.Points = Array.Empty<HealthSelfPoint>();
             return;
         }
-        string Duration(double seconds) => seconds < 3600
-            ? TF("HealthSelfMinutesFormat", seconds / 60)
-            : TF("HealthSelfHoursFormat", seconds / 3600);
-        var line = HealthBrush("MutedBrush");
-        var none = System.Windows.Media.Brushes.Transparent;
-        HealthSelfTrend.Points = self.Hours
-            .Zip(self.Values)
-            .Where(pair => pair.Second is not null)
-            .Select(pair => new HealthSelfPoint(
-                pair.First,
-                pair.Second!.AveragePrivateWorkingSetBytes,
-                pair.Second.PeakPrivateWorkingSetBytes,
-                pair.Second.MinimumPrivateWorkingSetBytes,
-                new[]
-                {
-                    new ChartTooltipRow(line, T("HealthSelfAverage"), DisplayFormat.Bytes(pair.Second.AveragePrivateWorkingSetBytes), true),
-                    new ChartTooltipRow(none, T("HealthSelfPeak"), DisplayFormat.Bytes(pair.Second.PeakPrivateWorkingSetBytes)),
-                    new ChartTooltipRow(none, T("HealthSelfMinimum"), DisplayFormat.Bytes(pair.Second.MinimumPrivateWorkingSetBytes)),
-                    new ChartTooltipRow(none, T("HealthSelfWindowOpen"), Duration(pair.Second.WindowOpenSeconds))
-                }))
-            .ToArray();
-        HealthSelfCaption.Text = TF("HealthTrendNowFormat", T("HealthSelfName"));
-        HealthSelfValue.Text = DisplayFormat.Bytes(self.Latest);
-        HealthSelfSummary.ToolTip = TF(
-            "HealthSelfSummaryFormat",
-            DisplayFormat.Bytes(self.Average),
-            DisplayFormat.Bytes(self.Median),
-            DisplayFormat.Bytes(self.Minimum),
-            DisplayFormat.Bytes(self.Peak),
-            Duration(self.WindowOpenSeconds));
+        HealthSelfLive.Add(DateTimeOffset.UtcNow, reading.PrivateWorkingSet, reading.Reclaimable);
+        HealthSelfValue.Text = DisplayFormat.Bytes(reading.PrivateWorkingSet);
+        HealthSelfReclaimable.Text = TF("HealthSelfReclaimableFormat", DisplayFormat.Bytes(reading.Reclaimable));
         HealthSelfPanel.Visibility = Visibility.Visible;
     }
 

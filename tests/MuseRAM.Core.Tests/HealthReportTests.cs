@@ -338,6 +338,14 @@ public sealed class HealthReportTests
         Assert.Equal(34 * Mb, trend.Latest);
         Assert.Equal(38 * Mb, trend.Average);
         Assert.Equal(600, trend.WindowOpenSeconds);
+        // Only hours with the window closed throughout count as the tray level.
+        Assert.Equal(32 * Mb, trend.TrayAverage);
+        Assert.Equal(20 * Mb, SelfMemory.Reclaimable(80 * Mb, 60 * Mb, 50 * Mb));
+        Assert.Equal(10 * Mb, SelfMemory.Reclaimable(80 * Mb, 60 * Mb, 10 * Mb));
+        Assert.Equal(0, SelfMemory.Reclaimable(50 * Mb, 60 * Mb, 50 * Mb));
+        var live = SelfMemory.Read();
+        Assert.NotNull(live);
+        Assert.InRange(live!.Value.Reclaimable, 0, live.Value.PrivateWorkingSet);
         Assert.Null(HealthReportBuilder.Build(new[] { Hour(Day.AddHours(1), 3600, load: 50) }, Day.AddHours(2), 24).Self);
     }
 
