@@ -27,23 +27,14 @@
   <Style x:Key="ThemeIconPathStyle" TargetType="Path" BasedOn="{StaticResource LucideIconPathStyle}">
     <Setter Property="Stroke" Value="{DynamicResource MutedBrush}" />
   </Style>
-  <!-- Every popup and dropdown fades; nothing slides down. -->
+  <!-- Every popup, dropdown and menu shares one entrance (PopMotion): fade, rise 6 px from the
+       anchor side, grow from 0.98. The system popup animation is off so the two never stack. -->
   <Style x:Key="AnimatedPopupStyle" TargetType="Popup">
-    <Setter Property="PopupAnimation" Value="Fade" />
-    <Style.Triggers>
-      <DataTrigger Binding="{Binding IsEnabled, Source={x:Static local:MotionPolicy.Current}}" Value="False">
-        <Setter Property="PopupAnimation" Value="None" />
-      </DataTrigger>
-    </Style.Triggers>
+    <Setter Property="PopupAnimation" Value="None" />
+    <Setter Property="AllowsTransparency" Value="True" />
+    <Setter Property="local:PopMotion.IsEnabled" Value="True" />
   </Style>
-  <Style x:Key="FadePopupStyle" TargetType="Popup">
-    <Setter Property="PopupAnimation" Value="Fade" />
-    <Style.Triggers>
-      <DataTrigger Binding="{Binding IsEnabled, Source={x:Static local:MotionPolicy.Current}}" Value="False">
-        <Setter Property="PopupAnimation" Value="None" />
-      </DataTrigger>
-    </Style.Triggers>
-  </Style>
+  <Style x:Key="FadePopupStyle" TargetType="Popup" BasedOn="{StaticResource AnimatedPopupStyle}" />
 
   <Style x:Key="CaptionStyle" TargetType="TextBlock">
     <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
@@ -748,11 +739,10 @@
                     CornerRadius="8" IsHitTestVisible="False" />
           </Grid>
           <ControlTemplate.Triggers>
+            <!-- Hover only brightens the label and icon; no hover fill (user, 2026-12-05). -->
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Root" Property="local:Smooth.Background" Value="{DynamicResource NavigationHoverBrush}" />
               <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
             </Trigger>
-            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Root" Property="local:Smooth.Background" Value="{DynamicResource NavigationPressedBrush}" /></Trigger>
             <Trigger Property="IsChecked" Value="True">
               <Setter TargetName="Root" Property="local:Smooth.Background" Value="Transparent" />
               <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
@@ -783,32 +773,32 @@
     <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" />
   </Style>
-  <!-- Sidebar footer memory card; also the entry to the health report. When selected the card
-       goes transparent so the sliding navigation highlight underneath shows through. -->
+  <!-- Sidebar footer memory card; also the entry to the health report. Like the other sidebar
+       entries it draws no fill of its own (user, 2026-12-05: its old raised background flashed
+       away when the sliding highlight arrived); hover only brightens, selection is the highlight. -->
   <Style x:Key="SidebarMemoryCardStyle" TargetType="ToggleButton">
     <Setter Property="Padding" Value="10,9" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
-    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="Background" Value="Transparent" />
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="FocusVisualStyle" Value="{x:Null}" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="ToggleButton">
           <Grid>
-            <Border x:Name="Root" local:Smooth.Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+            <Border x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="10" Padding="{TemplateBinding Padding}" Opacity="0.82">
               <ContentPresenter HorizontalAlignment="Stretch" TextElement.Foreground="{TemplateBinding Foreground}" />
             </Border>
             <Border x:Name="KeyboardFocusRing" BorderBrush="Transparent" BorderThickness="1" CornerRadius="10" IsHitTestVisible="False" />
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="Root" Property="local:Smooth.Background" Value="{DynamicResource NavigationHoverBrush}" />
+              <Setter TargetName="Root" Property="Opacity" Value="1" />
             </Trigger>
-            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Root" Property="local:Smooth.Background" Value="{DynamicResource NavigationPressedBrush}" /></Trigger>
             <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="Root" Property="local:Smooth.Background" Value="Transparent" />
+              <Setter TargetName="Root" Property="Opacity" Value="1" />
             </Trigger>
             <MultiDataTrigger>
               <MultiDataTrigger.Conditions>
@@ -821,13 +811,6 @@
         </ControlTemplate>
       </Setter.Value>
     </Setter>
-  </Style>
-  <Style x:Key="SidebarGroupLabelStyle" TargetType="TextBlock">
-    <Setter Property="Margin" Value="10,0,0,4" />
-    <Setter Property="Height" Value="22" />
-    <Setter Property="FontSize" Value="12" />
-    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
-    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
   </Style>
   <Style x:Key="ThemedComboBoxStyle" TargetType="ComboBox">
     <Setter Property="local:ComboBoxWheel.ForwardToParent" Value="True" />
@@ -2016,6 +1999,107 @@
               </Grid>
             </ScrollViewer>
           </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <!-- In-window floating menus (account menu and its submenus). Entrance: PopMotion. -->
+  <Style x:Key="FloatingMenuStyle" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Padding" Value="6" />
+    <Setter Property="Effect">
+      <Setter.Value><DropShadowEffect BlurRadius="28" ShadowDepth="8" Direction="270" Opacity="0.45" Color="Black" /></Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="FloatingMenuSeparatorStyle" TargetType="Border">
+    <Setter Property="Height" Value="1" />
+    <Setter Property="Margin" Value="4,5" />
+    <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
+  </Style>
+  <Style x:Key="FloatingMenuItemStyle" TargetType="Button">
+    <Setter Property="Height" Value="34" />
+    <Setter Property="Padding" Value="10,0" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="Root" local:Smooth.Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"
+                              TextElement.Foreground="{TemplateBinding Foreground}" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Root" Property="local:Smooth.Background" Value="{DynamicResource NavigationPressedBrush}" /></Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Root" Property="local:Smooth.Background" Value="{DynamicResource NavigationPressedBrush}" /></Trigger>
+            <!-- The item whose submenu is open stays lit while the pointer is in the submenu. -->
+            <Trigger Property="Tag" Value="SubmenuOpen"><Setter TargetName="Root" Property="local:Smooth.Background" Value="{DynamicResource NavigationPressedBrush}" /></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key="MenuIconStyle" TargetType="Path" BasedOn="{StaticResource LucideIconPathStyle}">
+    <Setter Property="Width" Value="15" />
+    <Setter Property="Height" Value="15" />
+    <Setter Property="Margin" Value="0,0,10,0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Stroke" Value="{DynamicResource MutedBrush}" />
+  </Style>
+  <Style x:Key="MenuLabelStyle" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="13.5" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+  </Style>
+  <Style x:Key="MenuHintStyle" TargetType="TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Margin" Value="10,0,0,0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+  </Style>
+  <Style x:Key="MenuChevronStyle" TargetType="Path" BasedOn="{StaticResource LucideIconPathStyle}">
+    <Setter Property="Width" Value="7" />
+    <Setter Property="Height" Value="12" />
+    <Setter Property="Margin" Value="10,0,2,0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Stroke" Value="{DynamicResource MutedBrush}" />
+    <Setter Property="Data" Value="{StaticResource IconChevronRight}" />
+  </Style>
+  <!-- Sidebar footer account entry: avatar (+ name when expanded). Unlike the nav entries it
+       keeps a hover fill, because it opens a menu rather than switching pages. -->
+  <Style x:Key="SidebarAccountButtonStyle" TargetType="Button">
+    <Setter Property="Height" Value="44" />
+    <Setter Property="Padding" Value="6,0" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Grid>
+            <Border x:Name="Root" local:Smooth.Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" TextElement.Foreground="{TemplateBinding Foreground}" />
+            </Border>
+            <Border x:Name="KeyboardFocusRing" BorderBrush="Transparent" BorderThickness="1" CornerRadius="8" IsHitTestVisible="False" />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Root" Property="local:Smooth.Background" Value="{DynamicResource NavigationHoverBrush}" /></Trigger>
+            <Trigger Property="Tag" Value="MenuOpen"><Setter TargetName="Root" Property="local:Smooth.Background" Value="{DynamicResource NavigationHoverBrush}" /></Trigger>
+            <MultiDataTrigger>
+              <MultiDataTrigger.Conditions>
+                <Condition Binding="{Binding IsKeyboardFocused, RelativeSource={RelativeSource TemplatedParent}}" Value="True" />
+                <Condition Binding="{Binding Path=(local:InputModality.IsKeyboardMode), RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+              </MultiDataTrigger.Conditions>
+              <Setter TargetName="KeyboardFocusRing" Property="BorderBrush" Value="{DynamicResource TextBrush}" />
+            </MultiDataTrigger>
+          </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>
     </Setter>

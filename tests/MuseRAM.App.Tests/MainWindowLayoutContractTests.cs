@@ -25,7 +25,8 @@ public sealed class MainWindowLayoutContractTests
 
         Assert.Equal("Path", (string?)iconStyle.Attribute("TargetType"));
         Assert.Equal("{StaticResource NavIconPathStyle}", (string?)iconStyle.Attribute("BasedOn"));
-        Assert.Equal(7, document.Descendants(Presentation + "Path").Count(element =>
+        // Six sidebar entries plus six settings-popup categories.
+        Assert.Equal(13, document.Descendants(Presentation + "Path").Count(element =>
             (string?)element.Attribute("Style") == "{StaticResource NavIconStyle}"));
 
         var resources = File.ReadAllText(IconResourcesFixturePath());
@@ -48,7 +49,8 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("Style=\"{StaticResource NavIconStyle}\" Data=\"{StaticResource IconHistory}\"", layout);
         Assert.DoesNotContain("Width=\"21\" Height=\"21\" Data=\"{StaticResource IconHistory}\"", layout);
         Assert.Equal(1, CountOccurrences(layout, "Data=\"{StaticResource IconHistory}\""));
-        Assert.Equal(2, CountOccurrences(layout, "Data=\"{StaticResource IconRefresh}\""));
+        // Refresh button, update check, settings "Updates" category, help-menu update check.
+        Assert.Equal(4, CountOccurrences(layout, "Data=\"{StaticResource IconRefresh}\""));
     }
 
     [Fact]
@@ -80,7 +82,8 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("var suppressHistoryButtonClick = false;", code);
         Assert.Contains("suppressHistoryButtonClick = true;", code);
         Assert.Contains("if (suppressHistoryButtonClick)", code);
-        Assert.Contains("? PopupAnimation.Fade", code);
+        // Code-built popups get the shared PopMotion entrance instead of the system fade.
+        Assert.Contains("PopMotion.SetIsEnabled(historyPopup, true);", code);
         Assert.DoesNotContain("PopupAnimation.Slide", code);
         Assert.Contains("x:Key=\"FadePopupStyle\"", layout);
         Assert.Contains("x:Name=\"SchedulePopup\" Style=\"{StaticResource FadePopupStyle}\"", layout);
@@ -105,7 +108,9 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("ProtectionNav", names);
         Assert.Contains("HistoryNav", names);
         Assert.Contains("CustomNav", names);
-        Assert.Contains("SettingsNav", names);
+        // Settings left the sidebar for the account menu (2026-12-05); its categories live in the popup.
+        Assert.DoesNotContain("SettingsNav", names);
+        Assert.Contains("SettingsGeneralCategory", names);
     }
 
     [Fact]
@@ -114,8 +119,8 @@ public sealed class MainWindowLayoutContractTests
         var document = LoadDocument();
         var applicationRules = document.Descendants(Presentation + "ToggleButton").Single(element =>
             (string?)element.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml")) == "ApplicationRulesNav");
-        var settings = document.Descendants(Presentation + "ToggleButton").Single(element =>
-            (string?)element.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml")) == "SettingsNav");
+        var settings = document.Descendants(Presentation + "Button").Single(element =>
+            (string?)element.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml")) == "AccountMenuSettingsItem");
 
         Assert.Equal(
             "{StaticResource IconListChecks}",
@@ -1506,11 +1511,13 @@ public sealed class MainWindowLayoutContractTests
         var sections = FindNamedElement(settings, "SettingsSections");
 
         Assert.Contains("x:Name=\"LongIdleMinutesSlider\" Style=\"{StaticResource EditorSliderStyle}\"", text);
-        Assert.Contains("x:Name=\"SettingsPage\" Visibility=\"Collapsed\">\n            <ScrollViewer x:Name=\"SettingsScroll\" VerticalScrollBarVisibility=\"Auto\" HorizontalScrollBarVisibility=\"Disabled\">", text);
-        // Five grouped sections: a title column on the left, a card of rows on the right.
-        Assert.Equal(5, sections.Elements(Presentation + "Grid").Count(grid =>
+        // The settings rows now sit inside the settings popup (SettingsOverlay), not a page.
+        Assert.Contains("<Grid x:Name=\"SettingsPage\">", text);
+        Assert.Contains("<ScrollViewer x:Name=\"SettingsScroll\" VerticalScrollBarVisibility=\"Auto\" HorizontalScrollBarVisibility=\"Disabled\">", text);
+        // Six grouped sections (account and sync added 2026-12-05): a title, then a card of rows.
+        Assert.Equal(6, sections.Elements(Presentation + "Grid").Count(grid =>
             (string?)grid.Attribute("Style") == "{StaticResource SettingsSectionStyle}"));
-        foreach (var key in new[] { "SettingsGroupGeneral", "OptimizationStrategy", "SettingsGroupAppearance", "SettingsGroupUpdates", "SettingsGroupData" })
+        foreach (var key in new[] { "SettingsGroupAccount", "SettingsGroupGeneral", "OptimizationStrategy", "SettingsGroupAppearance", "SettingsGroupUpdates", "SettingsGroupData" })
         {
             Assert.Contains(settings.Descendants(Presentation + "TextBlock"), block =>
                 (string?)block.Attribute("Text") == "{DynamicResource " + key + "}" &&
@@ -1623,7 +1630,7 @@ public sealed class MainWindowLayoutContractTests
         var navigation = document.Descendants(Presentation + "ToggleButton")
             .Where(element => (string?)element.Attribute("Style") == "{StaticResource NavButtonStyle}")
             .ToArray();
-        Assert.Equal(7, navigation.Length);
+        Assert.Equal(13, navigation.Length);
         Assert.All(navigation, button =>
             Assert.StartsWith("{DynamicResource ", (string?)button.Attribute("AutomationProperties.Name")));
 

@@ -40,7 +40,7 @@ public partial class MainWindow
     private bool? _windowWasNarrow;
 
     private ToggleButton[] NavigationButtons =>
-        [OverviewNav, ProcessesNav, ProtectionNav, ApplicationRulesNav, HistoryNav, CustomNav, SettingsNav, HealthNav];
+        [OverviewNav, ProcessesNav, ProtectionNav, ApplicationRulesNav, HistoryNav, CustomNav, HealthNav];
 
     private void InitializeNavigationChrome()
     {
@@ -98,6 +98,9 @@ public partial class MainWindow
         IgnoreMemoryPressureThresholdCheckBox.Checked += (_, _) => UpdateStrategyOptionsSummary();
         IgnoreMemoryPressureThresholdCheckBox.Unchecked += (_, _) => UpdateStrategyOptionsSummary();
         OverviewStableStateSuppressionModeBox.SelectionChanged += (_, _) => UpdateStrategyOptionsSummary();
+        PopMotion.RegisterContextMenus();
+        InitializeAccountMenu();
+        InitializeSettingsOverlay();
         ApplySavedSidebarState();
     }
 
@@ -156,29 +159,26 @@ public partial class MainWindow
     {
         _sidebarCollapsed = collapse;
         HideNavBubble();
+        CloseAccountMenu(animate: false);
         var width = collapse ? SidebarCollapsedWidth : SidebarExpandedWidth;
         var opacity = collapse ? 0d : 1d;
-        // Collapsed: every icon stays exactly where it is when expanded (muscle memory), so group
-        // names only fade and their space shows a short divider; the memory meter keeps its percent.
-        var fades = new FrameworkElement[] { SidebarMonitorLabel, SidebarManageLabel, SidebarSystemLabel, SidebarMemoryLabel, SidebarMemoryDetail };
+        // Collapsed: every icon stays exactly where it is when expanded (muscle memory); the memory
+        // meter keeps its percent.
+        var fades = new FrameworkElement[] { SidebarMemoryLabel, SidebarMemoryDetail, AccountNameText, AccountChevron };
         // The memory card's last row swaps its text for the report icon, so the card never changes height.
         var shows = new FrameworkElement[] { SidebarHealthIcon };
-        var dividers = new FrameworkElement[] { SidebarManageDivider, SidebarSystemDivider };
-        foreach (var divider in dividers) divider.Visibility = Visibility.Visible;
         SidebarResizeGrip.Visibility = collapse ? Visibility.Collapsed : Visibility.Visible;
         if (animate)
         {
             AnimateOverlay(Sidebar, WidthProperty, width, 220);
             foreach (var element in fades) AnimateOverlay(element, OpacityProperty, opacity, 140);
             foreach (var element in shows) AnimateOverlay(element, OpacityProperty, 1 - opacity, 140);
-            foreach (var element in dividers) AnimateOverlay(element, OpacityProperty, collapse ? 0.45 : 0, 180);
         }
         else
         {
             SetOverlayValue(Sidebar, WidthProperty, width);
             foreach (var element in fades) SetOverlayValue(element, OpacityProperty, opacity);
             foreach (var element in shows) SetOverlayValue(element, OpacityProperty, 1 - opacity);
-            foreach (var element in dividers) SetOverlayValue(element, OpacityProperty, collapse ? 0.45 : 0);
         }
         _ = Dispatcher.BeginInvoke(() => UpdateNavSelectionIndicator(animate: false), System.Windows.Threading.DispatcherPriority.Loaded);
         SidebarMemoryPercent.HorizontalAlignment = collapse ? System.Windows.HorizontalAlignment.Center : System.Windows.HorizontalAlignment.Right;
@@ -293,9 +293,18 @@ public partial class MainWindow
         var top = Math.Round(origin.Y);
         Canvas.SetLeft(NavSelectionIndicator, Math.Round(origin.X));
         NavSelectionIndicator.Width = selected.ActualWidth;
-        NavSelectionIndicator.Height = selected.ActualHeight;
-        if (animate && _navIndicatorPlaced) AnimateOverlay(NavSelectionIndicator, Canvas.TopProperty, top, 220);
-        else SetOverlayValue(NavSelectionIndicator, Canvas.TopProperty, top);
+        // Height glides with the position: the memory card is taller than an entry, and a jump in
+        // height at the start of the slide read as a flash.
+        if (animate && _navIndicatorPlaced)
+        {
+            AnimateOverlay(NavSelectionIndicator, Canvas.TopProperty, top, 220);
+            AnimateOverlay(NavSelectionIndicator, HeightProperty, selected.ActualHeight, 220);
+        }
+        else
+        {
+            SetOverlayValue(NavSelectionIndicator, Canvas.TopProperty, top);
+            SetOverlayValue(NavSelectionIndicator, HeightProperty, selected.ActualHeight);
+        }
         NavSelectionIndicator.Visibility = Visibility.Visible;
         _navIndicatorPlaced = true;
     }

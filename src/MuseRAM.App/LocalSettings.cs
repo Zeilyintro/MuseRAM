@@ -1034,7 +1034,7 @@ public sealed class LocalSettingsStore
             JsonValue.Create(baseProfile == OptimizationProfile.Ultimate);
     }
 
-    private static LocalSettings Normalize(LocalSettings settings)
+    internal static LocalSettings Normalize(LocalSettings settings)
     {
         settings.SettingsVersion = SettingsSchema.CurrentVersion;
         if (!Enum.IsDefined(settings.Profile)) settings.Profile = OptimizationProfile.Turbo;
