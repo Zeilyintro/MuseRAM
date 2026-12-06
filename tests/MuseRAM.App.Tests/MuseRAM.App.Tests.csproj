@@ -35,6 +35,7 @@
     <None Include="..\..\src\MuseRAM.App\App.xaml.cs" Link="Fixtures\App.xaml.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\StartupThemedDialog.cs" Link="Fixtures\StartupThemedDialog.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\TrayMemoryIcon.cs" Link="Fixtures\TrayMemoryIcon.cs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\MuseRAM.App\TrayIconHost.cs" Link="Fixtures\TrayIconHost.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\Themes\*.xaml" Link="Fixtures\Themes\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\MainWindow.*.cs" Exclude="..\..\src\MuseRAM.App\MainWindow.xaml.cs" Link="Fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\DialogChrome.cs" Link="Fixtures\DialogChrome.cs" CopyToOutputDirectory="PreserveNewest" />

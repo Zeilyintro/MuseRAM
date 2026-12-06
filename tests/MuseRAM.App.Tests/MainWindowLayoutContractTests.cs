@@ -2381,7 +2381,7 @@ public sealed class MainWindowLayoutContractTests
             "private async void MainWindow_OnLoaded");
         var createTrayIcon = MethodBody(
             code,
-            "private Forms.NotifyIcon CreateTrayIcon()",
+            "private TrayIconHost CreateTrayIcon()",
             "private void TrayMenu_OnOpened");
         var applyTheme = MethodBody(
             code,
@@ -3768,6 +3768,7 @@ public sealed class MainWindowLayoutContractTests
         var parts = new[] { CodeFixturePath() }
             .Concat(Directory.GetFiles(directory, "MainWindow.*.cs").Where(path => !path.EndsWith("MainWindow.xaml.cs", StringComparison.OrdinalIgnoreCase)).OrderBy(path => path, StringComparer.Ordinal))
             .Concat(Directory.GetFiles(directory, "EngineHost*.cs").OrderBy(path => path, StringComparer.Ordinal))
+            .Concat(new[] { Path.Combine(directory, "TrayIconHost.cs") })
             .Concat(new[] { "IEngineObservationHooks.cs", "EngineObservationOutcome.cs", "IEngineRunHooks.cs", "IEngineScheduleHooks.cs", "IEngineSubsystemHooks.cs" }.Select(name => Path.Combine(directory, name)))
             .Concat(new[] { "DialogChrome.cs", "TrayFlyout.cs" }.Select(name => Path.Combine(directory, name)));
         return string.Join(Environment.NewLine, parts.Select(File.ReadAllText));

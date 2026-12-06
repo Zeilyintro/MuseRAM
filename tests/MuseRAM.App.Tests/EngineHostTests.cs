@@ -5,6 +5,69 @@ namespace MuseRAM.App.Tests;
 public sealed class EngineHostTests
 {
     [Fact]
+    public void SettingsCommitPublishesPersistedSettingsAndEnablesWrites()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "museram-settings-" + Guid.NewGuid().ToString("N"));
+        var host = new EngineHost("test", directory);
+        var previous = host.Settings;
+        var requested = !previous.AutoOptimization;
+        host.SettingsWriteAvailable = false;
+        var path = Path.Combine(directory, "settings.json");
+
+        try
+        {
+            var result = host.TryUpdateSettings(settings => settings.AutoOptimization = requested);
+
+            Assert.True(result.Succeeded);
+            Assert.Null(result.Error);
+            Assert.True(host.SettingsWriteAvailable);
+            Assert.Same(result.Settings, host.Settings);
+            Assert.NotSame(previous, host.Settings);
+            Assert.Equal(requested, host.Settings.AutoOptimization);
+            Assert.Equal(!requested, previous.AutoOptimization);
+            Assert.Equal(requested, new LocalSettingsStore(path).LoadWithStatus().Settings.AutoOptimization);
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+            if (Directory.Exists(directory)) Directory.Delete(directory);
+        }
+    }
+
+    [Fact]
+    public void SettingsWriteFailureDisablesWritesAndKeepsPreviousSettings()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "museram-settings-failure-" + Guid.NewGuid().ToString("N"));
+        var host = new EngineHost("test", directory);
+        var previous = host.Settings;
+        var original = previous.AutoOptimization;
+        host.SettingsWriteAvailable = true;
+        // Create the collision after loading, so Save actually reaches the failing disk operation.
+        var path = Path.Combine(directory, "settings.json");
+        Directory.CreateDirectory(path);
+
+        try
+        {
+            var result = host.TryUpdateSettings(settings => settings.AutoOptimization = !original);
+
+            Assert.False(result.Succeeded);
+            Assert.NotNull(result.Error);
+            Assert.False(host.SettingsWriteAvailable);
+            Assert.Same(previous, result.Settings);
+            Assert.Same(previous, host.Settings);
+            Assert.Equal(original, host.Settings.AutoOptimization);
+            Assert.True(Directory.Exists(path));
+        }
+        finally
+        {
+            var temporaryPath = path + ".tmp";
+            if (File.Exists(temporaryPath)) File.Delete(temporaryPath);
+            Directory.Delete(path);
+            Directory.Delete(directory);
+        }
+    }
+
+    [Fact]
     public void HostLivesInEngineWithoutUiFrameworkReferences()
     {
         var assembly = typeof(EngineHost).Assembly;

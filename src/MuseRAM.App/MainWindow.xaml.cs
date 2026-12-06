@@ -82,9 +82,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
     private Dictionary<int, DateTimeOffset> _lastTrimTimes => _engine.LastTrimTimes;
     private Dictionary<int, long> _lastTrimProcessStartTimes => _engine.LastTrimProcessStartTimes;
     private readonly System.Drawing.Icon _applicationIcon;
-    private readonly TrayMemoryIconController _trayMemoryIconController = new();
-    private readonly Forms.NotifyIcon _trayIcon;
-    private bool _trayMemoryIconFailureLogged;
+    private readonly TrayIconHost _trayIcon;
     private System.Windows.Controls.ContextMenu _trayMenu = null!;
     private MenuItem _trayOpenMenuItem = null!;
     private MenuItem _trayOptimizeMenuItem = null!;
@@ -160,7 +158,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
     private string? _builtInDraftName;
     private readonly string? _startupDataWarning;
     private readonly bool _settingsLoadedSafely;
-    private bool _settingsWriteAvailable;
+    private bool _settingsWriteAvailable { get => _engine.SettingsWriteAvailable; set => _engine.SettingsWriteAvailable = value; }
     private Task _calibrationWriteQueue { get => _engine.CalibrationWriteQueue; set => _engine.CalibrationWriteQueue = value; }
     private Task? _initializationTask;
     private int _calibrationWriteGeneration { get => _engine.CalibrationWriteGeneration; set => _engine.CalibrationWriteGeneration = value; }
@@ -9991,16 +9989,13 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
 
     private bool TryUpdateSettings(Action<LocalSettings> mutate)
     {
-        var result = LocalSettingsTransaction.TryCommit(_settings, mutate, _settingsStore.Save);
+        var result = _engine.TryUpdateSettings(mutate);
         if (result.Succeeded)
         {
-            _settings = result.Settings;
-            _settingsWriteAvailable = true;
             return true;
         }
 
         var exception = result.Error!;
-        _settingsWriteAvailable = false;
         _state.Status = TF("SettingsSaveFailureFormat", exception.Message);
         _diagnosticLog.Error("Unable to save settings.", exception);
         SynchronizeProfileCopyButton(CustomProfileCatalogList.SelectedItem as ProfileCatalogItem);
@@ -10229,7 +10224,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         MaximizeRestoreButton.SetResourceReference(AutomationProperties.NameProperty, resourceKey);
     }
 
-    private Forms.NotifyIcon CreateTrayIcon()
+    private TrayIconHost CreateTrayIcon()
     {
         _trayOpenMenuItem = CreateTrayMenuItem(T("TrayOpen"), "IconFolderOpen");
         _trayOptimizeMenuItem = CreateTrayMenuItem(T("TrayOptimize"), "IconZap");
@@ -10253,8 +10248,8 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         _trayMenu.Items.Add(_trayThawAllMenuItem);
         _trayExitMenuItem.Margin = new Thickness(0, 4, 0, 0);
         _trayMenu.Items.Add(_trayExitMenuItem);
-        var icon = new Forms.NotifyIcon { Text = "MuseRAM", Icon = _applicationIcon, Visible = true };
-        icon.MouseClick += (_, args) =>
+        var icon = new TrayIconHost(_applicationIcon, _diagnosticLog);
+        icon.Clicked += (_, args) =>
         {
             Dispatcher.Invoke(() =>
             {
@@ -10276,7 +10271,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
                 _trayMenu.IsOpen = true;
             });
         };
-        icon.DoubleClick += (_, _) => Dispatcher.Invoke(() =>
+        icon.DoubleClicked += (_, _) => Dispatcher.Invoke(() =>
         {
             _trayFlyout?.HidePanel();
             RestoreFromTray();
@@ -10360,23 +10355,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         var tooltip = _settings.ShowMemoryUsageInTrayIcon && percent.HasValue
             ? TF("TrayMemoryUsageFormat", percent.Value)
             : "MuseRAM";
-        try
-        {
-            _trayMemoryIconController.Apply(
-                _trayIcon,
-                _applicationIcon,
-                _settings.ShowMemoryUsageInTrayIcon,
-                percent,
-                tooltip);
-            _trayMemoryIconFailureLogged = false;
-        }
-        catch (Exception exception)
-        {
-            _trayIcon.Icon = _applicationIcon;
-            if (_trayMemoryIconFailureLogged) return;
-            _trayMemoryIconFailureLogged = true;
-            _diagnosticLog.Warning("Unable to update the tray memory icon.", exception);
-        }
+        _trayIcon.UpdateTrayMemoryIcon(_settings.ShowMemoryUsageInTrayIcon, percent, tooltip);
     }
 
     private void MainWindow_OnClosing(object? sender, CancelEventArgs e)
@@ -10612,9 +10591,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         SystemEvents.UserPreferenceChanged -= SystemEvents_OnUserPreferenceChanged;
         _trayMenu.IsOpen = false;
         _trayFlyout?.Close();
-        _trayIcon.Visible = false;
         _trayIcon.Dispose();
-        _trayMemoryIconController.Dispose();
         _applicationIcon.Dispose();
     }
 
