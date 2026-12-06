@@ -1,6 +1,3 @@
-using System.Diagnostics;
-using System.Runtime;
-using System.Runtime.InteropServices;
 using System.Windows.Threading;
 
 namespace MuseRAM.App;
@@ -47,22 +44,7 @@ public partial class MainWindow
         // Wait while an optimization runs or the tray panel is open; keep checking until it can run.
         if (_state.IsBusy || _trayFlyout?.IsVisible == true) return;
         _selfTrimTimer.Stop();
-        try
-        {
-            var before = GC.GetTotalMemory(false);
-            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-            GC.WaitForPendingFinalizers();
-            using var process = Process.GetCurrentProcess();
-            var trimmed = EmptyWorkingSet(process.Handle);
-            _diagnosticLog.Info(
-                $"Self trim after hiding: managed {before / 1048576d:0.0} -> {GC.GetTotalMemory(false) / 1048576d:0.0} MB, " +
-                $"working set trimmed={trimmed}.");
-        }
-        catch (Exception exception)
-        {
-            _diagnosticLog.Warning("Self trim after hiding was skipped.", exception);
-        }
+        SelfMemoryTrim.Run(_diagnosticLog);
     }
 
     /// <summary>
@@ -77,6 +59,4 @@ public partial class MainWindow
         GC.Collect(0, GCCollectionMode.Forced, blocking: true);
     }
 
-    [DllImport("psapi.dll", SetLastError = true)]
-    private static extern bool EmptyWorkingSet(IntPtr process);
 }

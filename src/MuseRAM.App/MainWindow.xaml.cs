@@ -10006,42 +10006,16 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
 
     private void LoadRuntimeProgress(RuntimeProgressDocument progress, DateTimeOffset now)
     {
-        _applicationBackoffTracker.EnablePersistedSessionHoldRestoration();
-        _restoredSessionUptime = RuntimeProgressPolicy.RestoreDuration(progress.SessionUptimeSeconds);
-        _scheduledOptimizationAnchor = RuntimeProgressPolicy.RestoreAnchor(
-            progress.ScheduledOptimizationElapsedSeconds,
-            now);
-        _lastSuccessfulOptimizationAt = RuntimeProgressPolicy.RestoreAnchor(
-            progress.LastSuccessfulOptimizationElapsedSeconds,
-            now);
-        _automaticOptimizationSafetyAnchor = progress.AutomaticSafetyElapsedSeconds is { } safety
-            ? RuntimeProgressPolicy.RestoreAnchor(safety, now)
-            : null;
-        _cumulativeTrimBytes = Math.Max(0, progress.CumulativeTrimBytes);
-        _cumulativeNetGainBytes = progress.CumulativeNetGainBytes;
-        if (progress.RecentTrimBytes is { } recentTrim)
+        _engine.LoadRuntimeProgress(progress, now, ref _restoredSessionUptime, (metric, bytes) =>
         {
-            _recentTrimBytes = recentTrim;
-            _state.RecentTrim = FormatMetricBytes(recentTrim);
-        }
-        if (progress.RecentNetGainBytes is { } recentNetGain)
-        {
-            _recentNetGainBytes = recentNetGain;
-            _state.BoostNetGain = FormatMetricBytes(recentNetGain);
-        }
-        _state.CumulativeTrim = FormatMetricBytes(_cumulativeTrimBytes);
-        _state.CumulativeNetGain = FormatMetricBytes(_cumulativeNetGainBytes);
-        _pendingRuntimeActivities = progress.Activities.ToList();
-        _pendingRuntimeTrimHistory = progress.TrimHistory.ToList();
-        _applicationBackoffTracker.RestoreProgress(progress.Backoffs, now);
-        _applicationBackoffTracker.RestoreNaturalStableObservationProgress(
-            progress.NaturalStableObservations,
-            progress.SavedAtUtc,
-            now);
-        _applicationBackoffTracker.RestoreHistoricalReviewSessionProgress(
-            progress.HistoricalReviewSessions);
-        _pendingApplicationRuleProgress = progress.ApplicationRuleTargets ??
-                                          Array.Empty<ApplicationOptimizationRuleTargetProgress>();
+            switch (metric)
+            {
+                case "RecentTrim": _state.RecentTrim = FormatMetricBytes(bytes); break;
+                case "BoostNetGain": _state.BoostNetGain = FormatMetricBytes(bytes); break;
+                case "CumulativeTrim": _state.CumulativeTrim = FormatMetricBytes(bytes); break;
+                case "CumulativeNetGain": _state.CumulativeNetGain = FormatMetricBytes(bytes); break;
+            }
+        });
     }
 
     private void LoadReboundHistory(ReboundHistoryDocument document) => _engine.LoadReboundHistory(document);
@@ -10073,11 +10047,9 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
 
     private void AddHistory(ActivityHistoryEntry entry)
     {
-        _activityHistory.Insert(0, entry);
-        while (_activityHistory.Count > 30) _activityHistory.RemoveAt(_activityHistory.Count - 1);
+        _engine.InsertActivityHistory(entry);
         RefreshActivityHistory();
-        try { _historyStore.Save(_activityHistory); }
-        catch (Exception exception) { _diagnosticLog.Warning("Unable to save activity history.", exception); }
+        _engine.SaveActivityHistory();
         _diagnosticLog.Info(entry.Format(_uiLanguage));
     }
 

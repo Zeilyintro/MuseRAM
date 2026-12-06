@@ -1798,7 +1798,9 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("Text=\"{Binding SessionUptime}\"", layout);
         Assert.Contains("_sessionStartedTimestamp = Stopwatch.GetTimestamp()", code);
         Assert.Contains("var elapsed = CurrentSessionUptime()", code);
-        Assert.Contains("_restoredSessionUptime = RuntimeProgressPolicy.RestoreDuration(progress.SessionUptimeSeconds)", code);
+        // Restoration is shared with the engine-only host; the window passes its uptime field by reference.
+        Assert.Contains("restoredSessionUptime = RuntimeProgressPolicy.RestoreDuration(progress.SessionUptimeSeconds)", code);
+        Assert.Contains("_engine.LoadRuntimeProgress(progress, now, ref _restoredSessionUptime,", code);
         Assert.Contains("CurrentSessionUptime().TotalSeconds", capture);
         Assert.DoesNotContain("_pendingRuntimeActivities.Count", save);
         Assert.DoesNotContain("_pendingRuntimeTrimHistory.Count", save);

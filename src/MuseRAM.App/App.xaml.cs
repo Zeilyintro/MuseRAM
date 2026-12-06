@@ -6,7 +6,6 @@ namespace MuseRAM.App;
 
 public partial class App : System.Windows.Application
 {
-    private const string SingleInstanceMutexName = @"Local\MuseRAM.9F099702-2E27-47BE-93A8-B538DC2E57F4";
     private const string SingleInstanceActivationName = @"Local\MuseRAM.Activate.9F099702-2E27-47BE-93A8-B538DC2E57F4";
     private SingleInstanceGuard? _singleInstance;
     private SingleInstanceActivation? _singleInstanceActivation;
@@ -47,7 +46,7 @@ public partial class App : System.Windows.Application
             }
         }
 
-        _singleInstance = new SingleInstanceGuard(SingleInstanceMutexName);
+        _singleInstance = new SingleInstanceGuard(ProcessInstanceNames.SingleInstanceMutexName);
         using var currentProcess = Process.GetCurrentProcess();
         var processName = Path.GetFileNameWithoutExtension(Environment.ProcessPath) ?? currentProcess.ProcessName;
         var currentProcessStartedAtUtc = currentProcess.StartTime.ToUniversalTime();

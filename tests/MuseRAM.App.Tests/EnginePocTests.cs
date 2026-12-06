@@ -1,0 +1,146 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
+using MuseRAM.Core;
+
+namespace MuseRAM.App.Tests;
+
+public sealed class EnginePocTests
+{
+    private static string Fixtures => Path.Combine(AppContext.BaseDirectory, "Fixtures");
+
+    [Fact]
+    public void EntryAndEntirePocSourceAvoidWpfTypes()
+    {
+        var paths = new[] { Path.Combine(Fixtures, "Program.cs") }
+            .Concat(Directory.GetFiles(Path.Combine(Fixtures, "EnginePoc"), "*.cs"));
+        foreach (var path in paths)
+        {
+            var code = File.ReadAllText(path);
+            Assert.False(Regex.IsMatch(code, @"\bSystem\.Windows\.(?!Forms\b)"), path);
+            Assert.False(Regex.IsMatch(code, @"\bDispatcher\b"), path);
+            // The namespace and the generated entry name string are not type references.
+            code = code.Replace("namespace MuseRAM.App;", "").Replace("\".App\"", "");
+            Assert.False(Regex.IsMatch(code, @"\b(App|MainWindow)\b"), path);
+        }
+    }
+
+    [Theory]
+    [InlineData("TrayIconHost.cs")]
+    [InlineData("TrayMemoryIcon.cs")]
+    [InlineData("UiLocalization.cs")]
+    [InlineData("ActivityHistoryText.cs")]
+    public void ReusedAppTypesLiveInFilesWithoutWpfReferences(string file)
+    {
+        var code = File.ReadAllText(Path.Combine(Fixtures, file));
+        Assert.DoesNotMatch(@"\bSystem\.Windows\.(?!Forms\b)", code);
+        Assert.DoesNotMatch(@"\bDispatcher\b", code);
+    }
+
+    [Fact]
+    public void EntryPreservesGeneratedStartupBehindNonInlinedBoundary()
+    {
+        var type = typeof(UiTextCatalog).Assembly.GetType("MuseRAM.App.Program", throwOnError: true)!;
+        var entry = type.Assembly.EntryPoint!;
+        Assert.Equal(type, entry.DeclaringType);
+        Assert.NotNull(entry.GetCustomAttribute<STAThreadAttribute>());
+        var boundary = type.GetMethod("RunWpf", BindingFlags.Static | BindingFlags.NonPublic)!;
+        Assert.True((boundary.MethodImplementationFlags & MethodImplAttributes.NoInlining) != 0);
+        var code = File.ReadAllText(Path.Combine(Fixtures, "Program.cs"));
+        Assert.Contains("entry.CreateDelegate<Action>()();", code);
+        Assert.Contains("return Environment.ExitCode;", code);
+        Assert.Contains("GetMethod(\"Main\"", code);
+        var app = File.ReadAllText(Path.Combine(Fixtures, "App.xaml.cs"));
+        var names = File.ReadAllText(Path.Combine(Fixtures, "EnginePoc", "ProcessInstanceNames.cs"));
+        Assert.Contains("new SingleInstanceGuard(ProcessInstanceNames.SingleInstanceMutexName)", app);
+        Assert.Contains(@"Local\MuseRAM.9F099702-2E27-47BE-93A8-B538DC2E57F4", names);
+    }
+
+    [Theory]
+    [InlineData("zh-CN")]
+    [InlineData("en")]
+    public void HeadlessHookTextMatchesWindowCatalogAndFormatting(string languageCode)
+    {
+        var engine = new EngineHost("test", Path.Combine(Path.GetTempPath(), "museram-poc-text-" + Guid.NewGuid().ToString("N")));
+        engine.Settings.LanguageCode = languageCode;
+        // Text needs only engine settings. Do not construct controls, a tray or a message pump.
+        var type = typeof(UiTextCatalog).Assembly.GetType("MuseRAM.App.EnginePocHost", throwOnError: true)!;
+        var instance = RuntimeHelpers.GetUninitializedObject(type);
+        type.GetField("_engine", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(instance, engine);
+        var hooks = (IEngineRunHooks)instance;
+        var texts = UiTextCatalog.For(UiLanguageCatalog.FromCode(languageCode));
+        var cases = new (string Key, object?[] Args)[]
+        {
+            ("SkipReasonForeground", Array.Empty<object?>()),
+            ("SkipReasonVisibleWindow", Array.Empty<object?>()),
+            ("SkipReasonIdentity", Array.Empty<object?>()),
+            ("ApplicationRuleSkipProtected", Array.Empty<object?>()),
+            ("ApplicationRuleSkipDelay", Array.Empty<object?>()),
+            ("ApplicationRuleSkipCooldown", Array.Empty<object?>()),
+            ("ApplicationRuleSkipFormat", new object?[] { "sample" }),
+            ("ApplicationRuleStatusFormat", new object?[] { "rule", "target", "next" })
+        };
+        foreach (var (key, args) in cases)
+        {
+            Assert.True(texts.ContainsKey(key), $"Unknown test key: {key}");
+            var expected = args.Length == 0 ? texts[key] : string.Format(texts[key], args);
+            Assert.Equal(expected, hooks.Text(key, args));
+        }
+        Assert.Equal(texts["SkipReasonForeground"], hooks.SummarizeSkipReasons(new[] { "应用已切换到前台：test" }));
+        Assert.Equal(texts["SkipReasonVisibleWindow"], hooks.SummarizeSkipReasons(new[] { "应用已有可见或最小化窗口：test" }));
+        Assert.Equal(texts["SkipReasonIdentity"], hooks.SummarizeSkipReasons(new[] { "PID 已属于另一个进程" }));
+        Assert.Null(hooks.SummarizeSkipReasons(Array.Empty<string>()));
+
+        var window = File.ReadAllText(Path.Combine(Fixtures, "MainWindow.xaml.cs"));
+        Assert.Contains("foreach (var pair in UiTextCatalog.For(language)) SharedResources[pair.Key] = pair.Value;", window);
+        Assert.Contains("private string TF(string key, params object?[] values) => string.Format(T(key), values);", window);
+    }
+
+    [Fact]
+    public void SharedProgressRestoresMetricsInOriginalOrderAndRetainsOptionalReadings()
+    {
+        var engine = new EngineHost("test", Path.Combine(Path.GetTempPath(), "museram-poc-progress-" + Guid.NewGuid().ToString("N")));
+        var now = DateTimeOffset.UtcNow;
+        var progress = new RuntimeProgressDocument(RuntimeProgressStore.CurrentSchemaVersion, now,
+            30, 40, 50, 100, -20, 60, -10, Array.Empty<RuntimeActivityProgress>(),
+            Array.Empty<RuntimeTrimProgress>(), Array.Empty<ApplicationBackoffProgress>(), SessionUptimeSeconds: 900);
+        var restored = TimeSpan.Zero;
+        var metrics = new List<(string, long)>();
+
+        engine.LoadRuntimeProgress(progress, now, ref restored, (key, value) => metrics.Add((key, value)));
+
+        Assert.Equal(TimeSpan.FromSeconds(900), restored);
+        Assert.Equal(now.AddSeconds(-30), engine.ScheduledOptimizationAnchor);
+        Assert.Equal(now.AddSeconds(-40), engine.LastSuccessfulOptimizationAt);
+        Assert.Equal(now.AddSeconds(-50), engine.AutomaticOptimizationSafetyAnchor);
+        Assert.Equal(new[] { ("RecentTrim", 60L), ("BoostNetGain", -10L), ("CumulativeTrim", 100L), ("CumulativeNetGain", -20L) }, metrics);
+        metrics.Clear();
+        engine.LoadRuntimeProgress(progress with { RecentTrimBytes = null, RecentNetGainBytes = null }, now,
+            ref restored, (key, value) => metrics.Add((key, value)));
+        Assert.Equal(60, engine.RecentTrimBytes);
+        Assert.Equal(-10, engine.RecentNetGainBytes);
+        Assert.Equal(new[] { ("CumulativeTrim", 100L), ("CumulativeNetGain", -20L) }, metrics);
+    }
+
+    [Fact]
+    public void SharedHistoryKeepsNewestThirtyEntriesAndPersistsOriginalFormat()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "museram-poc-history-" + Guid.NewGuid().ToString("N"));
+        var engine = new EngineHost("test", directory);
+        var path = Path.Combine(directory, "history.json");
+        try
+        {
+            for (var i = 0; i < 35; i++) engine.InsertActivityHistory(ActivityHistoryEntry.Create("HistoryProfileFormat", new object?[] { i }));
+            engine.SaveActivityHistory();
+            var loaded = new ActivityHistoryStore(path).Load();
+            Assert.Equal(30, loaded.Count);
+            Assert.Equal(engine.ActivityHistory.Select(entry => entry.Format(UiLanguage.English)),
+                loaded.Select(entry => entry.Format(UiLanguage.English)));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+            if (Directory.Exists(directory)) Directory.Delete(directory);
+        }
+    }
+}
