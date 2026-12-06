@@ -27,6 +27,7 @@ public interface IEngineRunHooks
     void ReportMetric(string metric, long? bytes);
     void ReportResult(EngineHost.OptimizationResultDisplay result);
     void ShowNoCandidatesDialog(OptimizationPlan plan, ProcessFamilySnapshot[] targetFamilies, string? targetDisplayName);
+    void ShowGlobalReclaimNoTargets();
     string? SummarizeSkipReasons(IReadOnlyList<string> reasons);
     string Text(string key, params object?[] args);
     string FormatApplicationRulePlanReason(int candidateCount);

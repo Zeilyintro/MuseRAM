@@ -30,7 +30,7 @@ using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 
 namespace MuseRAM.App;
 
-public partial class MainWindow : Window, IEngineObservationHooks
+public partial class MainWindow : Window, IEngineObservationHooks, IEngineScheduleHooks
 {
     private static readonly string CurrentAppVersion =
         typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "unknown";
@@ -110,16 +110,16 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private Dictionary<OptimizationTriggerKind, (DateTimeOffset RecordedAt, string Signature)> _lastCandidateCalibrations => _engine.LastCandidateCalibrations;
     private DateTimeOffset? _lastMonitoringCalibrationAt;
     private DateTimeOffset? _lastLargeMemoryOpportunityAt { get => _engine.LastLargeMemoryOpportunityAt; set => _engine.LastLargeMemoryOpportunityAt = value; }
-    private DateTimeOffset? _lastLongIdleEvaluationAt;
-    private readonly IUserPresence _userPresence = new UserPresence();
-    private readonly AwayEpisodeTracker _awayEpisode = new();
+    private DateTimeOffset? _lastLongIdleEvaluationAt { get => _engine.LastLongIdleEvaluationAt; set => _engine.LastLongIdleEvaluationAt = value; }
+    private IUserPresence _userPresence => _engine.UserPresence;
+    private AwayEpisodeTracker _awayEpisode => _engine.AwayEpisode;
     private DateTimeOffset? _lastRuntimeProgressSaveAt { get => _engine.LastRuntimeProgressSaveAt; set => _engine.LastRuntimeProgressSaveAt = value; }
     private TimeSpan _lastProcessCaptureDuration { get => _engine.LastProcessCaptureDuration; set => _engine.LastProcessCaptureDuration = value; }
     private ProcessCaptureDiagnostics _lastProcessCaptureDiagnostics { get => _engine.LastProcessCaptureDiagnostics; set => _engine.LastProcessCaptureDiagnostics = value; }
     private DateTimeOffset _scheduledOptimizationAnchor { get => _engine.ScheduledOptimizationAnchor; set => _engine.ScheduledOptimizationAnchor = value; }
-    private DateTimeOffset _globalReclaimIntervalAnchor = DateTimeOffset.UtcNow;
-    private bool _globalReclaimStartupDelayCompleted;
-    private bool _globalReclaimStartupDelayEligibilityInitialized;
+    private DateTimeOffset _globalReclaimIntervalAnchor { get => _engine.GlobalReclaimIntervalAnchor; set => _engine.GlobalReclaimIntervalAnchor = value; }
+    private bool _globalReclaimStartupDelayCompleted { get => _engine.GlobalReclaimStartupDelayCompleted; set => _engine.GlobalReclaimStartupDelayCompleted = value; }
+    private bool _globalReclaimStartupDelayEligibilityInitialized { get => _engine.GlobalReclaimStartupDelayEligibilityInitialized; set => _engine.GlobalReclaimStartupDelayEligibilityInitialized = value; }
     private DateTimeOffset _lastSuccessfulOptimizationAt { get => _engine.LastSuccessfulOptimizationAt; set => _engine.LastSuccessfulOptimizationAt = value; }
     private bool _syncingControls;
     private readonly HashSet<Popup> _openApplicationRulePopups = new();
@@ -404,67 +404,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
                 return false;
             }
             var applicationRules = observation.ApplicationRules;
-            if (!_state.IsBusy)
-            {
-                var applicationRule = FindDueApplicationRule(applicationRules, DateTimeOffset.UtcNow);
-                if (applicationRule is not null)
-                {
-                    await RunOptimizationAsync(
-                        manual: false,
-                        snapshotAlreadyRefreshed: true,
-                        applicationRule: applicationRule);
-                }
-                var scheduledOptimizationDue = applicationRule is null &&
-                                               !IsScheduledOptimizationUnavailable() &&
-                                               _settings.ScheduledOptimizationEnabled &&
-                                               CanRunUnattendedOptimization() &&
-                                               ScheduledOptimizationPolicy.IsDue(
-                                                   _scheduledOptimizationAnchor,
-                                                   DateTimeOffset.UtcNow,
-                                                   _settings.ScheduledOptimizationIntervalMinutes);
-                if (scheduledOptimizationDue)
-                {
-                    _scheduledOptimizationAnchor = DateTimeOffset.UtcNow;
-                    await RunOptimizationAsync(
-                        manual: true,
-                        scheduled: true,
-                        snapshotAlreadyRefreshed: true);
-                }
-                else if (IsGlobalReclaimDue(DateTimeOffset.UtcNow))
-                {
-                    _globalReclaimIntervalAnchor = DateTimeOffset.UtcNow;
-                    _globalReclaimStartupDelayCompleted = true;
-                    await RunGlobalReclaimAsync(automatic: true);
-                }
-                else if (applicationRule is null && _settings.AutoOptimization && CanRunUnattendedOptimization())
-                {
-                    await RunOptimizationAsync(manual: false, snapshotAlreadyRefreshed: true);
-                }
-                var automaticSettings = _settings.ResolveOptimizationSettings(manual: false);
-                var longIdleNow = DateTimeOffset.UtcNow;
-                var presence = ObserveLongIdlePresence();
-                var longIdleEvaluation = _settings.LongIdleOptimizationEnabled
-                    ? LongIdleOptimizationPolicy.Evaluate(
-                        presence,
-                        _settings.LongIdleOptimizationMinutes,
-                        OptimizationPlanner.HasMemoryPressure(_currentMemory, automaticSettings),
-                        CanRunUnattendedOptimization(),
-                        _awayEpisode.AlreadyOptimizedThisAway)
-                    : AwayOptimizationEvaluation.Disabled;
-                var longIdleDue = longIdleEvaluation == AwayOptimizationEvaluation.Due &&
-                                  LongIdleOptimizationPolicy.CanEvaluate(
-                                      _lastLongIdleEvaluationAt,
-                                      longIdleNow);
-                if (applicationRule is null && longIdleDue)
-                {
-                    _lastLongIdleEvaluationAt = longIdleNow;
-                    await RunOptimizationAsync(
-                        manual: false,
-                        snapshotAlreadyRefreshed: true,
-                        longIdle: true);
-                }
-            }
-            SaveRuntimeProgressIfDue();
+            await _engine.RunDueWorkAsync(applicationRules, this);
             return true;
         }
         catch (Exception exception)
@@ -480,14 +420,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
     }
 
-    private bool CanRunUnattendedOptimization()
-    {
-        var cooldown = _settings.ResolveOptimizationSettings(manual: false).AutoCooldown;
-        return AutomaticOptimizationSafetyWindow.CanRun(
-            _automaticOptimizationSafetyAnchor,
-            DateTimeOffset.Now,
-            cooldown);
-    }
+    private bool CanRunUnattendedOptimization() => _engine.CanRunUnattendedOptimization();
 
     private void UpdateMetrics(MemorySnapshot memory)
     {
@@ -4493,32 +4426,15 @@ public partial class MainWindow : Window, IEngineObservationHooks
         await RunGlobalReclaimAsync(automatic: false);
     }
 
-    private bool IsGlobalReclaimDue(DateTimeOffset now)
-    {
-        if (_settings.GlobalReclaimStartupDelayEnabled && !_globalReclaimStartupDelayCompleted &&
-            now - WindowsBootStartedAt() >= TimeSpan.FromMinutes(
-                GlobalReclaimSchedulePolicy.NormalizeStartupDelay(
-                    _settings.GlobalReclaimStartupDelayMinutes))) return true;
-        return _settings.GlobalReclaimIntervalEnabled &&
-               now - _globalReclaimIntervalAnchor >= TimeSpan.FromMinutes(
-                   GlobalReclaimSchedulePolicy.NormalizeInterval(_settings.GlobalReclaimIntervalMinutes));
-    }
+    private bool IsGlobalReclaimDue(DateTimeOffset now) => _engine.IsGlobalReclaimDue(now);
 
-    private static DateTimeOffset WindowsBootStartedAt() =>
-        DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(Environment.TickCount64);
+    private static DateTimeOffset WindowsBootStartedAt() => EngineHost.WindowsBootStartedAt();
 
-    private void InitializeGlobalReclaimStartupDelayEligibility()
-    {
-        if (_globalReclaimStartupDelayEligibilityInitialized) return;
-        _globalReclaimStartupDelayEligibilityInitialized = true;
-        _globalReclaimStartupDelayCompleted = !_settings.GlobalReclaimStartupDelayEnabled ||
-                                              WasStartupDelayAlreadyMissed(
-                                                  _settings.GlobalReclaimStartupDelayMinutes);
-    }
+    private void InitializeGlobalReclaimStartupDelayEligibility() =>
+        _engine.InitializeGlobalReclaimStartupDelayEligibility(_museRamStartedAt);
 
     private bool WasStartupDelayAlreadyMissed(int delayMinutes) =>
-        _museRamStartedAt > WindowsBootStartedAt().AddMinutes(
-            GlobalReclaimSchedulePolicy.NormalizeStartupDelay(delayMinutes));
+        _engine.WasStartupDelayAlreadyMissed(delayMinutes, _museRamStartedAt);
 
     private void ActionButton_OnMouseEnter(object sender, System.Windows.Input.MouseEventArgs e) =>
         RestoreActionButtonLabel(sender as Button);
@@ -4580,182 +4496,8 @@ public partial class MainWindow : Window, IEngineObservationHooks
         button.SetResourceReference(ContentProperty, resourceKey);
     }
 
-    private async Task RunGlobalReclaimAsync(bool automatic)
-    {
-        if (_state.IsBusy) return;
-        SetBusyState(true);
-        try
-        {
-            if (!await RefreshSnapshotAsync(waitForCurrentRefresh: true)) return;
-            var memoryBefore = _currentMemory;
-
-            var protection = CurrentProtectionRules();
-            var protectionContext = protection.CreateContext(_families.SelectMany(family => family.Processes));
-            var targetFamilies = _families
-                .Select(family => protection.FilterUnprotectedProcesses(family, protectionContext))
-                .Where(family => family is not null)
-                .Select(family => family! with
-                {
-                    Processes = family!.Processes
-                        .Where(process => process.ProcessId != Environment.ProcessId &&
-                                          !SystemProcessPolicy.IsAlwaysExcluded(process.Name, process.ExecutablePath))
-                        .ToArray()
-                })
-                .Where(family => family.Processes.Count > 0)
-                .ToArray();
-            var totalTargets = targetFamilies.Sum(family => family.Processes.Count);
-            if (totalTargets == 0)
-            {
-                ShowThemedMessage(T("GlobalReclaim"), T("GlobalReclaimNoTargets"));
-                return;
-            }
-
-            var sampledProcesses = _families.SelectMany(family => family.Processes).ToArray();
-            var index = 0;
-            var succeeded = 0;
-            var skipped = 0;
-            var failed = 0;
-            long workingSetReduction = 0;
-            var startedAt = DateTimeOffset.Now;
-            var reboundSettings = _settings.ResolveReboundSettings();
-            if (_activeGlobalReclaimRunSequence is { } previousSequence)
-            {
-                var previousIndex = _reboundRunHistory.FindIndex(run => run.Sequence == previousSequence);
-                if (previousIndex >= 0 && _reboundRunHistory[previousIndex].State == ReboundObservationState.Observing)
-                {
-                    _reboundRunHistory[previousIndex] = _reboundRunHistory[previousIndex] with
-                    {
-                        FinishedAt = startedAt,
-                        State = ReboundObservationState.Replaced
-                    };
-                }
-            }
-            _globalReclaimDetailTracker.BeginRun(startedAt);
-            _activeGlobalReclaimRunSequence = null;
-
-            foreach (var family in targetFamilies)
-            {
-                long before = 0;
-                long after = 0;
-                var trackedProcessIds = new List<int>();
-                var componentResults = new Dictionary<string, ComponentTrimAccumulator>(
-                    StringComparer.OrdinalIgnoreCase);
-                foreach (var process in family.Processes)
-                {
-                    index++;
-                    _state.Status = TF("GlobalReclaimProgressFormat", index, totalTargets);
-                    var scope = ProcessRelationshipPolicy.BuildSafetyScope(process.ProcessId, sampledProcesses);
-                    var result = await _trimmer.TrimAsync(
-                        process,
-                        scope,
-                        enhancedSafety: false,
-                        allowForegroundProcessTrim: false);
-                    await Dispatcher.Yield(DispatcherPriority.Render);
-                    if (result.Skipped)
-                    {
-                        skipped++;
-                        continue;
-                    }
-                    if (!result.Success)
-                    {
-                        failed++;
-                        continue;
-                    }
-
-                    succeeded++;
-                    if (!result.HasReliableWorkingSetMeasurement) continue;
-                    trackedProcessIds.Add(process.ProcessId);
-                    before += Math.Max(0, result.WorkingSetBeforeBytes);
-                    after += Math.Max(0, result.WorkingSetAfterBytes);
-                    workingSetReduction += Math.Max(0, result.WorkingSetReductionBytes);
-                    var componentKey = ApplicationComponentIdentity.ForProcess(family.Key, process);
-                    if (!componentResults.TryGetValue(componentKey, out var component))
-                    {
-                        component = new ComponentTrimAccumulator(
-                            componentKey,
-                            ExecutablePathIdentity.TryNormalize(process.ExecutablePath, out var executablePath)
-                                ? executablePath
-                                : null);
-                        componentResults.Add(componentKey, component);
-                    }
-                    component.WorkingSetBeforeBytes += Math.Max(0, result.WorkingSetBeforeBytes);
-                    component.WorkingSetAfterBytes += Math.Max(0, result.WorkingSetAfterBytes);
-                    component.ProcessIds.Add(process.ProcessId);
-                    if (process.StartTimeFileTimeUtc is { } startTime)
-                        component.ProcessStartTimes.Add(startTime);
-                }
-
-                if (trackedProcessIds.Count == 0) continue;
-                _sustainedReleaseTracker.Begin(
-                    family, trackedProcessIds, after, before - after,
-                    null, DateTimeOffset.Now, workingSetBeforeTrimBytesForPrevious: null);
-                DrainSustainedReleaseOutcomes();
-                _globalReclaimDetailTracker.Track(
-                    family.Key,
-                    family.DisplayName,
-                    after,
-                    Math.Max(0, before - after),
-                    trackedProcessIds,
-                    family.Processes.Select(process => process.ProcessId).ToArray(),
-                    family.Processes.Select(process => process.ExecutablePath)
-                        .Where(path => !string.IsNullOrWhiteSpace(path))
-                        .Cast<string>()
-                        .ToArray());
-                foreach (var component in componentResults.Values)
-                {
-                    _applicationBackoffTracker.BeginComponent(
-                        family.Key,
-                        component.ComponentKey,
-                        component.ExecutablePath,
-                        component.WorkingSetBeforeBytes,
-                        component.WorkingSetAfterBytes,
-                        reboundSettings,
-                        startedAt,
-                        learnOutcome: true,
-                        targetProcessIds: component.ProcessIds,
-                        baselineFamilyProcessIds: family.Processes.Select(process => process.ProcessId).ToArray(),
-                        launchSignature: component.ProcessStartTimes.Count == 0
-                            ? null
-                            : string.Join(',', component.ProcessStartTimes.OrderBy(value => value)),
-                        recoveryOrigin: NaturalStableObservationOrigin.GlobalReclaim);
-                }
-            }
-
-            SynchronizeGlobalReclaimRunHistory(DateTimeOffset.Now);
-            SaveReboundHistoryIfDue(DateTimeOffset.Now, force: true);
-            if (workingSetReduction > 0)
-            {
-                _cumulativeTrimBytes = checked(_cumulativeTrimBytes + workingSetReduction);
-                _state.RecentTrim = FormatMetricBytes(workingSetReduction);
-                _recentTrimBytes = workingSetReduction;
-                _state.CumulativeTrim = FormatMetricBytes(_cumulativeTrimBytes);
-                if (_memoryStatus.TryGetSnapshot(out var memoryAfter))
-                {
-                    var netAvailable = checked((long)memoryAfter.AvailablePhysicalBytes -
-                                               (long)memoryBefore.AvailablePhysicalBytes);
-                    _cumulativeNetGainBytes = checked(_cumulativeNetGainBytes + netAvailable);
-                    _state.BoostNetGain = FormatMetricBytes(netAvailable);
-                    _recentNetGainBytes = netAvailable;
-                    _state.CumulativeNetGain = FormatMetricBytes(_cumulativeNetGainBytes);
-                    UpdateMetrics(memoryAfter);
-                }
-                else
-                {
-                    _state.BoostNetGain = "--";
-                    _recentNetGainBytes = null;
-                }
-            }
-            _state.Status = TF("GlobalReclaimCompletedFormat", succeeded, skipped, failed);
-            _state.LastResult = T("GlobalReclaimRecorded");
-            _lastResultFallbackKey = "GlobalReclaimRecorded";
-            UpdateApplicationReboundSummary();
-        }
-        finally
-        {
-            SetBusyState(false);
-            UpdateMonitoringInterval();
-        }
-    }
+    private async Task RunGlobalReclaimAsync(bool automatic) =>
+        await _engine.RunGlobalReclaimAsync(automatic, new EngineRunHooks(this, null, null));
 
     private IReadOnlyList<DeepReleaseCandidate>? ShowDeepReleaseDialog(IReadOnlyList<DeepReleaseCandidate> candidates)
     {
@@ -7587,15 +7329,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
     }
 
-    private UserPresenceSnapshot ObserveLongIdlePresence()
-    {
-        var presence = _userPresence.Read();
-        _awayEpisode.Observe(presence, _settings.LongIdleOptimizationMinutes);
-        if (presence.IsReliable && presence.InputIdle < TimeSpan.FromMinutes(
-                LongIdleOptimizationPolicy.NormalizeMinutes(_settings.LongIdleOptimizationMinutes)))
-            _lastLongIdleEvaluationAt = null;
-        return presence;
-    }
+    private UserPresenceSnapshot ObserveLongIdlePresence() => _engine.ObserveLongIdlePresence();
 
     private void UpdateLongIdleOptimizationStatus(DateTimeOffset now)
     {
@@ -7722,13 +7456,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
     }
 
-    private bool IsScheduledOptimizationUnavailable()
-    {
-        var settings = _settings.ResolveOptimizationSettings(manual: false);
-        return ScheduledOptimizationPolicy.IsUnavailable(
-            _settings.AutoOptimization,
-            settings.IgnoreMemoryPressureThreshold);
-    }
+    private bool IsScheduledOptimizationUnavailable() => _engine.IsScheduledOptimizationUnavailable();
 
     private void UpdateScheduledOptimizationAvailability(bool resetAnchor = false)
     {
@@ -9728,16 +9456,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
 
     private ApplicationOptimizationRule? FindDueApplicationRule(
         IReadOnlyList<ApplicationOptimizationRule> rules,
-        DateTimeOffset now)
-    {
-        foreach (var rule in rules.Where(rule => rule.Enabled))
-        {
-            if (_applicationRuleRuntime
-                .GetTargetDecisions(rule, _families, ApplicationRuleMuseRamStartedAt(), now)
-                .Any(decision => decision.IsDue)) return rule;
-        }
-        return null;
-    }
+        DateTimeOffset now) => _engine.FindDueApplicationRule(rules, now, this);
 
     private void ApplyCompletedApplicationRuleOutcome(ApplicationReboundOutcome outcome) => _engine.ApplyCompletedApplicationRuleOutcome(outcome);
 

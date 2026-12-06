@@ -1809,7 +1809,8 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("_restoredSessionUptime = TimeSpan.Zero", toggle);
         Assert.Contains("UpdateSessionUptime()", toggle);
         Assert.Contains("var now = DateTimeOffset.UtcNow", save);
-        Assert.Contains("SaveRuntimeProgressIfDue();", code);
+        Assert.Contains("SaveRuntimeProgressIfDue(hooks.ObservationHooks);", MethodBody(code, "internal async Task RunDueWorkAsync", "internal bool CanRunUnattendedOptimization()"));
+        Assert.Contains("IEngineObservationHooks IEngineScheduleHooks.ObservationHooks => this;", code);
         Assert.DoesNotContain("SaveRuntimeProgressIfDue(activityObservedAt)", code);
         Assert.Equal("12 min", state.SessionUptime);
     }
@@ -2089,8 +2090,9 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("<Style TargetType=\"Popup\" BasedOn=\"{StaticResource AnimatedPopupStyle}\" />", layout);
         Assert.DoesNotContain("<Setter Property=\"PopupAnimation\" Value=\"Slide\" />", layout);
         Assert.Contains("<Setter Property=\"PopupAnimation\" Value=\"None\" />", layout);
-        Assert.Contains("scheduled: true,\n                        snapshotAlreadyRefreshed: true", code);
-        Assert.Contains("RunOptimizationAsync(manual: false, snapshotAlreadyRefreshed: true)", code);
+        Assert.Contains("scheduled: true,\n                    snapshotAlreadyRefreshed: true", code);
+        Assert.Contains("RunOptimizationAsync(manual: false, scheduled: false, snapshotAlreadyRefreshed: true,\n                    hasExplicitTarget: false, longIdle: false, protectedTarget: null,\n                    applicationRule: null, hooks: hooks.CreateRunHooks())", code);
+        Assert.Contains("IEngineRunHooks IEngineScheduleHooks.CreateRunHooks() => new EngineRunHooks(this, null, null);", code);
         var scheduledDue = code.IndexOf("var scheduledOptimizationDue", StringComparison.Ordinal);
         Assert.True(scheduledDue >= 0);
         var scheduledBranch = code.IndexOf("if (scheduledOptimizationDue)", scheduledDue, StringComparison.Ordinal);
@@ -3179,9 +3181,13 @@ public sealed class MainWindowLayoutContractTests
         Assert.DoesNotContain("_settings.IntelligentCandidateSelection", optimization);
         Assert.DoesNotContain("PostTrimSamplingDelay(_settings.EnhancedSafety)", optimization);
         Assert.Contains("if (_state.IsBusy) return;", code);
-        // The run's three busy transitions go through hooks.SetBusy, which forwards to SetBusyState.
-        Assert.Equal(8, CountOccurrences(code, "SetBusyState("));
+        // The run's three and global reclaim's two busy transitions go through hooks.SetBusy, which forwards to SetBusyState.
+        Assert.Equal(6, CountOccurrences(code, "SetBusyState("));
         Assert.Equal(3, CountOccurrences(optimization, "hooks.SetBusy("));
+        var globalReclaim = MethodBody(code, "internal async Task RunGlobalReclaimAsync", "hooks.UpdateMonitoringInterval();\n        }\n    }\n}");
+        Assert.Equal(2, CountOccurrences(globalReclaim, "hooks.SetBusy("));
+        Assert.Contains("if (hooks.IsBusy) return;", globalReclaim);
+        Assert.Contains("public void SetBusy(bool busy) => window.SetBusyState(busy);", code);
     }
 
     [Fact]
@@ -3759,7 +3765,7 @@ public sealed class MainWindowLayoutContractTests
         var parts = new[] { CodeFixturePath() }
             .Concat(Directory.GetFiles(directory, "MainWindow.*.cs").Where(path => !path.EndsWith("MainWindow.xaml.cs", StringComparison.OrdinalIgnoreCase)).OrderBy(path => path, StringComparer.Ordinal))
             .Concat(Directory.GetFiles(directory, "EngineHost*.cs").OrderBy(path => path, StringComparer.Ordinal))
-            .Concat(new[] { "IEngineObservationHooks.cs", "EngineObservationOutcome.cs", "IEngineRunHooks.cs" }.Select(name => Path.Combine(directory, name)))
+            .Concat(new[] { "IEngineObservationHooks.cs", "EngineObservationOutcome.cs", "IEngineRunHooks.cs", "IEngineScheduleHooks.cs" }.Select(name => Path.Combine(directory, name)))
             .Concat(new[] { "DialogChrome.cs", "TrayFlyout.cs" }.Select(name => Path.Combine(directory, name)));
         return string.Join(Environment.NewLine, parts.Select(File.ReadAllText));
     }

@@ -54,6 +54,8 @@ public partial class MainWindow
                 ? null
                 : window.FormatSelectedApplicationExclusion(
                     plan, targetDisplayName ?? targetFamilies[0].DisplayName));
+        public void ShowGlobalReclaimNoTargets() =>
+            window.ShowThemedMessage(window.T("GlobalReclaim"), window.T("GlobalReclaimNoTargets"));
         public string? SummarizeSkipReasons(IReadOnlyList<string> reasons) => window.SummarizeSkipReasons(reasons);
         public string Text(string key, params object?[] args) => args.Length == 0 ? window.T(key) : window.TF(key, args);
         public string FormatApplicationRulePlanReason(int candidateCount) => candidateCount > 0

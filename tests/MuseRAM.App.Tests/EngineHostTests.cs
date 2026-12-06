@@ -68,6 +68,73 @@ public sealed class EngineHostTests
         Assert.False(Directory.Exists(directory));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ScheduleWithoutWorkDoesNotStartOptimizationOrTrim(bool busy)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "museram-schedule-" + Guid.NewGuid().ToString("N"));
+        var host = new EngineHost("test", directory, () => Array.Empty<ProcessSnapshot>());
+        host.Settings.DiagnosticDataCollectionEnabled = false;
+        host.Settings.RuntimeProgressPersistenceEnabled = false;
+        host.Settings.AutoOptimization = busy;
+        host.Settings.ScheduledOptimizationEnabled = busy;
+        host.Settings.GlobalReclaimIntervalEnabled = busy;
+        host.Settings.GlobalReclaimStartupDelayEnabled = busy;
+        host.Settings.LongIdleOptimizationEnabled = busy;
+        host.ScheduledOptimizationAnchor = DateTimeOffset.UtcNow.AddDays(-1);
+        host.GlobalReclaimIntervalAnchor = DateTimeOffset.UtcNow.AddDays(-1);
+        var trimCalls = 0;
+        host.TrimProcessOverride = (_, _, _, _) =>
+        {
+            trimCalls++;
+            throw new InvalidOperationException("Scheduling without work must not trim.");
+        };
+        var hooks = new RecordingScheduleHooks(host, busy);
+
+        await host.RunDueWorkAsync(Array.Empty<ApplicationOptimizationRule>(), hooks);
+
+        Assert.Equal(0, hooks.RunHooksCreated);
+        Assert.Equal(0, trimCalls);
+        Assert.False(Directory.Exists(directory));
+    }
+
+    [Fact]
+    public async Task GlobalReclaimWithoutTargetsPreservesHookOrderAndDoesNotTrim()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "museram-global-reclaim-" + Guid.NewGuid().ToString("N"));
+        var host = new EngineHost("test", directory, () => Array.Empty<ProcessSnapshot>());
+        host.Settings.IntelligentCandidateSelection = false;
+        host.Settings.DiagnosticDataCollectionEnabled = false;
+        var trimCalls = 0;
+        host.TrimProcessOverride = (_, _, _, _) =>
+        {
+            trimCalls++;
+            throw new InvalidOperationException("Reclaim without targets must not trim.");
+        };
+        var hooks = new RecordingRunHooks(host);
+
+        await host.RunGlobalReclaimAsync(automatic: false, hooks);
+
+        Assert.Equal(new[] { "busy:True", "refresh", "global-no-targets", "busy:False", "interval" }, hooks.Calls);
+        Assert.Equal(0, trimCalls);
+        Assert.False(hooks.IsBusy);
+        Assert.False(Directory.Exists(directory));
+    }
+
+    private sealed class RecordingScheduleHooks(EngineHost host, bool busy) : IEngineScheduleHooks
+    {
+        public bool IsBusy => busy;
+        public IEngineObservationHooks ObservationHooks { get; } = new RecordingHooks(host);
+        public int RunHooksCreated { get; private set; }
+        public IEngineRunHooks CreateRunHooks()
+        {
+            RunHooksCreated++;
+            throw new InvalidOperationException("No optimization or reclaim should be started.");
+        }
+        public DateTimeOffset ApplicationRuleMuseRamStartedAt() => throw new InvalidOperationException("No rules.");
+    }
+
     private sealed class RecordingRunHooks(EngineHost host) : IEngineRunHooks
     {
         public List<string> Calls { get; } = new();
@@ -99,6 +166,7 @@ public sealed class EngineHostTests
             Assert.Null(targetDisplayName);
             Calls.Add("no-candidates");
         }
+        public void ShowGlobalReclaimNoTargets() => Calls.Add("global-no-targets");
         public void AddHistory(string key, params object?[] args) => Calls.Add("history:" + key);
         public void UpdateMonitoringInterval() => Calls.Add("interval");
         public bool ConfirmForegroundOptimization(string? name) => throw new InvalidOperationException("No targets.");

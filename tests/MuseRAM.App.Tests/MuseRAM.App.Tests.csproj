@@ -23,6 +23,7 @@
   <ItemGroup>
     <None Include="..\..\src\MuseRAM.Engine\EngineHost*.cs" Link="Fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.Engine\IEngineRunHooks.cs" Link="Fixtures\IEngineRunHooks.cs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\MuseRAM.Engine\IEngineScheduleHooks.cs" Link="Fixtures\IEngineScheduleHooks.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.Engine\IEngineObservationHooks.cs" Link="Fixtures\IEngineObservationHooks.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.Engine\EngineObservationOutcome.cs" Link="Fixtures\EngineObservationOutcome.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\MainWindow.xaml" Link="Fixtures\MainWindow.xaml" CopyToOutputDirectory="PreserveNewest" />
