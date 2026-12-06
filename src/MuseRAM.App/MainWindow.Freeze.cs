@@ -16,7 +16,7 @@ public partial class MainWindow
 {
     private readonly ProcessFreezeController _freezes = new(new WindowsProcessSuspender());
 
-    private readonly FrozenProcessStore _frozenProcessStore = new();
+    private FrozenProcessStore _frozenProcessStore => _engine.FrozenProcessStore;
 
     private void InitializeFreeze()
     {

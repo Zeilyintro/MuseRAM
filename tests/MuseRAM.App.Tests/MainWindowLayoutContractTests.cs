@@ -576,8 +576,8 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var refresh = MethodBody(
             code,
-            "private async Task<bool> RefreshSnapshotAsync",
-            "private bool CanRunUnattendedOptimization");
+            "public async Task<EngineObservationOutcome> ObserveAsync",
+            "internal void PruneLastTrimHistory");
 
         Assert.Contains("IsSevereMemoryPressureRegardlessOfOptimizationOverride", refresh);
         Assert.Contains("ObserveNaturalStableStates", refresh);
@@ -612,7 +612,13 @@ public sealed class MainWindowLayoutContractTests
         Assert.True(finallyBlock > closeApplications);
         Assert.True(clearBusy > finallyBlock);
         Assert.Contains("if (!_state.IsBusy) await RefreshSnapshotAsync();", code);
-        var visibleCollectionsUpdate = code.IndexOf("UpdateVisibleProcessCollections();", StringComparison.Ordinal);
+        // The visible-collection refresh now runs in the engine's last observation hook, which
+        // RefreshSnapshotAsync awaits before the unattended busy guard.
+        var observationHook = MethodBody(code, "void IEngineObservationHooks.AfterLongTermRetryPermissionsUpdated", "IReadOnlySet<string> IEngineObservationHooks.CappedComponentKeys");
+        Assert.Contains("UpdateVisibleProcessCollections();", observationHook);
+        var observe = MethodBody(code, "public async Task<EngineObservationOutcome> ObserveAsync", "internal void PruneLastTrimHistory");
+        Assert.EndsWith("hooks.AfterLongTermRetryPermissionsUpdated(_currentMemory);\n        return new EngineObservationOutcome(true, applicationRules);", observe[..(observe.LastIndexOf(';') + 1)]);
+        var visibleCollectionsUpdate = code.IndexOf("var observation = await _engine.ObserveAsync(this);", StringComparison.Ordinal);
         var unattendedBusyGuard = code.IndexOf("if (!_state.IsBusy)", visibleCollectionsUpdate, StringComparison.Ordinal);
         var scheduledDue = code.IndexOf("var scheduledOptimizationDue", unattendedBusyGuard, StringComparison.Ordinal);
         Assert.True(unattendedBusyGuard > visibleCollectionsUpdate);
@@ -1779,12 +1785,12 @@ public sealed class MainWindowLayoutContractTests
             "private void IgnoreMemoryPressureThresholdCheckBox_OnChanged");
         var save = MethodBody(
             code,
-            "private void SaveRuntimeProgressIfDue",
-            "private RuntimeProgressDocument CaptureRuntimeProgress");
+            "internal void SaveRuntimeProgressIfDue",
+            "internal RuntimeProgressDocument CaptureRuntimeProgress");
         var capture = MethodBody(
             code,
-            "private RuntimeProgressDocument CaptureRuntimeProgress",
-            "private void SaveBenefitLearning");
+            "internal RuntimeProgressDocument CaptureRuntimeProgress",
+            "internal void QueueCalibrationWrite");
 
         Assert.Contains("Text=\"{DynamicResource SessionUptime}\"", layout);
         Assert.Contains("Text=\"{Binding SessionUptime}\"", layout);
@@ -2743,26 +2749,26 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var refresh = MethodBody(
             code,
-            "private async Task<bool> RefreshSnapshotAsync",
-            "private bool CanRunUnattendedOptimization");
+            "public async Task<EngineObservationOutcome> ObserveAsync",
+            "internal void PruneLastTrimHistory");
         var optimization = MethodBody(
             code,
             "private async Task RunOptimizationAsync",
             "private void ShowNoCandidatesDialog");
         var ioTelemetry = MethodBody(
             code,
-            "private void RecordProcessActivitySamples",
-            "private void RecordLargeMemoryOpportunityIfDue");
+            "internal void RecordProcessActivitySamples",
+            "internal IReadOnlyList<NaturalStableStateSnapshot> ApplyFirstBootStableReviewGate");
 
         Assert.Contains("PruneLastTrimHistory(Array.Empty<ProcessSnapshot>()", refresh);
-        Assert.Contains("_processSampler.Capture(\n                    lastTrimTimes,\n                    lastTrimProcessStartTimes)", refresh);
+        Assert.Contains("_processSampler.Capture(\n                lastTrimTimes,\n                lastTrimProcessStartTimes)", refresh);
         Assert.Contains("Stopwatch.GetElapsedTime(started)", refresh);
         Assert.Contains("PruneLastTrimHistory(processes", refresh);
         Assert.Contains("_lastTrimProcessStartTimes[process.ProcessId] = startTimeFileTimeUtc", optimization);
         Assert.Contains("ProcessTrimHistoryPolicy.ShouldDiscard", code);
         Assert.Contains("lastTrimProcessStartTimes: _lastTrimProcessStartTimes", ioTelemetry);
         Assert.Equal(5, CountOccurrences(code, "lastTrimProcessStartTimes: _lastTrimProcessStartTimes"));
-        Assert.Contains("RecordProcessActivitySamples(activityObservedAt)", refresh);
+        Assert.Contains("RecordProcessActivitySamples(hooks, activityObservedAt)", refresh);
         var expireBeforeCapture = refresh.IndexOf(
             "PruneLastTrimHistory(Array.Empty<ProcessSnapshot>()",
             StringComparison.Ordinal);
@@ -2905,7 +2911,7 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("candidateIdleSettings.ActiveIoThresholdBytesPerSecond", code);
         Assert.Contains("_strictActivityTracker.Observe(", code);
         Assert.Contains("_strictActivity,", code);
-        Assert.Contains("UpdateLongTermRetryPermissions(\n                _families,\n                severeMemoryPressure,", code);
+        Assert.Contains("UpdateLongTermRetryPermissions(\n            _families,\n            severeMemoryPressure,", code);
         Assert.Contains("var activityFamily = unprotectedFamily ?? family", code);
         Assert.Contains("var activity = isProtected", code);
         Assert.Contains("? \"--\"", code);
@@ -3101,12 +3107,12 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var refresh = MethodBody(
             code,
-            "private async Task<bool> RefreshSnapshotAsync",
-            "private bool CanRunUnattendedOptimization");
+            "public async Task<EngineObservationOutcome> ObserveAsync",
+            "internal void PruneLastTrimHistory");
         var queue = MethodBody(
             code,
-            "private void QueueCalibrationWrite",
-            "private void FlushCalibrationWrites");
+            "internal void QueueCalibrationWrite",
+            "internal void FlushCalibrationWrites");
         var optimization = MethodBody(
             code,
             "private async Task RunOptimizationAsync",
@@ -3114,7 +3120,7 @@ public sealed class MainWindowLayoutContractTests
 
         Assert.Contains("if (_settings.DiagnosticDataCollectionEnabled)", refresh);
         Assert.Contains("_activityThresholdShadowTracker.Observe(", refresh);
-        Assert.Contains("RecordProcessActivitySamples(activityObservedAt)", refresh);
+        Assert.Contains("RecordProcessActivitySamples(hooks, activityObservedAt)", refresh);
         Assert.Contains("if (!_settings.DiagnosticDataCollectionEnabled) return;", queue);
         Assert.Contains("recordOptimizationRun = runSettings.DiagnosticDataCollectionEnabled", optimization);
         Assert.Contains("if (recordOptimizationRun)", optimization);
@@ -3280,7 +3286,8 @@ public sealed class MainWindowLayoutContractTests
     {
         var code = CodeText();
 
-        Assert.Contains("private ProtectionRules CurrentProtectionRules() => _settings.CreateProtectionRules();", code);
+        Assert.Contains("internal ProtectionRules CurrentProtectionRules() => _settings.CreateProtectionRules();", code);
+        Assert.Contains("private ProtectionRules CurrentProtectionRules() => _engine.CurrentProtectionRules();", code);
         Assert.Contains("ApplicationProtectionSettings.ProtectSelectedExecutables", code);
         Assert.Contains("ApplicationProtectionSettings.ProtectEntireFamily", code);
         Assert.Contains("ApplicationProtectionSettings.Remove", code);
@@ -3661,12 +3668,12 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var refresh = MethodBody(
             code,
-            "private async Task<bool> RefreshSnapshotAsync",
-            "private bool CanRunUnattendedOptimization");
+            "public async Task<EngineObservationOutcome> ObserveAsync",
+            "internal void PruneLastTrimHistory");
         var filters = MethodBody(
             code,
-            "IReadOnlySet<string> StableComponents) CurrentLearningFilters",
-            "private void SynchronizeApplicationRuleStates");
+            "internal (\n        IReadOnlySet<string> BlockedComponents",
+            "internal void RestorePendingRuntimeProgress");
 
         Assert.Contains("stableObservationEnabled", refresh);
         Assert.Contains("naturalStableSettings is not null", refresh);
@@ -3702,8 +3709,11 @@ public sealed class MainWindowLayoutContractTests
         // Every sampling round feeds the controller; capped programs are kept out of planning and
         // out of stable sampling (the anchor must not learn the cap).
         Assert.Contains("UpdateMemoryCaps(processes);", code);
-        Assert.Equal(5, CountOccurrences(code, "cappedComponents: _memoryCaps.CappedComponentKeys"));
-        Assert.Contains("? ExcludeMemoryCapped(ApplyFirstBootStableReviewGate(", code);
+        // Five planning call sites; the one moved into the engine reads the same keys through its hook.
+        Assert.Equal(4, CountOccurrences(code, "cappedComponents: _memoryCaps.CappedComponentKeys"));
+        Assert.Equal(1, CountOccurrences(code, "cappedComponents: hooks.CappedComponentKeys"));
+        Assert.Contains("IReadOnlySet<string> IEngineObservationHooks.CappedComponentKeys => _memoryCaps.CappedComponentKeys;", code);
+        Assert.Contains("? ExcludeMemoryCapped(hooks, ApplyFirstBootStableReviewGate(hooks,", code);
         // No cap outlives MuseRAM.
         var exit = code.IndexOf("private void PrepareForExit()", StringComparison.Ordinal);
         Assert.True(code.IndexOf("ShutdownMemoryCaps();", exit, StringComparison.Ordinal) > exit);
@@ -3736,6 +3746,8 @@ public sealed class MainWindowLayoutContractTests
         var directory = Path.GetDirectoryName(CodeFixturePath())!;
         var parts = new[] { CodeFixturePath() }
             .Concat(Directory.GetFiles(directory, "MainWindow.*.cs").Where(path => !path.EndsWith("MainWindow.xaml.cs", StringComparison.OrdinalIgnoreCase)).OrderBy(path => path, StringComparer.Ordinal))
+            .Concat(Directory.GetFiles(directory, "EngineHost*.cs").OrderBy(path => path, StringComparer.Ordinal))
+            .Concat(new[] { "IEngineObservationHooks.cs", "EngineObservationOutcome.cs" }.Select(name => Path.Combine(directory, name)))
             .Concat(new[] { "DialogChrome.cs", "TrayFlyout.cs" }.Select(name => Path.Combine(directory, name)));
         return string.Join(Environment.NewLine, parts.Select(File.ReadAllText));
     }

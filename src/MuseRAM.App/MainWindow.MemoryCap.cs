@@ -16,7 +16,7 @@ public partial class MainWindow
     private WinEventDelegate? _foregroundHookProc;
     private IntPtr _foregroundHook;
 
-    private readonly MemoryCapStore _memoryCapStore = new();
+    private MemoryCapStore _memoryCapStore => _engine.MemoryCapStore;
 
     private void InitializeMemoryCaps()
     {
