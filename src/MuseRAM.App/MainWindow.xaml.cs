@@ -31,7 +31,7 @@ using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 
 namespace MuseRAM.App;
 
-public partial class MainWindow : Window, IEngineObservationHooks, IEngineScheduleHooks
+public partial class MainWindow : Window, IEngineObservationHooks
 {
     private static readonly string CurrentAppVersion =
         typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "unknown";
@@ -184,9 +184,9 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         // Before InitializeComponent: fields moved into the engine used to exist while XAML loads,
         // and control events raised during loading read them through the forwarding properties.
         _engine = new EngineHost(CurrentAppVersion);
-        _runtime = new EngineRuntime(_engine, new DispatcherSynchronizationContext(Dispatcher, DispatcherPriority.Background), this, this);
-        _runtime.BusyChanged += ApplyBusyState;
-        _runtime.RefreshStatus += (key, args) => _state.Status = args.Length == 0 ? T(key) : TF(key, args);
+        _runtime = new EngineRuntime(_engine, new DispatcherSynchronizationContext(Dispatcher, DispatcherPriority.Background), this, yieldForRender: () =>
+            new UiYield(continuation => Dispatcher.Yield(DispatcherPriority.Render).GetAwaiter().OnCompleted(continuation)),
+            currentBuildId: CurrentBuildId);
         InitializeComponent();
         InputModality.Attach(this);
         DataContext = _state;
@@ -1029,32 +1029,6 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
 
     // A capped program sits at its cap, not at its natural level: sampling it would teach the
     // anchor the cap and ratchet the next cap lower.
-    /// <summary>
-    /// The most common skip reason, localized when it is one of the known cases. Core reports
-    /// reasons as fixed Chinese sentences; the foreground case may carry the blocking process.
-    /// </summary>
-    private string? SummarizeSkipReasons(IReadOnlyList<string> reasons)
-    {
-        if (reasons.Count == 0) return null;
-        var top = reasons
-            .GroupBy(Classify)
-            .OrderByDescending(group => group.Count())
-            .First();
-        return top.Key == "foreground"
-            ? T("SkipReasonForeground")
-            : top.Key == "window"
-                ? T("SkipReasonVisibleWindow")
-                : top.Key == "identity"
-                    ? T("SkipReasonIdentity")
-                    : top.First();
-
-        static string Classify(string reason) =>
-            reason.StartsWith("应用已切换到前台", StringComparison.Ordinal) ? "foreground"
-            : reason.StartsWith("应用已有可见或最小化窗口", StringComparison.Ordinal) ? "window"
-            : reason.Contains("PID 已属于另一个进程", StringComparison.Ordinal) ? "identity"
-            : reason;
-    }
-
     private IReadOnlyList<NaturalStableStateSnapshot> ExcludeMemoryCapped(
         IReadOnlyList<NaturalStableStateSnapshot> snapshots) => _engine.ExcludeMemoryCapped(this, snapshots);
 
@@ -1336,18 +1310,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
 
     private ProcessFamilySnapshot? ResolveCurrentTargetFamily(ProcessRow target)
     {
-        var byKey = _families.FirstOrDefault(family =>
-            string.Equals(family.Key, target.Family.Key, StringComparison.OrdinalIgnoreCase));
-        if (byKey is not null) return byKey;
-        if (string.IsNullOrWhiteSpace(target.Path)) return null;
-
-        var normalizedPath = NormalizeExecutablePath(target.Path);
-        return _families.FirstOrDefault(family => family.Processes.Any(process =>
-            !string.IsNullOrWhiteSpace(process.ExecutablePath) &&
-            string.Equals(
-                NormalizeExecutablePath(process.ExecutablePath),
-                normalizedPath,
-                StringComparison.OrdinalIgnoreCase)));
+        return _engine.ResolveCurrentTargetFamily(target.Family.Key, target.Path);
     }
 
     private async void OptimizeNow_OnClick(object sender, RoutedEventArgs e) =>
@@ -1891,7 +1854,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
                         rule.DelayTriggerEnabled ? T("ApplicationRuleDelayTrigger") : null,
                         rule.WorkingSetTriggerEnabled ? T("ApplicationRuleWorkingSetTrigger") : null
                     }.Where(value => value is not null));
-                var skip = state.LastSkippedReason;
+                var skip = FormatRuleSkip(state.LastSkippedReasonCode, state.LastSkippedReason, state.LastSkippedReasonArguments);
                 if (string.IsNullOrWhiteSpace(skip) && rule.Enabled && matches.Count == 0)
                     skip = T("ApplicationRuleSkipTargetNotRunning");
                 return new ApplicationRuleRow(
@@ -3130,18 +3093,19 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         ProtectedOptimizationTarget? protectedTarget = null,
         ApplicationOptimizationRule? applicationRule = null)
     {
-        await _engine.RunOptimizationAsync(
-            manual, scheduled, snapshotAlreadyRefreshed, target is not null || protectedTarget is not null,
-            longIdle, protectedTarget, applicationRule, new EngineRunHooks(this, target, protectedTarget));
+        await SendOptimizationAsync(target, protectedTarget);
     }
 
     private string FormatSelectedApplicationExclusion(
         OptimizationPlan plan,
         string applicationName)
     {
-        var reasons = plan.CandidateEvaluations
-            .SelectMany(evaluation => evaluation.ExclusionReasons)
-            .ToHashSet();
+        return FormatSelectedApplicationExclusion(plan.CandidateEvaluations
+            .SelectMany(evaluation => evaluation.ExclusionReasons).ToHashSet(), applicationName);
+    }
+
+    private string FormatSelectedApplicationExclusion(HashSet<CandidateExclusionReason> reasons, string applicationName)
+    {
         if (reasons.Contains(CandidateExclusionReason.Protected))
             return TF("SelectedOptimizationProtectedFormat", applicationName);
         if (reasons.Contains(CandidateExclusionReason.UnreliableActivitySample))
@@ -4418,8 +4382,13 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         button.SetResourceReference(ContentProperty, resourceKey);
     }
 
-    private async Task RunGlobalReclaimAsync(bool automatic) =>
-        await _engine.RunGlobalReclaimAsync(automatic, new EngineRunHooks(this, null, null));
+    private async Task RunGlobalReclaimAsync(bool automatic)
+    {
+        if (_engineClient is null) return;
+        var response = await _engineClient.GlobalReclaimAsync();
+        if (response.Run?.Code == EngineRunResultCode.NoTargets)
+            ShowThemedMessage(T("GlobalReclaim"), T("GlobalReclaimNoTargets"));
+    }
 
     private IReadOnlyList<DeepReleaseCandidate>? ShowDeepReleaseDialog(IReadOnlyList<DeepReleaseCandidate> candidates)
     {
@@ -9369,7 +9338,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
 
     private ApplicationOptimizationRule? FindDueApplicationRule(
         IReadOnlyList<ApplicationOptimizationRule> rules,
-        DateTimeOffset now) => _engine.FindDueApplicationRule(rules, now, this);
+        DateTimeOffset now) => _engine.FindDueApplicationRule(rules, now, _runtime);
 
     private void ApplyCompletedApplicationRuleOutcome(ApplicationReboundOutcome outcome) => _engine.ApplyCompletedApplicationRuleOutcome(outcome);
 
@@ -9573,7 +9542,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
             : state.LastExecutionAt.HasValue
                 ? T("ApplicationRuleObservationPending")
                 : "--";
-        var skip = state.LastSkippedReason;
+        var skip = FormatRuleSkip(state.LastSkippedReasonCode, state.LastSkippedReason, state.LastSkippedReasonArguments);
         if (string.IsNullOrWhiteSpace(skip) && rule.Enabled && matches.Count == 0)
             skip = T("ApplicationRuleSkipTargetNotRunning");
         skip ??= T("ApplicationRuleNoRecentSkip");
@@ -9737,9 +9706,6 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
 
     private static string NormalizeExecutablePath(string path) => EngineHost.NormalizeExecutablePath(path);
 
-    private ProcessFamilySnapshot[] ResolveProtectedTargetFamilies(ProtectedOptimizationTarget target) =>
-        _engine.ResolveProtectedTargetFamilies(target);
-
     private OptimizationRunContext CreateOptimizationRunContext(
         LocalSettings settings,
         bool manual,
@@ -9748,7 +9714,11 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         bool applicationRule = false,
         string? runId = null) => _engine.CreateOptimizationRunContext(settings, manual, scheduled, longIdle, applicationRule, runId);
 
-    private void SetBusyState(bool isBusy) => _runtime.SetBusy(isBusy);
+    private void SetBusyState(bool isBusy)
+    {
+        _runtime.SetBusy(isBusy);
+        ApplyBusyState(isBusy);
+    }
 
     private void ApplyBusyState(bool isBusy)
     {
@@ -10557,7 +10527,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         string Skip,
         string Detail);
 
-    private static string SignedBytes(long bytes) => bytes >= 0 ? $"+{DisplayFormat.Bytes(bytes)}" : $"-{DisplayFormat.Bytes(Math.Abs(bytes))}";
+    private static string SignedBytes(long bytes) => MuseRAM.Engine.DisplayFormat.SignedBytes(bytes);
 
     private static string FormatMetricBytes(long bytes)
     {

@@ -209,6 +209,8 @@ public sealed partial class EngineHost
         public long LastReleasedBytes { get; set; }
         public long? LastRetainedBytes { get; set; }
         public string? LastSkippedReason { get; set; }
+        public string? LastSkippedReasonCode { get; set; }
+        public IReadOnlyList<string>? LastSkippedReasonArguments { get; set; }
         public string? TargetLaunchSignature { get; set; }
     }
 

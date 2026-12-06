@@ -61,14 +61,10 @@ public sealed class EnginePocTests
     [InlineData("en")]
     public void HeadlessHookTextMatchesWindowCatalogAndFormatting(string languageCode)
     {
-        var engine = new EngineHost("test", Path.Combine(Path.GetTempPath(), "museram-poc-text-" + Guid.NewGuid().ToString("N")));
-        engine.Settings.LanguageCode = languageCode;
-        // Text needs only engine settings. Do not construct controls, a tray or a message pump.
-        var type = typeof(UiTextCatalog).Assembly.GetType("MuseRAM.App.EnginePocHost", throwOnError: true)!;
-        var instance = RuntimeHelpers.GetUninitializedObject(type);
-        type.GetField("_engine", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(instance, engine);
-        var hooks = (IEngineRunHooks)instance;
-        var texts = UiTextCatalog.For(UiLanguageCatalog.FromCode(languageCode));
+        // The engine no longer asks a host for text: it emits codes plus arguments. Rule skip codes are
+        // localized with the window catalog; skip summaries come from the engine's history text table.
+        var language = UiLanguageCatalog.FromCode(languageCode);
+        var texts = UiTextCatalog.For(language);
         var cases = new (string Key, object?[] Args)[]
         {
             ("SkipReasonForeground", Array.Empty<object?>()),
@@ -84,12 +80,12 @@ public sealed class EnginePocTests
         {
             Assert.True(texts.ContainsKey(key), $"Unknown test key: {key}");
             var expected = args.Length == 0 ? texts[key] : string.Format(texts[key], args);
-            Assert.Equal(expected, hooks.Text(key, args));
+            Assert.Equal(expected, EngineRuleText.FormatSkip(key, args.Select(arg => arg!.ToString()!).ToArray(), legacy: null, language));
         }
-        Assert.Equal(texts["SkipReasonForeground"], hooks.SummarizeSkipReasons(new[] { "应用已切换到前台：test" }));
-        Assert.Equal(texts["SkipReasonVisibleWindow"], hooks.SummarizeSkipReasons(new[] { "应用已有可见或最小化窗口：test" }));
-        Assert.Equal(texts["SkipReasonIdentity"], hooks.SummarizeSkipReasons(new[] { "PID 已属于另一个进程" }));
-        Assert.Null(hooks.SummarizeSkipReasons(Array.Empty<string>()));
+        Assert.Equal(texts["SkipReasonForeground"], RunHistoryText.SummarizeSkipReasons(new[] { "应用已切换到前台：test" }, language));
+        Assert.Equal(texts["SkipReasonVisibleWindow"], RunHistoryText.SummarizeSkipReasons(new[] { "应用已有可见或最小化窗口：test" }, language));
+        Assert.Equal(texts["SkipReasonIdentity"], RunHistoryText.SummarizeSkipReasons(new[] { "PID 已属于另一个进程" }, language));
+        Assert.Null(RunHistoryText.SummarizeSkipReasons(Array.Empty<string>(), language));
 
         var window = File.ReadAllText(Path.Combine(Fixtures, "MainWindow.xaml.cs"));
         Assert.Contains("foreach (var pair in UiTextCatalog.For(language)) SharedResources[pair.Key] = pair.Value;", window);

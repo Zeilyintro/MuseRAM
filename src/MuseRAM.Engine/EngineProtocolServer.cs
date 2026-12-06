@@ -20,9 +20,10 @@ public sealed class EngineProtocolServer : IDisposable
         channel.HostReceived += Receive;
         channel.HostClosed += OnClosed;
         engine.CoreSnapshotChanged += Publish;
+        runtime.RunEvent += PublishEvent;
     }
 
-    private void Receive(EngineDecodeResult decoded)
+    private async void Receive(EngineDecodeResult decoded)
     {
         if (decoded.Status == EngineDecodeStatus.ProtocolMismatch)
         {
@@ -40,11 +41,35 @@ public sealed class EngineProtocolServer : IDisposable
         }
         else if (message.Kind == EngineMessageKind.Request)
         {
-            var snapshot = _subscribed ? BuildSnapshot(EngineSnapshotReason.StateChanged) : null;
-            _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
-                Revision = snapshot?.Revision ?? 0,
-                Response = new(snapshot is null ? EngineResponseStatus.InvalidMessage : EngineResponseStatus.Success, snapshot) });
+            if (!_subscribed)
+            {
+                _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
+                    Response = new(EngineResponseStatus.InvalidMessage) });
+                return;
+            }
+            if (message.Request?.Command is EngineRequestKind.Optimize or EngineRequestKind.GlobalReclaim)
+            {
+                var result = message.Request.Command == EngineRequestKind.Optimize
+                    ? await _runtime.OptimizeAsync(message.Request.Optimize ?? new())
+                    : await _runtime.GlobalReclaimAsync();
+                _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
+                    Response = new(EngineResponseStatus.Success, Run: result) });
+            }
+            else
+            {
+                var snapshot = BuildSnapshot(EngineSnapshotReason.StateChanged);
+                _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
+                    Revision = snapshot.Revision, Response = new(EngineResponseStatus.Success, snapshot) });
+            }
         }
+    }
+
+    public long EventsBuilt { get; private set; }
+    private void PublishEvent(Func<EngineEvent> create)
+    {
+        if (!_subscribed || _channel.IsClosed) return;
+        EventsBuilt++;
+        _channel.SendToClient(new() { Kind = EngineMessageKind.Event, Event = create() });
     }
 
     private void OnClosed() => _subscribed = false;
@@ -94,6 +119,7 @@ public sealed class EngineProtocolServer : IDisposable
     {
         _subscribed = false;
         _engine.CoreSnapshotChanged -= Publish;
+        _runtime.RunEvent -= PublishEvent;
         _channel.HostReceived -= Receive;
         _channel.HostClosed -= OnClosed;
         _channel.Dispose();

@@ -8,7 +8,7 @@ using Forms = System.Windows.Forms;
 namespace MuseRAM.App;
 
 internal sealed partial class EnginePocHost : Forms.ApplicationContext,
-    IEngineObservationHooks, IEngineScheduleHooks, IEngineRunHooks, IEngineSubsystemHooks
+    IEngineObservationHooks, IEngineSubsystemHooks
 {
     private static readonly string CurrentAppVersion = typeof(EnginePocHost).Assembly.GetName().Version?.ToString() ?? "unknown";
     private readonly EngineHost _engine;
@@ -67,7 +67,8 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
     internal EnginePocHost(EngineHost engine)
     {
         _engine = engine;
-        _runtime = new EngineRuntime(engine, SynchronizationContext.Current!, this, this);
+        _runtime = new EngineRuntime(engine, SynchronizationContext.Current!, this, yieldForRender: YieldForRender,
+            currentBuildId: typeof(EnginePocHost).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
     }
 
     private async Task InitializeAsync()

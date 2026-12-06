@@ -76,7 +76,8 @@ public sealed class EngineRuntimeTests
             runtime.BusyChanged += changes.Add;
             Assert.True(await runtime.RefreshSnapshotAsync().WaitAsync(TimeSpan.FromSeconds(3)));
             Assert.Equal(2, hooks.Samples);
-            Assert.Equal(1, hooks.NoGlobalTargets);
+            // Automatic reclaim with no targets only logs; it must not reach any host interaction.
+            Assert.Equal(0, hooks.NoGlobalTargets);
             Assert.Equal(new[] { true, false }, changes);
             Assert.False(runtime.IsBusy);
             Assert.True(await runtime.RefreshSnapshotAsync(true));

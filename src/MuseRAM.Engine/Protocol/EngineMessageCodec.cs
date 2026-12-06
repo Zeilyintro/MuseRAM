@@ -44,10 +44,15 @@ public static class EngineMessageCodec
             {
                 EngineMessageKind.Hello => message.Hello is not null && Enum.IsDefined(message.Hello.Status),
                 EngineMessageKind.Snapshot => message.Snapshot is { } snapshot && snapshot.Revision == message.Revision && snapshot.Settings is not null && Enum.IsDefined(snapshot.Reason),
-                EngineMessageKind.Event => message.Event is not null && Enum.IsDefined(message.Event.Code),
-                EngineMessageKind.Request => message.Request is not null && message.RequestId.HasValue && Enum.IsDefined(message.Request.Command),
+                EngineMessageKind.Event => message.Event is { } notification && Enum.IsDefined(notification.Code) &&
+                    (notification.RunResult is null || Enum.IsDefined(notification.RunResult.Value)) &&
+                    ValidPlan(notification.Plan) && (notification.Arguments is null || notification.Arguments.All(arg =>
+                        arg is not null && Enum.IsDefined(arg.Kind))),
+                EngineMessageKind.Request => message.Request is not null && message.RequestId.HasValue && Enum.IsDefined(message.Request.Command) &&
+                    (message.Request.Optimize?.Target is not { } target || !string.IsNullOrWhiteSpace(target.FamilyKey)),
                 EngineMessageKind.Response => message.Response is not null && message.RequestId.HasValue &&
-                    Enum.IsDefined(message.Response.Status) && (message.Response.Snapshot is not { } queried ||
+                    Enum.IsDefined(message.Response.Status) &&
+                    (message.Response.Run is not { } run || Enum.IsDefined(run.Code) && ValidPlan(run.Plan)) && (message.Response.Snapshot is not { } queried ||
                     queried.Revision == message.Revision && queried.Settings is not null && Enum.IsDefined(queried.Reason)),
                 _ => false
             };
@@ -55,6 +60,10 @@ public static class EngineMessageCodec
         }
         catch (JsonException) { return new(EngineDecodeStatus.InvalidMessage); }
     }
+
+    private static bool ValidPlan(EnginePlanSummary? plan) => plan is null ||
+        Enum.IsDefined(plan.Outcome) && plan.CandidateCount >= 0 && plan.ExclusionReasons is not null &&
+        plan.ExclusionReasons.All(reason => Enum.IsDefined(reason));
 
     public static async ValueTask WriteAsync(Stream stream, EngineMessage message, CancellationToken cancellationToken = default) =>
         await stream.WriteAsync(Encode(message), cancellationToken);

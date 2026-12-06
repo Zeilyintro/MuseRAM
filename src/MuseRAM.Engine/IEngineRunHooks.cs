@@ -7,15 +7,17 @@ public sealed record ProtectedOptimizationTarget(
     string DisplayName,
     IReadOnlyList<string> ExecutablePaths);
 
-// Each call gets its own UI context; callbacks stay on the original synchronization context.
+// Engine-owned execution context. Production implementations never call a window.
 public interface IEngineRunHooks
 {
+    void BeginRun(string runId) { }
+    void EndRun() { }
+    void SetRunResult(Protocol.EngineRunResultCode code) { }
     bool IsBusy { get; }
     long LongIdleEpisodeId { get; }
     string CurrentBuildId { get; }
     string? TargetDisplayName { get; }
     void SetBusy(bool busy);
-    UiYield YieldForRender();
     Task<bool> RefreshSnapshotAsync();
     ProcessFamilySnapshot[] ResolveTargetFamilies();
     bool ConfirmForegroundOptimization(string? targetDisplayName);
@@ -26,10 +28,8 @@ public interface IEngineRunHooks
     void ReportResult(EngineHost.OptimizationResultDisplay result);
     void ShowNoCandidatesDialog(OptimizationPlan plan, ProcessFamilySnapshot[] targetFamilies, string? targetDisplayName);
     void ShowGlobalReclaimNoTargets();
+    string Text(string key, params object?[] args) => throw new NotSupportedException("Legacy test fixture hook.");
     string? SummarizeSkipReasons(IReadOnlyList<string> reasons);
-    string Text(string key, params object?[] args);
-    string FormatApplicationRulePlanReason(int candidateCount);
-    DateTimeOffset ApplicationRuleMuseRamStartedAt();
     void RecordLongIdleOptimization(long episodeId, int succeeded);
     void AddHistory(string key, params object?[] args);
     void AddHistoryNested(string key, string nestedKey, IReadOnlyList<object?> args);

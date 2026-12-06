@@ -230,7 +230,8 @@ public sealed partial class EngineHost
                     .Append(state.LastDelayExecutionAt))
                 .Where(value => value.HasValue)
                 .Max();
-            if (!lastStartedAt.HasValue && !lastExecutionAt.HasValue) continue;
+            if (!lastStartedAt.HasValue && !lastExecutionAt.HasValue && targetStates.All(state =>
+                    string.IsNullOrWhiteSpace(state.LastSkippedReason) && string.IsNullOrWhiteSpace(state.LastSkippedReasonCode))) continue;
 
             var latestStates = targetStates
                 .Where(state => state.LastExecutionStartedAt == lastStartedAt)
@@ -244,6 +245,10 @@ public sealed partial class EngineHost
                 LastRetainedBytes = latestStates.Any(state => state.LastRetainedBytes.HasValue)
                     ? latestStates.Sum(state => Math.Max(0, state.LastRetainedBytes ?? 0))
                     : null,
+                LastSkippedReasonCode = latestStates.Select(state => state.LastSkippedReasonCode)
+                    .FirstOrDefault(reason => !string.IsNullOrWhiteSpace(reason)),
+                LastSkippedReasonArguments = latestStates.FirstOrDefault(state =>
+                    !string.IsNullOrWhiteSpace(state.LastSkippedReasonCode))?.LastSkippedReasonArguments,
                 LastSkippedReason = latestStates.Select(state => state.LastSkippedReason)
                     .FirstOrDefault(reason => !string.IsNullOrWhiteSpace(reason))
             };

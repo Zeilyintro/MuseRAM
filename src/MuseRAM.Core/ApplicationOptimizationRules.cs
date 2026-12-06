@@ -99,6 +99,8 @@ public sealed class ApplicationOptimizationRuleTargetRuntimeState
     public long LastReleasedBytes { get; internal set; }
     public long? LastRetainedBytes { get; internal set; }
     public string? LastSkippedReason { get; internal set; }
+    public string? LastSkippedReasonCode { get; set; }
+    public IReadOnlyList<string>? LastSkippedReasonArguments { get; set; }
     public long? LastObservedWorkingSetThresholdBytes { get; internal set; }
     public Dictionary<string, ApplicationOptimizationRuleProcessRuntimeState> ProcessStates { get; } =
         new(StringComparer.OrdinalIgnoreCase);
@@ -121,7 +123,11 @@ public sealed record ApplicationOptimizationRuleTargetProgress(
     long LastReleasedBytes,
     long? LastRetainedBytes,
     string? LastSkippedReason,
-    IReadOnlyList<ApplicationOptimizationRuleProcessProgress> Processes);
+    IReadOnlyList<ApplicationOptimizationRuleProcessProgress> Processes)
+{
+    public string? LastSkippedReasonCode { get; init; }
+    public IReadOnlyList<string>? LastSkippedReasonArguments { get; init; }
+}
 
 public sealed class ApplicationOptimizationRuleRuntime
 {
@@ -320,6 +326,8 @@ public sealed class ApplicationOptimizationRuleRuntime
                     releasedBytesByProcessIdentity.GetValueOrDefault(ProcessIdentity(process))));
             state.LastRetainedBytes = retainedBytes;
             state.LastSkippedReason = null;
+            state.LastSkippedReasonCode = null;
+            state.LastSkippedReasonArguments = null;
             foreach (var processState in state.ProcessStates.Values)
                 processState.ConsecutiveReliableWorkingSetSamples = 0;
             foreach (var process in targetProcesses)
@@ -401,7 +409,11 @@ public sealed class ApplicationOptimizationRuleRuntime
                     state.ProcessStates.Select(pair => new ApplicationOptimizationRuleProcessProgress(
                         pair.Key,
                         ElapsedSeconds(pair.Value.LastSuccessfulTrimAt, now),
-                        ElapsedSeconds(pair.Value.LastWorkingSetExecutionAt, now))).ToArray()));
+                        ElapsedSeconds(pair.Value.LastWorkingSetExecutionAt, now))).ToArray())
+                {
+                    LastSkippedReasonCode = state.LastSkippedReasonCode,
+                    LastSkippedReasonArguments = state.LastSkippedReasonArguments
+                });
             }
         }
         return progress;
@@ -453,6 +465,8 @@ public sealed class ApplicationOptimizationRuleRuntime
             state.LastReleasedBytes = Math.Max(0, item.LastReleasedBytes);
             state.LastRetainedBytes = item.LastRetainedBytes is { } retained ? Math.Max(0, retained) : null;
             state.LastSkippedReason = item.LastSkippedReason;
+            state.LastSkippedReasonCode = item.LastSkippedReasonCode;
+            state.LastSkippedReasonArguments = item.LastSkippedReasonArguments;
             state.ProcessStates.Clear();
             foreach (var process in item.Processes ?? Array.Empty<ApplicationOptimizationRuleProcessProgress>())
             {

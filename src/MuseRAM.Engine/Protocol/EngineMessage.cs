@@ -3,10 +3,10 @@ using System.Reflection;
 namespace MuseRAM.Engine.Protocol;
 
 public enum EngineMessageKind { Hello, Snapshot, Event, Request, Response }
-public enum EngineRequestKind { GetCoreSnapshot }
+public enum EngineRequestKind { GetCoreSnapshot, Optimize, GlobalReclaim }
 public enum EngineResponseStatus { Success, Timeout, ChannelClosed, ProtocolMismatch, InvalidMessage }
 public enum EngineSnapshotReason { Connected, Observation, MemorySample, Optimization, OptimizationCompleted, StateChanged }
-public enum EngineEventKind { ConnectionClosing }
+public enum EngineEventKind { ConnectionClosing, RunStarted, RunCompleted, Status, Plan, ResultFallback, Metric, Result, ApplicationReboundSummary, HistoryAdded }
 
 public sealed class EngineMessage
 {
@@ -26,9 +26,12 @@ public sealed class EngineMessage
 }
 
 public sealed record EngineHello(EngineResponseStatus Status = EngineResponseStatus.Success);
-public sealed record EngineEvent(EngineEventKind Code, string? Detail = null);
-public sealed record EngineRequest(EngineRequestKind Command);
-public sealed record EngineResponse(EngineResponseStatus Status, EngineCoreSnapshot? Snapshot = null);
+public sealed record EngineEvent(EngineEventKind Code, string? Detail = null,
+    EngineTextArgument[]? Arguments = null, EnginePlanSummary? Plan = null,
+    long? Bytes = null, EngineOptimizationResult? Result = null,
+    string? RunId = null, EngineRunResultCode? RunResult = null);
+public sealed record EngineRequest(EngineRequestKind Command, OptimizeCommand? Optimize = null);
+public sealed record EngineResponse(EngineResponseStatus Status, EngineCoreSnapshot? Snapshot = null, EngineRunResult? Run = null);
 public sealed record EngineOptimizationResult(long WorkingSetReductionBytes, long NetAvailableBytes);
 
 public sealed class EngineCoreSnapshot

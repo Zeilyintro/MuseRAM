@@ -42,6 +42,7 @@ public sealed partial class EngineRuntime
     {
         _shutdownRequested = true;
         // Wait for every waiter too, rather than only the last task registered by a caller.
+        await _activeCommand;
         await _activeRefresh;
         await _refreshGate.WaitAsync();
         _refreshGate.Release();

@@ -116,6 +116,8 @@ public sealed class EngineHostTests
             throw new InvalidOperationException("A plan without work must not call the trimmer.");
         };
         var hooks = new RecordingRunHooks(host);
+        // The render yield is now supplied by the host rather than the run hooks; record it in the same call list.
+        host.YieldForRender = () => { hooks.Calls.Add("yield"); return default; };
 
         await host.RunOptimizationAsync(
             manual, scheduled: false, snapshotAlreadyRefreshed: false, hasExplicitTarget: false,

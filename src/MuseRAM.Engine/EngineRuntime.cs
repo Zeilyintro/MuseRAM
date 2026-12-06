@@ -9,7 +9,8 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
     private readonly EngineHost _engine;
     private readonly SynchronizationContext _context;
     private readonly IEngineObservationHooks _observationHooks;
-    private readonly IEngineScheduleHooks _scheduleHooks;
+    private readonly Func<UiYield> _yieldForRender;
+    private readonly string _currentBuildId;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private readonly AsyncLocal<bool> _ownsRefreshGate = new();
     private readonly long _sessionStartedTimestamp = Stopwatch.GetTimestamp();
@@ -22,13 +23,18 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
     private bool _shutdownPrepared;
     private bool _disposed;
 
+    // scheduleHooks is retained only for pre-B3 test fixture source compatibility. It is never stored or called.
     public EngineRuntime(EngineHost engine, SynchronizationContext context,
-        IEngineObservationHooks observationHooks, IEngineScheduleHooks scheduleHooks)
+        IEngineObservationHooks observationHooks, IEngineScheduleHooks? scheduleHooks = null,
+        Func<UiYield>? yieldForRender = null, string? currentBuildId = null)
     {
         _engine = engine;
         _context = context;
         _observationHooks = observationHooks;
-        _scheduleHooks = scheduleHooks;
+        _yieldForRender = yieldForRender ?? (() => default);
+        engine.YieldForRender = _yieldForRender;
+        engine.ApplicationRuleStartedAt = ApplicationRuleMuseRamStartedAt;
+        _currentBuildId = currentBuildId ?? typeof(EngineRuntime).Assembly.ManifestModule.ModuleVersionId.ToString("N");
     }
 
     public bool IsBusy { get; private set; }
@@ -41,7 +47,6 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
     public TimeSpan CurrentProcessUptime => Stopwatch.GetElapsedTime(_sessionStartedTimestamp);
     public TimeSpan RestoredSessionUptime { get => _restoredSessionUptime; set => _restoredSessionUptime = value; }
     public event Action<bool>? BusyChanged;
-    public event Action<string, object?[]>? RefreshStatus;
 
     // The original SetBusyState updated controls even when the value was unchanged.
     public void SetBusy(bool busy)
@@ -126,7 +131,7 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
             var observation = await _engine.ObserveAsync(this);
             if (!observation.MemorySnapshotAvailable)
             {
-                RefreshStatus?.Invoke("StatusMemoryUnavailable", Array.Empty<object?>());
+                PublishRunEvent(() => new(Protocol.EngineEventKind.Status, "StatusMemoryUnavailable"));
                 return false;
             }
             if (_shutdownRequested) return false;
@@ -136,7 +141,8 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
         }
         catch (Exception exception)
         {
-            RefreshStatus?.Invoke("StatusRefreshSkippedFormat", new object?[] { exception.Message });
+            PublishRunEvent(() => new(Protocol.EngineEventKind.Status, "StatusRefreshSkippedFormat",
+                new[] { new Protocol.EngineTextArgument(Protocol.EngineArgumentKind.Text, exception.Message) }));
             _engine.DiagnosticLog.Warning("Monitoring refresh was skipped.", exception);
             return false;
         }
@@ -168,5 +174,5 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
         _observationHooks.AfterLongTermRetryPermissionsUpdated(memory);
     bool IEngineObservationHooks.TryUpdateSettings(Action<LocalSettings> mutate) => _observationHooks.TryUpdateSettings(mutate);
     IEngineObservationHooks IEngineScheduleHooks.ObservationHooks => this;
-    IEngineRunHooks IEngineScheduleHooks.CreateRunHooks() => new RuntimeRunHooks(this, _scheduleHooks.CreateRunHooks());
+    IEngineRunHooks IEngineScheduleHooks.CreateRunHooks() => new RuntimeRunHooks(this);
 }

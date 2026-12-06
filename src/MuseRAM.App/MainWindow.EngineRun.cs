@@ -1,78 +1,84 @@
-using System.Windows.Threading;
 using MuseRAM.Core;
+using MuseRAM.Engine.Protocol;
 
 namespace MuseRAM.App;
 
 public partial class MainWindow
 {
-    private sealed class EngineRunHooks(
-        MainWindow window,
-        ProcessRow? target,
-        ProtectedOptimizationTarget? protectedTarget) : IEngineRunHooks
+    private void ApplyEngineEvent(EngineEvent notification)
     {
-        public bool IsBusy => window._runtime.IsBusy;
-        public long LongIdleEpisodeId => window._awayEpisode.EpisodeId;
-        public string CurrentBuildId => MainWindow.CurrentBuildId;
-        public string? TargetDisplayName => target?.Name ?? protectedTarget?.DisplayName;
-        public void SetBusy(bool busy) => window.SetBusyState(busy);
-        public UiYield YieldForRender() =>
-            new(continuation => Dispatcher.Yield(DispatcherPriority.Render).GetAwaiter().OnCompleted(continuation));
-        public Task<bool> RefreshSnapshotAsync() => window.RefreshSnapshotAsync(waitForCurrentRefresh: true);
-        public ProcessFamilySnapshot[] ResolveTargetFamilies() => target is not null
-            ? window.ResolveCurrentTargetFamily(target) is { } selectedFamily
-                ? new[] { selectedFamily }
-                : Array.Empty<ProcessFamilySnapshot>()
-            : protectedTarget is not null
-                ? window.ResolveProtectedTargetFamilies(protectedTarget)
-                : Array.Empty<ProcessFamilySnapshot>();
-        public bool ConfirmForegroundOptimization(string? targetDisplayName) => window.ShowRiskConfirmation(
-            window.T("ForegroundOptimizationConfirmTitle"),
-            window.TF("ForegroundOptimizationConfirmFormat", targetDisplayName),
-            window.T("OptimizeThisApplication"));
-        public void ReportStatus(string key, params object?[] args) =>
-            window._state.Status = args.Length == 0 ? window.T(key) : window.TF(key, args);
-        public void ReportPlan(OptimizationPlan plan) => window._state.Status = window.FormatPlan(plan);
-        public void ReportResultFallback(string key) => window._state.LastResult = window.T(key);
-        public void ReportMetric(string metric, long? bytes)
+        if (_exitRequested) return;
+        switch (notification.Code)
         {
-            var text = bytes is { } value ? FormatMetricBytes(value) : "--";
-            switch (metric)
-            {
-                case "RecentTrim": window._state.RecentTrim = text; break;
-                case "BoostNetGain": window._state.BoostNetGain = text; break;
-                case "CumulativeTrim": window._state.CumulativeTrim = text; break;
-                case "CumulativeNetGain": window._state.CumulativeNetGain = text; break;
-            }
+            case EngineEventKind.Status:
+                _state.Status = EngineEventText(notification);
+                break;
+            case EngineEventKind.Plan:
+                _state.Status = FormatPlan(notification.Plan!);
+                break;
+            case EngineEventKind.ResultFallback:
+                _state.LastResult = T(notification.Detail!);
+                break;
+            case EngineEventKind.Metric:
+                var text = notification.Bytes is { } value ? FormatMetricBytes(value) : "--";
+                switch (notification.Detail)
+                {
+                    case "RecentTrim": _state.RecentTrim = text; break;
+                    case "BoostNetGain": _state.BoostNetGain = text; break;
+                    case "CumulativeTrim": _state.CumulativeTrim = text; break;
+                    case "CumulativeNetGain": _state.CumulativeNetGain = text; break;
+                }
+                break;
+            case EngineEventKind.Result:
+                _state.LastResult = FormatOptimizationResult(new(notification.Result!.WorkingSetReductionBytes,
+                    notification.Result.NetAvailableBytes));
+                break;
+            case EngineEventKind.ApplicationReboundSummary:
+                UpdateApplicationReboundSummary();
+                break;
+            case EngineEventKind.HistoryAdded:
+                RefreshActivityHistory();
+                break;
         }
-        public void ReportResult(EngineHost.OptimizationResultDisplay result) =>
-            window._state.LastResult = window.FormatOptimizationResult(result);
-        public void ShowNoCandidatesDialog(
-            OptimizationPlan plan, ProcessFamilySnapshot[] targetFamilies, string? targetDisplayName) =>
-            window.ShowNoCandidatesDialog(targetFamilies.Length == 0
-                ? null
-                : window.FormatSelectedApplicationExclusion(
-                    plan, targetDisplayName ?? targetFamilies[0].DisplayName));
-        public void ShowGlobalReclaimNoTargets() =>
-            window.ShowThemedMessage(window.T("GlobalReclaim"), window.T("GlobalReclaimNoTargets"));
-        public string? SummarizeSkipReasons(IReadOnlyList<string> reasons) => window.SummarizeSkipReasons(reasons);
-        public string Text(string key, params object?[] args) => args.Length == 0 ? window.T(key) : window.TF(key, args);
-        public string FormatApplicationRulePlanReason(int candidateCount) => candidateCount > 0
-            ? $"应用优化规则找到 {candidateCount} 个目标。"
-            : "应用优化规则当前没有可处理目标。";
-        public DateTimeOffset ApplicationRuleMuseRamStartedAt() => window.ApplicationRuleMuseRamStartedAt();
-        public void RecordLongIdleOptimization(long episodeId, int succeeded)
-        {
-            window.ObserveLongIdlePresence();
-            window._awayEpisode.RecordOptimization(episodeId, succeeded);
-        }
-        public void AddHistory(string key, params object?[] args) => window.AddHistory(key, args);
-        public void AddHistoryNested(string key, string nestedKey, IReadOnlyList<object?> args) =>
-            window.AddHistoryNested(key, nestedKey, args);
-        public void AddOptimizationResultHistory(string key, long workingSetReduction, long netAvailable) =>
-            window.AddHistoryNested(key, "OptimizationResultFormat",
-                new object?[] { DisplayFormat.Bytes(workingSetReduction), SignedBytes(netAvailable) });
-        public void UpdateApplicationReboundSummary() => window.UpdateApplicationReboundSummary();
-        public void UpdateMetrics(MemorySnapshot memory) { }
-        public void UpdateMonitoringInterval() => window.UpdateMonitoringInterval();
     }
+
+    private string EngineEventText(EngineEvent notification)
+    {
+        var args = notification.Arguments ?? Array.Empty<EngineTextArgument>();
+        return args.Length == 0 ? T(notification.Detail!)
+            : TF(notification.Detail!, args.Select(arg => arg.Format(T)).ToArray());
+    }
+
+    private string FormatPlan(EnginePlanSummary plan) => plan.Outcome switch
+    {
+        OptimizationPlanOutcome.LowMemoryPressure => T("PlanLowPressure"),
+        OptimizationPlanOutcome.NoCandidates => T("PlanNoCandidates"),
+        _ => TF("PlanCandidatesFormat", plan.CandidateCount)
+    };
+
+    private async Task SendOptimizationAsync(ProcessRow? row, ProtectedOptimizationTarget? protectedTarget)
+    {
+        if (_engineClient is null) return;
+        var target = row is not null
+            ? new OptimizationTargetIdentity(row.Family.Key, row.Name, row.Path)
+            : protectedTarget is not null
+                ? new OptimizationTargetIdentity(protectedTarget.FamilyKey, protectedTarget.DisplayName,
+                    ProtectedExecutablePaths: protectedTarget.ExecutablePaths.ToArray()) : null;
+        var response = await _engineClient.OptimizeAsync(new(target));
+        if (response.Run is { Code: EngineRunResultCode.NeedsForegroundConfirmation } confirmation)
+        {
+            if (!ShowRiskConfirmation(T("ForegroundOptimizationConfirmTitle"),
+                    TF("ForegroundOptimizationConfirmFormat", confirmation.TargetDisplayName), T("OptimizeThisApplication"))) return;
+            response = await _engineClient.OptimizeAsync(new(confirmation.Target, ForegroundConfirmed: true));
+        }
+        if (response.Run is { Code: EngineRunResultCode.NoCandidates } empty)
+            ShowNoCandidatesDialog(empty.TargetDisplayName is null ? null
+                : FormatSelectedApplicationExclusion(empty.Plan!, empty.TargetDisplayName));
+    }
+
+    private string FormatSelectedApplicationExclusion(EnginePlanSummary plan, string applicationName) =>
+        FormatSelectedApplicationExclusion(plan.ExclusionReasons.ToHashSet(), applicationName);
+
+    private string? FormatRuleSkip(string? code, string? legacy, IReadOnlyList<string>? arguments = null) =>
+        EngineRuleText.FormatSkip(code, arguments, legacy, _uiLanguage);
 }

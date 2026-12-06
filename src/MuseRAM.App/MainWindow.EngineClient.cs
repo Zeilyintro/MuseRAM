@@ -17,12 +17,14 @@ public partial class MainWindow
         _protocolServer = new EngineProtocolServer(_engine, _runtime, channel);
         _engineClient = new EngineClient(channel, context);
         _engineClient.SnapshotReceived += ApplyCoreSnapshot;
+        _engineClient.EventReceived += ApplyEngineEvent;
         _engineClient.Connect();
     }
 
     private void ApplyCoreSnapshot(EngineCoreSnapshot snapshot)
     {
         if (_exitRequested) return;
+        ApplyBusyState(snapshot.IsBusy);
         if (!_coreSnapshotRestored)
         {
             _coreSnapshotRestored = true;

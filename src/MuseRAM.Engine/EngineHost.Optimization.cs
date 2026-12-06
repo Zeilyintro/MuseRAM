@@ -32,9 +32,10 @@ public sealed partial class EngineHost
         ApplicationOptimizationRule? applicationRule,
         IEngineRunHooks hooks)
     {
-        if (hooks.IsBusy) return;
+        if (hooks.IsBusy) { hooks.SetRunResult(Protocol.EngineRunResultCode.Busy); return; }
         var longIdleEpisodeId = longIdle ? hooks.LongIdleEpisodeId : 0;
         var runId = Guid.NewGuid().ToString("N");
+        hooks.BeginRun(runId);
         var runStartedAt = DateTimeOffset.UtcNow;
         var runContext = CreateOptimizationRunContext(
             _settings,
@@ -64,18 +65,22 @@ public sealed partial class EngineHost
         long? completionStarted = null;
         var startAutomaticSafetyWindow = false;
         var recordOptimizationRun = false;
-        if (!unattended)
-        {
-            hooks.SetBusy(true);
-            busyStateEntered = true;
-            hooks.ReportStatus("OptimizationPreparing");
-            await hooks.YieldForRender();
-        }
         try
         {
+            if (!unattended)
+            {
+                hooks.SetBusy(true);
+                busyStateEntered = true;
+                hooks.ReportStatus("OptimizationPreparing");
+                await YieldForRender();
+            }
             var snapshotStarted = Stopwatch.GetTimestamp();
             if (!snapshotAlreadyRefreshed &&
-                !await hooks.RefreshSnapshotAsync()) return;
+                !await hooks.RefreshSnapshotAsync())
+            {
+                hooks.SetRunResult(Protocol.EngineRunResultCode.SnapshotUnavailable);
+                return;
+            }
             snapshotMilliseconds = Stopwatch.GetElapsedTime(snapshotStarted).TotalMilliseconds;
             var before = _currentMemory;
             telemetryBefore = before;
@@ -96,6 +101,7 @@ public sealed partial class EngineHost
             var targetDisplayName = hooks.TargetDisplayName;
             if (hasExplicitTarget && targetFamilies.Length == 0)
             {
+                hooks.SetRunResult(Protocol.EngineRunResultCode.TargetGone);
                 hooks.ReportStatus("SelectedApplicationNoLongerRunning");
                 return;
             }
@@ -103,6 +109,7 @@ public sealed partial class EngineHost
             {
                 if (runSettings.EnhancedSafety)
                 {
+                    hooks.SetRunResult(Protocol.EngineRunResultCode.ForegroundBlocked);
                     hooks.ReportStatus("ForegroundOptimizationEnhancedSafetyBlocked");
                     return;
                 }
@@ -140,7 +147,7 @@ public sealed partial class EngineHost
                     group => group.SelectMany(item => item.ProcessIds).ToHashSet(),
                     StringComparer.OrdinalIgnoreCase);
             var plan = applicationRule is not null
-                ? CreateApplicationRulePlan(hooks, applicationRule, planningSettings, planNow)
+                ? CreateApplicationRulePlan(applicationRule, planningSettings, planNow)
                 : _planner.CreatePlan(
                     before,
                     _families,
@@ -227,7 +234,7 @@ public sealed partial class EngineHost
             if (!plan.ShouldRun)
             {
                 if (applicationRule is not null)
-                    RecordApplicationRuleSkip(hooks, applicationRule, FormatApplicationRuleSkipReason(hooks, plan));
+                    RecordApplicationRuleSkip(applicationRule, FormatApplicationRuleSkipReason(plan));
                 hooks.ReportPlan(plan);
                 _lastOptimizationResult = null;
                 _lastResultFallbackKey = "NoAction";
@@ -249,7 +256,7 @@ public sealed partial class EngineHost
             }
             if (!busyStateEntered)
             {
-                if (hooks.IsBusy) return;
+                if (hooks.IsBusy) { hooks.SetRunResult(Protocol.EngineRunResultCode.Busy); return; }
                 hooks.SetBusy(true);
                 busyStateEntered = true;
             }
@@ -296,7 +303,7 @@ public sealed partial class EngineHost
                 StringComparer.OrdinalIgnoreCase);
             executionStarted = Stopwatch.GetTimestamp();
             hooks.ReportStatus("OptimizationProgressFormat", processIndex, targetProcessCount);
-            await hooks.YieldForRender();
+            await YieldForRender();
             foreach (var candidate in plan.Candidates)
             {
                 long familyBefore = 0;
@@ -319,7 +326,7 @@ public sealed partial class EngineHost
                     var activityAssessment = _activity.GetValueOrDefault(candidate.Family.Key);
                     hooks.ReportStatus("OptimizationProgressFormat", processIndex, targetProcessCount);
                     var uiDispatchStarted = Stopwatch.GetTimestamp();
-                    await hooks.YieldForRender();
+                    await YieldForRender();
                     var uiDispatchDelayMilliseconds = Stopwatch.GetElapsedTime(uiDispatchStarted).TotalMilliseconds;
                     maximumUiDispatchDelayMilliseconds = Math.Max(
                         maximumUiDispatchDelayMilliseconds,
@@ -480,7 +487,7 @@ public sealed partial class EngineHost
             executionStarted = null;
             if (applicationRule is not null)
                 RecordApplicationRuleExecution(
-                    hooks, applicationRule,
+                    applicationRule,
                     plan,
                     successfulApplicationRuleProcesses,
                     workingSetReduction,
@@ -515,6 +522,7 @@ public sealed partial class EngineHost
             if (postTrimDelay > TimeSpan.Zero) await Task.Delay(postTrimDelay);
             if (!_memoryStatus.TryGetSnapshot(out var after))
             {
+                hooks.SetRunResult(Protocol.EngineRunResultCode.SnapshotUnavailable);
                 hooks.ReportStatus("OptimizationAfterUnavailable");
                 _diagnosticLog.Warning("Optimization completed without an after-memory snapshot.");
                 return;
@@ -541,6 +549,11 @@ public sealed partial class EngineHost
             NotifyCoreSnapshot(Protocol.EngineSnapshotReason.Optimization);
             completionMilliseconds = Stopwatch.GetElapsedTime(completionStarted.Value).TotalMilliseconds;
             completionStarted = null;
+        }
+        catch
+        {
+            hooks.SetRunResult(Protocol.EngineRunResultCode.Failed);
+            throw;
         }
         finally
         {
@@ -596,6 +609,7 @@ public sealed partial class EngineHost
             if (busyStateEntered) hooks.SetBusy(false);
             hooks.UpdateMonitoringInterval();
             NotifyCoreSnapshot(Protocol.EngineSnapshotReason.OptimizationCompleted);
+            hooks.EndRun();
         }
     }
 
@@ -642,14 +656,13 @@ public sealed partial class EngineHost
     }
 
     private OptimizationPlan CreateApplicationRulePlan(
-        IEngineRunHooks hooks,
         ApplicationOptimizationRule rule,
         OptimizationSettings settings,
         DateTimeOffset now)
     {
         var matches = ApplicationOptimizationRulePolicy.ResolveMatches(rule, _families);
         _pendingApplicationRuleDecisions = _applicationRuleRuntime
-            .GetTargetDecisions(rule, _families, hooks.ApplicationRuleMuseRamStartedAt(), now);
+            .GetTargetDecisions(rule, _families, ApplicationRuleStartedAt(), now);
         var delayDueTargets = _pendingApplicationRuleDecisions
             .Where(decision => decision.DelayDue)
             .Select(decision => decision.TargetIdentity)
@@ -720,7 +733,7 @@ public sealed partial class EngineHost
             .ToArray();
         return new OptimizationPlan(
             selected.Length > 0,
-            hooks.FormatApplicationRulePlanReason(selected.Length),
+            selected.Length > 0 ? "ApplicationRulePlanCandidatesFormat" : "ApplicationRulePlanNoCandidates",
             selected,
             selected.Length > 0
                 ? OptimizationPlanOutcome.CandidatesFound
@@ -731,7 +744,6 @@ public sealed partial class EngineHost
     }
 
     private void RecordApplicationRuleExecution(
-        IEngineRunHooks hooks,
         ApplicationOptimizationRule rule,
         OptimizationPlan plan,
         IReadOnlyCollection<ProcessSnapshot> successfulProcesses,
@@ -741,8 +753,7 @@ public sealed partial class EngineHost
     {
         if (successfulProcesses.Count == 0)
         {
-            // TODO(stage B): engine should store codes, not text
-            RecordApplicationRuleSkip(hooks, rule, hooks.Text("ApplicationRuleSkipNoSuccessfulTrim"));
+            RecordApplicationRuleSkip(rule, "ApplicationRuleSkipNoSuccessfulTrim");
             return;
         }
         var completedAt = DateTimeOffset.UtcNow;
@@ -792,70 +803,65 @@ public sealed partial class EngineHost
         state.LastReleasedBytes = Math.Max(0, workingSetReduction);
         state.LastRetainedBytes = null;
         state.LastSkippedReason = null;
+        state.LastSkippedReasonCode = null;
+        state.LastSkippedReasonArguments = null;
         _applicationRuleStates[rule.Id] = state;
     }
 
     private void RecordApplicationRuleSkip(
-        IEngineRunHooks hooks,
         ApplicationOptimizationRule rule,
         string reason)
     {
         var state = _applicationRuleStates.GetValueOrDefault(rule.Id) ??
                     new ApplicationOptimizationRuleExecutionState();
-        state.LastSkippedReason = string.IsNullOrWhiteSpace(reason)
-            // TODO(stage B): engine should store codes, not text
-            ? hooks.Text("ApplicationRuleSkipNoCandidates")
+        state.LastSkippedReason = null;
+        state.LastSkippedReasonCode = string.IsNullOrWhiteSpace(reason)
+            ? "ApplicationRuleSkipNoCandidates"
             : reason;
+        state.LastSkippedReasonArguments = Array.Empty<string>();
+        foreach (var decision in _pendingApplicationRuleDecisions)
+        {
+            var targetState = _applicationRuleRuntime.GetTargetState(rule, decision.Target);
+            targetState.LastSkippedReasonCode = state.LastSkippedReasonCode;
+            targetState.LastSkippedReasonArguments = state.LastSkippedReasonArguments;
+        }
         _applicationRuleStates[rule.Id] = state;
     }
 
-    private string FormatApplicationRuleSkipReason(IEngineRunHooks hooks, OptimizationPlan plan)
+    private string FormatApplicationRuleSkipReason(OptimizationPlan plan)
     {
         var reasons = plan.CandidateEvaluations
             .SelectMany(evaluation => evaluation.ExclusionReasons)
             .ToHashSet();
         if (reasons.Contains(CandidateExclusionReason.ApplicationRuleInvalidProcessIdentity))
-            // TODO(stage B): engine should store codes, not text
-            return hooks.Text("ApplicationRuleSkipInvalidIdentity");
+            return "ApplicationRuleSkipInvalidIdentity";
         if (reasons.Contains(CandidateExclusionReason.ApplicationRuleSystemProcess) ||
             reasons.Contains(CandidateExclusionReason.MuseRamProcess))
-            // TODO(stage B): engine should store codes, not text
-            return hooks.Text("ApplicationRuleSkipSystem");
+            return "ApplicationRuleSkipSystem";
         if (reasons.Contains(CandidateExclusionReason.Protected))
-            // TODO(stage B): engine should store codes, not text
-            return hooks.Text("ApplicationRuleSkipProtected");
+            return "ApplicationRuleSkipProtected";
         if (reasons.Contains(CandidateExclusionReason.UnreliableActivitySample) ||
             reasons.Contains(CandidateExclusionReason.IdleConfirmationPending))
-            // TODO(stage B): engine should store codes, not text
-            return hooks.Text("ApplicationRuleSkipSampling");
+            return "ApplicationRuleSkipSampling";
         if (reasons.Contains(CandidateExclusionReason.CurrentCpuActivity) ||
             reasons.Contains(CandidateExclusionReason.CurrentIoActivity) ||
             reasons.Contains(CandidateExclusionReason.ActiveProcessRelationship))
-            // TODO(stage B): engine should store codes, not text
-            return hooks.Text("ApplicationRuleSkipActivity");
+            return "ApplicationRuleSkipActivity";
         if (reasons.Contains(CandidateExclusionReason.ApplicationRuleForegroundBlocked))
-            // TODO(stage B): engine should store codes, not text
-            return hooks.Text("ApplicationRuleSkipForeground");
+            return "ApplicationRuleSkipForeground";
         if (reasons.Contains(CandidateExclusionReason.ApplicationRuleWorkingSetCooldown))
-            // TODO(stage B): engine should store codes, not text
-            return hooks.Text("ApplicationRuleSkipCooldown");
+            return "ApplicationRuleSkipCooldown";
         if (reasons.Contains(CandidateExclusionReason.ApplicationRuleWorkingSetObservationPending))
-            // TODO(stage B): engine should store codes, not text
-            return hooks.Text("ApplicationRuleSkipWorkingSet");
+            return "ApplicationRuleSkipWorkingSet";
         if (reasons.Contains(CandidateExclusionReason.ApplicationRuleDelayNotDue))
-            // TODO(stage B): engine should store codes, not text
-            return hooks.Text("ApplicationRuleSkipDelay");
+            return "ApplicationRuleSkipDelay";
         if (reasons.Contains(CandidateExclusionReason.ApplicationRuleZeroWorkingSet))
-            // TODO(stage B): engine should store codes, not text
-            return hooks.Text("ApplicationRuleSkipZeroWorkingSet");
+            return "ApplicationRuleSkipZeroWorkingSet";
         if (reasons.Contains(CandidateExclusionReason.BelowProcessWorkingSet))
-            // TODO(stage B): engine should store codes, not text
-            return hooks.Text("ApplicationRuleSkipProcessWorkingSet");
+            return "ApplicationRuleSkipProcessWorkingSet";
         if (reasons.Contains(CandidateExclusionReason.BelowFamilyWorkingSet))
-            // TODO(stage B): engine should store codes, not text
-            return hooks.Text("ApplicationRuleSkipNoCandidates");
-        // TODO(stage B): engine should store codes, not text
-        return hooks.Text("ApplicationRuleSkipSafety");
+            return "ApplicationRuleSkipNoCandidates";
+        return "ApplicationRuleSkipSafety";
     }
 
     private static ApplicationRuleExclusionExplanation ExplainApplicationRuleExclusionReasons(

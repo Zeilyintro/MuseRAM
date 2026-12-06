@@ -613,8 +613,11 @@ public sealed class MainWindowLayoutContractTests
         Assert.True(clearBusy > finallyBlock);
         // The monitor tick lives in the engine runtime; deep release sets busy through the same runtime.
         Assert.Contains("if (!IsBusy) await RefreshSnapshotAsync();", code);
-        Assert.Contains("private void SetBusyState(bool isBusy) => _runtime.SetBusy(isBusy);", code);
-        Assert.Contains("new EngineRuntime(_engine, new DispatcherSynchronizationContext(Dispatcher, DispatcherPriority.Background), this, this);", code);
+        var setBusyState = MethodBody(code, "private void SetBusyState(bool isBusy)", "private void ApplyBusyState(bool isBusy)");
+        Assert.Contains("_runtime.SetBusy(isBusy);", setBusyState);
+        Assert.Contains("ApplyBusyState(isBusy);", setBusyState);
+        Assert.Contains("ApplyBusyState(snapshot.IsBusy);", code);
+        Assert.Contains("new EngineRuntime(_engine, new DispatcherSynchronizationContext(Dispatcher, DispatcherPriority.Background), this, yieldForRender:", code);
         // The visible-collection refresh now runs in the engine's last observation hook, which
         // RefreshSnapshotAsync awaits before the unattended busy guard.
         var observationHook = MethodBody(code, "private void ApplyCoreSnapshot", "private static MemorySnapshot SnapshotMemory");
@@ -697,7 +700,8 @@ public sealed class MainWindowLayoutContractTests
 
         Assert.True(execution > deferredBusy);
         Assert.Contains("if (busyStateEntered) hooks.SetBusy(false);", method);
-        Assert.Contains("public void SetBusy(bool busy) => window.SetBusyState(busy);", CodeText());
+        // Run hooks are the engine runtime's own; busy transitions go straight to the runtime.
+        Assert.Contains("public void SetBusy(bool busy) => runtime.SetBusy(busy);", CodeText());
     }
 
     [Fact]
@@ -1900,9 +1904,10 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("x:Name=\"CompactOptimizeNowButton\"", layout);
         Assert.Contains("OptimizationPreparing", optimization);
         Assert.Contains("OptimizationProgressFormat", optimization);
-        Assert.Equal(3, CountOccurrences(optimization, "await hooks.YieldForRender();"));
-        // The engine's continuation goes straight to the Render-priority awaiter (no wrapping Task).
-        Assert.Contains("Dispatcher.Yield(DispatcherPriority.Render).GetAwaiter().OnCompleted(continuation)", MethodBody(code, "private sealed class EngineRunHooks", "public void UpdateMonitoringInterval() => window.UpdateMonitoringInterval();"));
+        Assert.Equal(3, CountOccurrences(optimization, "await YieldForRender();"));
+        // The host supplies the yield; the engine's continuation goes straight to the Render-priority awaiter (no wrapping Task).
+        Assert.Contains("yieldForRender: () =>\n            new UiYield(continuation => Dispatcher.Yield(DispatcherPriority.Render).GetAwaiter().OnCompleted(continuation))", code);
+        Assert.Contains("engine.YieldForRender = _yieldForRender;", code);
         Assert.DoesNotContain("ProtectionPage.IsEnabled", busyState);
         Assert.Contains("OptimizeNowButton.IsEnabled = !isBusy", busyState);
         Assert.Contains("CompactOptimizeNowButton.IsEnabled = !isBusy", busyState);
@@ -2106,7 +2111,7 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("<Setter Property=\"PopupAnimation\" Value=\"None\" />", layout);
         Assert.Contains("scheduled: true,\n                    snapshotAlreadyRefreshed: true", code);
         Assert.Contains("RunOptimizationAsync(manual: false, scheduled: false, snapshotAlreadyRefreshed: true,\n                    hasExplicitTarget: false, longIdle: false, protectedTarget: null,\n                    applicationRule: null, hooks: hooks.CreateRunHooks())", code);
-        Assert.Contains("IEngineRunHooks IEngineScheduleHooks.CreateRunHooks() => new EngineRunHooks(this, null, null);", code);
+        Assert.Contains("IEngineRunHooks IEngineScheduleHooks.CreateRunHooks() => new RuntimeRunHooks(this);", code);
         var scheduledDue = code.IndexOf("var scheduledOptimizationDue", StringComparison.Ordinal);
         Assert.True(scheduledDue >= 0);
         var scheduledBranch = code.IndexOf("if (scheduledOptimizationDue)", scheduledDue, StringComparison.Ordinal);
@@ -2508,17 +2513,24 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("SelectedOptimizationPromptFormat", code);
         Assert.Contains("SelectedOptimizationDoNotRemind", code);
         Assert.Contains("settings.SelectedApplicationOptimizationPromptSuppressed = true", code);
-        var runHooks = MethodBody(code, "private sealed class EngineRunHooks", "public void UpdateMonitoringInterval() => window.UpdateMonitoringInterval();");
+        var runHooks = MethodBody(code, "private sealed class RuntimeRunHooks", "public void UpdateMonitoringInterval() => runtime.UpdateMonitoringInterval();");
         Assert.Contains("var targetFamilies = hooks.ResolveTargetFamilies();", optimization);
-        Assert.Contains("window.ResolveCurrentTargetFamily(target)", runHooks);
+        Assert.Contains("public ProcessFamilySnapshot[] ResolveTargetFamilies() => Engine.ResolveOptimizationTarget(command?.Target);", runHooks);
+        Assert.Contains("ResolveCurrentTargetFamily(target.FamilyKey, target.ExecutablePath)", code);
+        var send = MethodBody(code, "private async Task SendOptimizationAsync", "private string FormatSelectedApplicationExclusion(EnginePlanSummary plan");
+        Assert.Contains("new OptimizationTargetIdentity(row.Family.Key, row.Name, row.Path)", send);
         Assert.Contains("ForegroundOptimizationEnhancedSafetyBlocked", optimization);
         Assert.Contains("hooks.ConfirmForegroundOptimization(targetDisplayName)", optimization);
-        Assert.Contains("ForegroundOptimizationConfirmTitle", runHooks);
+        Assert.Contains("if (command?.ForegroundConfirmed == true) return true;", runHooks);
+        Assert.Contains("SetRunResult(EngineRunResultCode.NeedsForegroundConfirmation);", runHooks);
+        Assert.Contains("ForegroundOptimizationConfirmTitle", send);
+        Assert.Contains("OptimizeAsync(new(confirmation.Target, ForegroundConfirmed: true))", send);
         Assert.Contains("settings = settings with { AllowForegroundProcessTrim = true };", optimization);
         Assert.Contains("SelectedApplicationOptimizationPolicy.Apply(settings)", optimization);
         Assert.Contains("hooks.ShowNoCandidatesDialog(plan, targetFamilies, targetDisplayName);", optimization);
-        Assert.Contains("FormatSelectedApplicationExclusion(", runHooks);
-        Assert.Contains("targetDisplayName ?? targetFamilies[0].DisplayName", runHooks);
+        Assert.Contains("EngineRunResultCode.NoCandidates", runHooks);
+        Assert.Contains("name ?? targets[0].DisplayName", runHooks);
+        Assert.Contains("FormatSelectedApplicationExclusion(empty.Plan!, empty.TargetDisplayName)", send);
         Assert.Contains("Candidates = targetCandidates", optimization);
     }
 
@@ -2556,7 +2568,7 @@ public sealed class MainWindowLayoutContractTests
         var noRunEnd = optimization.IndexOf("startAutomaticSafetyWindow", noRunStart, StringComparison.Ordinal);
         var noRun = optimization[noRunStart..noRunEnd];
 
-        Assert.Contains("ShowNoCandidatesDialog(targetFamilies.Length == 0", code);
+        Assert.Contains("ShowNoCandidatesDialog(empty.TargetDisplayName is null ? null", code);
         Assert.Contains("messageText ?? T(\"NoCandidatesDialogMessage\")", code);
         Assert.Contains("WindowStyle = WindowStyle.None", code);
         Assert.Contains("AllowsTransparency = true", code);
@@ -2836,7 +2848,8 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("ProtectedOptimizationTarget", code);
         Assert.Contains("new ProtectionRules(Array.Empty<ApplicationProtectionRule>())", optimization);
         Assert.Contains("protectedTarget?.ExecutablePaths", optimization);
-        Assert.Contains("window.ResolveProtectedTargetFamilies(protectedTarget)", MethodBody(code, "private sealed class EngineRunHooks", "public void UpdateMonitoringInterval() => window.UpdateMonitoringInterval();"));
+        Assert.Contains("return ResolveProtectedTargetFamilies(new(target.FamilyKey, target.DisplayName, paths));", code);
+        Assert.Contains("ProtectedExecutablePaths: protectedTarget.ExecutablePaths.ToArray()", code);
         Assert.Contains("TargetProcesses = targetProcesses", optimization);
     }
 
@@ -3184,7 +3197,7 @@ public sealed class MainWindowLayoutContractTests
         var optimization = MethodBody(code, "internal async Task RunOptimizationAsync", "private Task<TrimResult> TrimProcessAsync");
 
         Assert.Contains("!await hooks.RefreshSnapshotAsync()", optimization);
-        Assert.Contains("window.RefreshSnapshotAsync(waitForCurrentRefresh: true)", MethodBody(code, "private sealed class EngineRunHooks", "public void UpdateMonitoringInterval() => window.UpdateMonitoringInterval();"));
+        Assert.Contains("runtime.RefreshSnapshotAsync(waitForCurrentRefresh: true)", MethodBody(code, "private sealed class RuntimeRunHooks", "public void UpdateMonitoringInterval() => runtime.UpdateMonitoringInterval();"));
         Assert.Contains("snapshotAlreadyRefreshed", optimization);
         Assert.Contains("var runSettings = _settings;", optimization);
         Assert.Contains("runSettings.ResolveOptimizationSettings(manual)", optimization);
@@ -3195,13 +3208,15 @@ public sealed class MainWindowLayoutContractTests
         Assert.DoesNotContain("_settings.IntelligentCandidateSelection", optimization);
         Assert.DoesNotContain("PostTrimSamplingDelay(_settings.EnhancedSafety)", optimization);
         Assert.Contains("if (_state.IsBusy) return;", code);
-        // The run's three and global reclaim's two busy transitions go through hooks.SetBusy, which forwards to SetBusyState.
-        Assert.Equal(6, CountOccurrences(code, "SetBusyState("));
+        // Run busy transitions go through hooks.SetBusy to the runtime; SetBusyState remains only for the
+        // window's own deep-release and update paths (definition plus four calls).
+        Assert.Equal(5, CountOccurrences(code, "SetBusyState("));
         Assert.Equal(3, CountOccurrences(optimization, "hooks.SetBusy("));
-        var globalReclaim = MethodBody(code, "internal async Task RunGlobalReclaimAsync", "NotifyCoreSnapshot(Protocol.EngineSnapshotReason.OptimizationCompleted);\n        }\n    }\n}");
+        var globalReclaim = MethodBody(code, "internal async Task RunGlobalReclaimAsync", "hooks.EndRun();\n        }\n    }\n}");
         Assert.Equal(2, CountOccurrences(globalReclaim, "hooks.SetBusy("));
-        Assert.Contains("if (hooks.IsBusy) return;", globalReclaim);
-        Assert.Contains("public void SetBusy(bool busy) => window.SetBusyState(busy);", code);
+        // A busy engine still refuses the reclaim; the refusal is now reported as a Busy result.
+        Assert.Contains("if (hooks.IsBusy) { hooks.SetRunResult(Protocol.EngineRunResultCode.Busy); return; }", globalReclaim);
+        Assert.Contains("public void SetBusy(bool busy) => runtime.SetBusy(busy);", code);
     }
 
     [Fact]

@@ -5,6 +5,8 @@ public static class UiTextCatalog
     private static readonly IReadOnlyDictionary<string, string> ChineseSimplified = new Dictionary<string, string>
     {
         ["AppTitle"] = "MuseRAM",
+        ["ApplicationRulePlanCandidatesFormat"] = "应用优化规则找到 {0} 个目标。",
+        ["ApplicationRulePlanNoCandidates"] = "应用优化规则当前没有可处理目标。",
         ["Overview"] = "概览",
         ["Processes"] = "进程",
         ["Protection"] = "保护",
@@ -985,7 +987,9 @@ public static class UiTextCatalog
         ["LongIdleStatusDoneThisAway"] = "Already ran during this absence; restarts when you return",
         ["BenefitLearningProgressWithLegacyFormat"] = "Learned {0} apps · {1} valid component samples · {2} legacy records should be cleaned",
         ["Apply"] = "Apply",
-        ["AppTitle"] = "MuseRAM", ["Overview"] = "Overview", ["Processes"] = "Processes", ["Protection"] = "Protection",
+        ["AppTitle"] = "MuseRAM",
+        ["ApplicationRulePlanCandidatesFormat"] = "Application optimization rules found {0} targets.",
+        ["ApplicationRulePlanNoCandidates"] = "Application optimization rules currently have no eligible targets.", ["Overview"] = "Overview", ["Processes"] = "Processes", ["Protection"] = "Protection",
         ["History"] = "History & analysis", ["Settings"] = "Settings", ["CompactMode"] = "Compact mode", ["FullConsole"] = "Full console", ["SwitchToCompactMode"] = "Switch to compact mode", ["SwitchToFullConsole"] = "Switch to full console", ["UnsavedChangesTitle"] = "Unsaved changes",
         ["MinimizeWindow"] = "Minimize window", ["MaximizeWindow"] = "Maximize window", ["RestoreWindow"] = "Restore window", ["CloseWindow"] = "Close window",
         ["Help"] = "Help",

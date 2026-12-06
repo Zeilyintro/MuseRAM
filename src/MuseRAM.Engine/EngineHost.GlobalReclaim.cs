@@ -6,11 +6,16 @@ public sealed partial class EngineHost
 {
     internal async Task RunGlobalReclaimAsync(bool automatic, IEngineRunHooks hooks)
     {
-        if (hooks.IsBusy) return;
+        if (hooks.IsBusy) { hooks.SetRunResult(Protocol.EngineRunResultCode.Busy); return; }
+        hooks.BeginRun(Guid.NewGuid().ToString("N"));
         hooks.SetBusy(true);
         try
         {
-            if (!await hooks.RefreshSnapshotAsync()) return;
+            if (!await hooks.RefreshSnapshotAsync())
+            {
+                hooks.SetRunResult(Protocol.EngineRunResultCode.SnapshotUnavailable);
+                return;
+            }
             var memoryBefore = _currentMemory;
 
             var protection = CurrentProtectionRules();
@@ -30,7 +35,9 @@ public sealed partial class EngineHost
             var totalTargets = targetFamilies.Sum(family => family.Processes.Count);
             if (totalTargets == 0)
             {
-                hooks.ShowGlobalReclaimNoTargets();
+                hooks.SetRunResult(Protocol.EngineRunResultCode.NoTargets);
+                if (automatic) _diagnosticLog.Info("Automatic global reclaim skipped: no targets.");
+                else hooks.ShowGlobalReclaimNoTargets();
                 return;
             }
 
@@ -74,7 +81,7 @@ public sealed partial class EngineHost
                         scope,
                         enhancedSafety: false,
                         allowForegroundProcessTrim: false);
-                    await hooks.YieldForRender();
+                    await YieldForRender();
                     if (result.Skipped)
                     {
                         skipped++;
@@ -176,11 +183,17 @@ public sealed partial class EngineHost
             _lastResultFallbackKey = "GlobalReclaimRecorded";
             hooks.UpdateApplicationReboundSummary();
         }
+        catch
+        {
+            hooks.SetRunResult(Protocol.EngineRunResultCode.Failed);
+            throw;
+        }
         finally
         {
             hooks.SetBusy(false);
             hooks.UpdateMonitoringInterval();
             NotifyCoreSnapshot(Protocol.EngineSnapshotReason.OptimizationCompleted);
+            hooks.EndRun();
         }
     }
 }

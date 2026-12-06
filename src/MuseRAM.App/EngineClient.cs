@@ -15,6 +15,7 @@ public sealed class EngineClient : IDisposable
     public EngineCoreSnapshot? LatestSnapshot { get; private set; }
     public EngineResponseStatus ConnectionStatus { get; private set; } = EngineResponseStatus.ChannelClosed;
     public event Action<EngineCoreSnapshot>? SnapshotReceived;
+    public event Action<EngineEvent>? EventReceived;
 
     public EngineClient(LoopbackEngineChannel channel, SynchronizationContext context)
     {
@@ -39,6 +40,7 @@ public sealed class EngineClient : IDisposable
             ConnectionStatus = hello.Status;
             if (hello.Status != EngineResponseStatus.Success) FailPending(hello.Status);
         }
+        if (message.Event is { } notification) EventReceived?.Invoke(notification);
         if (message.Snapshot is { } snapshot) AcceptSnapshot(snapshot);
         if (message.Response is { } response && message.RequestId is { } id && _pending.Remove(id, out var pending))
         {
@@ -54,7 +56,16 @@ public sealed class EngineClient : IDisposable
         SnapshotReceived?.Invoke(snapshot);
     }
 
-    public async Task<EngineResponse> GetCoreSnapshotAsync(TimeSpan? timeout = null)
+    public Task<EngineResponse> GetCoreSnapshotAsync(TimeSpan? timeout = null) =>
+        SendAsync(new(EngineRequestKind.GetCoreSnapshot), timeout ?? TimeSpan.FromSeconds(5));
+
+    // Execution has no short timer. A closed channel still completes every pending request.
+    public Task<EngineResponse> OptimizeAsync(OptimizeCommand command) =>
+        SendAsync(new(EngineRequestKind.Optimize, command), Timeout.InfiniteTimeSpan);
+    public Task<EngineResponse> GlobalReclaimAsync() =>
+        SendAsync(new(EngineRequestKind.GlobalReclaim), Timeout.InfiniteTimeSpan);
+
+    private async Task<EngineResponse> SendAsync(EngineRequest request, TimeSpan timeout)
     {
         if (_closed || _channel.IsClosed) return new(EngineResponseStatus.ChannelClosed);
         if (ConnectionStatus == EngineResponseStatus.ProtocolMismatch) return new(EngineResponseStatus.ProtocolMismatch);
@@ -62,7 +73,7 @@ public sealed class EngineClient : IDisposable
         var pending = new TaskCompletionSource<EngineResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending.Add(id, pending);
         if (!_channel.SendToHost(new() { Kind = EngineMessageKind.Request, RequestId = id,
-            Request = new(EngineRequestKind.GetCoreSnapshot) }))
+            Request = request }))
         {
             _pending.Remove(id);
             return new(EngineResponseStatus.ChannelClosed);
@@ -70,7 +81,7 @@ public sealed class EngineClient : IDisposable
         using var timer = new System.Threading.Timer(_ => _context.Post(_ =>
         {
             if (_pending.Remove(id, out var expired)) expired.TrySetResult(new(EngineResponseStatus.Timeout));
-        }, null), null, timeout ?? TimeSpan.FromSeconds(5), Timeout.InfiniteTimeSpan);
+        }, null), null, timeout, Timeout.InfiniteTimeSpan);
         return await pending.Task;
     }
 
