@@ -1,0 +1,101 @@
+using MuseRAM.Engine.Protocol;
+
+namespace MuseRAM.Engine;
+
+// Construct and dispose on the engine owner thread. PoC does not create this component.
+public sealed class EngineProtocolServer : IDisposable
+{
+    private readonly EngineHost _engine;
+    private readonly EngineRuntime _runtime;
+    private readonly LoopbackEngineChannel _channel;
+    private bool _subscribed;
+    private long _revision;
+    public long SnapshotsBuilt { get; private set; }
+
+    public EngineProtocolServer(EngineHost engine, EngineRuntime runtime, LoopbackEngineChannel channel)
+    {
+        _engine = engine;
+        _runtime = runtime;
+        _channel = channel;
+        channel.HostReceived += Receive;
+        channel.HostClosed += OnClosed;
+        engine.CoreSnapshotChanged += Publish;
+    }
+
+    private void Receive(EngineDecodeResult decoded)
+    {
+        if (decoded.Status == EngineDecodeStatus.ProtocolMismatch)
+        {
+            _channel.SendToClient(new() { Kind = EngineMessageKind.Hello,
+                Hello = new(EngineResponseStatus.ProtocolMismatch) });
+            return;
+        }
+        if (decoded.Status != EngineDecodeStatus.Success || decoded.Message is not { } message) return;
+        if (message.Kind == EngineMessageKind.Hello)
+        {
+            _subscribed = true;
+            _engine.EnsureProtocolMemory();
+            _channel.SendToClient(new() { Kind = EngineMessageKind.Hello, Hello = new() });
+            Publish(EngineSnapshotReason.Connected);
+        }
+        else if (message.Kind == EngineMessageKind.Request)
+        {
+            var snapshot = _subscribed ? BuildSnapshot(EngineSnapshotReason.StateChanged) : null;
+            _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
+                Revision = snapshot?.Revision ?? 0,
+                Response = new(snapshot is null ? EngineResponseStatus.InvalidMessage : EngineResponseStatus.Success, snapshot) });
+        }
+    }
+
+    private void OnClosed() => _subscribed = false;
+
+    private void Publish(EngineSnapshotReason reason)
+    {
+        if (!_subscribed || _channel.IsClosed) return;
+        var snapshot = BuildSnapshot(reason);
+        _channel.SendToClient(new() { Kind = EngineMessageKind.Snapshot, Revision = snapshot.Revision, Snapshot = snapshot });
+    }
+
+    private EngineCoreSnapshot BuildSnapshot(EngineSnapshotReason reason)
+    {
+        SnapshotsBuilt++;
+        var memory = _engine.ProtocolMemory;
+        var result = _engine.LastOptimizationResult;
+        return new()
+        {
+            SampledAt = _engine.MemorySampledAt,
+            Revision = ++_revision,
+            Reason = reason,
+            AvailablePhysicalBytes = memory.AvailablePhysicalBytes,
+            UsedPhysicalBytes = memory.UsedPhysicalBytes,
+            TotalPhysicalBytes = memory.TotalPhysicalBytes,
+            LoadPercent = memory.LoadPercent,
+            CommittedBytes = memory.CommittedBytes,
+            CommitLimitBytes = memory.CommitLimitBytes,
+            CommitLoadPercent = memory.CommitLoadPercent,
+            IsBusy = _runtime.IsBusy,
+            ActiveOptimizationRunId = _engine.ActiveOptimizationRunId,
+            SessionUptime = _runtime.CurrentSessionUptime(),
+            MonitoringInterval = _runtime.MonitoringInterval,
+            LastResult = result is null ? null : new(result.WorkingSetReductionBytes, result.NetAvailableBytes),
+            LastResultFallbackKey = _engine.LastResultFallbackKey,
+            RecentTrimBytes = _engine.RecentTrimBytes,
+            RecentNetGainBytes = _engine.RecentNetGainBytes,
+            CumulativeTrimBytes = _engine.CumulativeTrimBytes,
+            CumulativeNetGainBytes = _engine.CumulativeNetGainBytes,
+            Settings = EngineMessageCodec.CopySettings(_engine.Settings),
+            SettingsRevision = _engine.SettingsRevision,
+            MemoryCapCount = _engine.MemoryCaps.CappedProcesses.Count,
+            FrozenCount = _engine.Freezes.FrozenApplications.Count
+        };
+    }
+
+    public void Dispose()
+    {
+        _subscribed = false;
+        _engine.CoreSnapshotChanged -= Publish;
+        _channel.HostReceived -= Receive;
+        _channel.HostClosed -= OnClosed;
+        _channel.Dispose();
+    }
+}

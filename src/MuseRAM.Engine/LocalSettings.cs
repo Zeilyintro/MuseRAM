@@ -816,6 +816,7 @@ public sealed class LocalSettingsStore
     }
 
     public string SettingsFile => _path;
+    internal long WriteRevision { get; private set; }
 
     public LocalSettings Load() => LoadWithStatus().Settings;
 
@@ -878,6 +879,7 @@ public sealed class LocalSettingsStore
         var temporaryPath = _path + ".tmp";
         File.WriteAllText(temporaryPath, JsonSerializer.Serialize(settings, JsonOptions));
         File.Move(temporaryPath, _path, true);
+        WriteRevision++;
     }
 
     private void DeleteMigrationBackup()

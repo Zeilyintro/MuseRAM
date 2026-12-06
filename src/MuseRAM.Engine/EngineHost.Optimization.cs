@@ -519,6 +519,7 @@ public sealed partial class EngineHost
                 _diagnosticLog.Warning("Optimization completed without an after-memory snapshot.");
                 return;
             }
+            RecordProtocolMemory(after);
             telemetryAfter = after;
             var netAvailable = checked((long)after.AvailablePhysicalBytes - (long)before.AvailablePhysicalBytes);
             _cumulativeTrimBytes = checked(_cumulativeTrimBytes + workingSetReduction);
@@ -537,6 +538,7 @@ public sealed partial class EngineHost
             hooks.AddOptimizationResultHistory(historyFormatKey, workingSetReduction, netAvailable);
             if (runSettings.ScheduledOptimizationEnabled) _scheduledOptimizationAnchor = DateTimeOffset.UtcNow;
             hooks.UpdateMetrics(after);
+            NotifyCoreSnapshot(Protocol.EngineSnapshotReason.Optimization);
             completionMilliseconds = Stopwatch.GetElapsedTime(completionStarted.Value).TotalMilliseconds;
             completionStarted = null;
         }
@@ -593,6 +595,7 @@ public sealed partial class EngineHost
                 _automaticOptimizationSafetyAnchor = DateTimeOffset.Now;
             if (busyStateEntered) hooks.SetBusy(false);
             hooks.UpdateMonitoringInterval();
+            NotifyCoreSnapshot(Protocol.EngineSnapshotReason.OptimizationCompleted);
         }
     }
 

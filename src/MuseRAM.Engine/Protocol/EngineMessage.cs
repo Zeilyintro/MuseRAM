@@ -1,0 +1,60 @@
+using System.Reflection;
+
+namespace MuseRAM.Engine.Protocol;
+
+public enum EngineMessageKind { Hello, Snapshot, Event, Request, Response }
+public enum EngineRequestKind { GetCoreSnapshot }
+public enum EngineResponseStatus { Success, Timeout, ChannelClosed, ProtocolMismatch, InvalidMessage }
+public enum EngineSnapshotReason { Connected, Observation, MemorySample, Optimization, OptimizationCompleted, StateChanged }
+public enum EngineEventKind { ConnectionClosing }
+
+public sealed class EngineMessage
+{
+    public const int CurrentProtocolVersion = 1;
+    public int ProtocolVersion { get; init; } = CurrentProtocolVersion;
+    private static readonly string AssemblyBuildId = typeof(EngineMessage).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
+    public string BuildId { get; init; } = AssemblyBuildId;
+    public EngineMessageKind Kind { get; init; }
+    public long? RequestId { get; init; }
+    public long Revision { get; init; }
+    public EngineHello? Hello { get; init; }
+    public EngineCoreSnapshot? Snapshot { get; init; }
+    public EngineEvent? Event { get; init; }
+    public EngineRequest? Request { get; init; }
+    public EngineResponse? Response { get; init; }
+}
+
+public sealed record EngineHello(EngineResponseStatus Status = EngineResponseStatus.Success);
+public sealed record EngineEvent(EngineEventKind Code, string? Detail = null);
+public sealed record EngineRequest(EngineRequestKind Command);
+public sealed record EngineResponse(EngineResponseStatus Status, EngineCoreSnapshot? Snapshot = null);
+public sealed record EngineOptimizationResult(long WorkingSetReductionBytes, long NetAvailableBytes);
+
+public sealed class EngineCoreSnapshot
+{
+    public DateTimeOffset SampledAt { get; init; }
+    public long Revision { get; init; }
+    public EngineSnapshotReason Reason { get; init; }
+    public ulong AvailablePhysicalBytes { get; init; }
+    public ulong UsedPhysicalBytes { get; init; }
+    public ulong TotalPhysicalBytes { get; init; }
+    public uint LoadPercent { get; init; }
+    public ulong CommittedBytes { get; init; }
+    public ulong CommitLimitBytes { get; init; }
+    public double CommitLoadPercent { get; init; }
+    public bool IsBusy { get; init; }
+    public string? ActiveOptimizationRunId { get; init; }
+    public TimeSpan SessionUptime { get; init; }
+    public TimeSpan MonitoringInterval { get; init; }
+    public EngineOptimizationResult? LastResult { get; init; }
+    public string LastResultFallbackKey { get; init; } = "RuntimeNotRun";
+    public long? RecentTrimBytes { get; init; }
+    public long? RecentNetGainBytes { get; init; }
+    public long CumulativeTrimBytes { get; init; }
+    public long CumulativeNetGainBytes { get; init; }
+    public LocalSettings Settings { get; init; } = new();
+    public long SettingsRevision { get; init; }
+    public int MemoryCapCount { get; init; }
+    public int FrozenCount { get; init; }
+}

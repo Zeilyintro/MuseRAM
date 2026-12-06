@@ -19,12 +19,8 @@ public partial class MainWindow
         else RefreshProtectedList();
     }
 
-    void IEngineObservationHooks.AfterLongTermRetryPermissionsUpdated(MemorySnapshot memory)
-    {
-        UpdateMemoryMetricsIfDue(memory);
-        if (SmoothScroll.IsGliding) _sampleRefreshDeferred = true;
-        else UpdateVisibleProcessCollections();
-    }
+    // Core metrics and the following list projection run together in the posted snapshot handler.
+    void IEngineObservationHooks.AfterLongTermRetryPermissionsUpdated(MemorySnapshot memory) { }
 
     bool IEngineObservationHooks.TryUpdateSettings(Action<LocalSettings> mutate) => TryUpdateSettings(mutate);
     TimeSpan IEngineObservationHooks.CurrentSessionUptime() => CurrentSessionUptime();

@@ -111,6 +111,7 @@ public sealed partial class EngineHost
             return new EngineObservationOutcome(false, applicationRules);
         }
 
+        RecordProtocolMemory(_currentMemory);
         var longTermRetrySettings = _settings.ResolveOptimizationSettings(manual: false);
         var severeMemoryPressure = OptimizationPlanner.IsSevereMemoryPressureRegardlessOfOptimizationOverride(
             _currentMemory,

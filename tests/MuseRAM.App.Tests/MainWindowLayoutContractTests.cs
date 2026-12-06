@@ -617,7 +617,7 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("new EngineRuntime(_engine, new DispatcherSynchronizationContext(Dispatcher, DispatcherPriority.Background), this, this);", code);
         // The visible-collection refresh now runs in the engine's last observation hook, which
         // RefreshSnapshotAsync awaits before the unattended busy guard.
-        var observationHook = MethodBody(code, "void IEngineObservationHooks.AfterLongTermRetryPermissionsUpdated", "bool IEngineObservationHooks.TryUpdateSettings");
+        var observationHook = MethodBody(code, "private void ApplyCoreSnapshot", "private static MemorySnapshot SnapshotMemory");
         Assert.Contains("UpdateVisibleProcessCollections();", observationHook);
         var observe = MethodBody(code, "public async Task<EngineObservationOutcome> ObserveAsync", "internal void PruneLastTrimHistory");
         Assert.EndsWith("hooks.AfterLongTermRetryPermissionsUpdated(_currentMemory);\n        return new EngineObservationOutcome(true, applicationRules);", observe[..(observe.LastIndexOf(';') + 1)]);
@@ -841,7 +841,7 @@ public sealed class MainWindowLayoutContractTests
         var document = LoadDocument();
         var code = CodeText();
         var toggle = FindNamedElement(document, "TrayMemoryUsageIconCheckBox");
-        var refresh = MethodBody(code, "private void RefreshMemoryMetrics", "private void UpdateMemoryMetricsIfDue");
+        var refresh = MethodBody(code, "private void ApplyCoreSnapshot", "private static MemorySnapshot SnapshotMemory");
         var handler = MethodBody(
             code,
             "private void TrayMemoryUsageIconCheckBox_OnChanged",
@@ -1807,7 +1807,9 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("Text=\"{DynamicResource SessionUptime}\"", layout);
         Assert.Contains("Text=\"{Binding SessionUptime}\"", layout);
         Assert.Contains("_sessionStartedTimestamp = Stopwatch.GetTimestamp()", code);
-        Assert.Contains("var elapsed = CurrentSessionUptime()", code);
+        // The displayed uptime comes from the engine snapshot, which carries the runtime's restored session clock.
+        Assert.Contains("var elapsed = _engineClient?.LatestSnapshot?.SessionUptime ?? TimeSpan.Zero;", code);
+        Assert.Contains("SessionUptime = _runtime.CurrentSessionUptime(),", code);
         // Restoration is shared with the engine-only host; the window passes its uptime field by reference.
         Assert.Contains("restoredSessionUptime = RuntimeProgressPolicy.RestoreDuration(progress.SessionUptimeSeconds)", code);
         Assert.Contains("_engine.LoadRuntimeProgress(progress, now, ref _restoredSessionUptime,", code);
@@ -3196,7 +3198,7 @@ public sealed class MainWindowLayoutContractTests
         // The run's three and global reclaim's two busy transitions go through hooks.SetBusy, which forwards to SetBusyState.
         Assert.Equal(6, CountOccurrences(code, "SetBusyState("));
         Assert.Equal(3, CountOccurrences(optimization, "hooks.SetBusy("));
-        var globalReclaim = MethodBody(code, "internal async Task RunGlobalReclaimAsync", "hooks.UpdateMonitoringInterval();\n        }\n    }\n}");
+        var globalReclaim = MethodBody(code, "internal async Task RunGlobalReclaimAsync", "NotifyCoreSnapshot(Protocol.EngineSnapshotReason.OptimizationCompleted);\n        }\n    }\n}");
         Assert.Equal(2, CountOccurrences(globalReclaim, "hooks.SetBusy("));
         Assert.Contains("if (hooks.IsBusy) return;", globalReclaim);
         Assert.Contains("public void SetBusy(bool busy) => window.SetBusyState(busy);", code);
@@ -3781,6 +3783,7 @@ public sealed class MainWindowLayoutContractTests
             .Concat(Directory.GetFiles(directory, "MainWindow.*.cs").Where(path => !path.EndsWith("MainWindow.xaml.cs", StringComparison.OrdinalIgnoreCase)).OrderBy(path => path, StringComparer.Ordinal))
             .Concat(Directory.GetFiles(directory, "EngineHost*.cs").OrderBy(path => path, StringComparer.Ordinal))
             .Concat(Directory.GetFiles(directory, "EngineRuntime*.cs").OrderBy(path => path, StringComparer.Ordinal))
+            .Concat(Directory.GetFiles(directory, "EngineProtocolServer*.cs").OrderBy(path => path, StringComparer.Ordinal))
             .Concat(new[] { Path.Combine(directory, "TrayIconHost.cs") })
             .Concat(new[] { "IEngineObservationHooks.cs", "EngineObservationOutcome.cs", "IEngineRunHooks.cs", "IEngineScheduleHooks.cs", "IEngineSubsystemHooks.cs" }.Select(name => Path.Combine(directory, name)))
             .Concat(new[] { "DialogChrome.cs", "TrayFlyout.cs" }.Select(name => Path.Combine(directory, name)));

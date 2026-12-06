@@ -48,6 +48,7 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
     {
         IsBusy = busy;
         BusyChanged?.Invoke(busy);
+        _engine.NotifyCoreSnapshot(Protocol.EngineSnapshotReason.StateChanged);
     }
 
     public TimeSpan CurrentSessionUptime()
@@ -129,6 +130,7 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
                 return false;
             }
             if (_shutdownRequested) return false;
+            _engine.NotifyCoreSnapshot(Protocol.EngineSnapshotReason.Observation);
             await _engine.RunDueWorkAsync(observation.ApplicationRules, this);
             return true;
         }
@@ -138,6 +140,14 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
             _engine.DiagnosticLog.Warning("Monitoring refresh was skipped.", exception);
             return false;
         }
+    }
+
+    public void SampleMemory()
+    {
+        if (_shutdownRequested || !_engine.MemoryStatus.TryGetSnapshot(out var memory)) return;
+        _engine.CurrentMemory = memory;
+        _engine.RecordProtocolMemory(memory);
+        _engine.NotifyCoreSnapshot(Protocol.EngineSnapshotReason.MemorySample);
     }
 
     public void UpdateMonitoringInterval()

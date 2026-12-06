@@ -11,8 +11,8 @@ public sealed partial class EngineHost
         var result = LocalSettingsTransaction.TryCommit(_settings, mutate, _settingsStore.Save);
         if (result.Succeeded)
         {
-            _settings = result.Settings;
             _settingsWriteAvailable = true;
+            Settings = result.Settings;
         }
         else
         {

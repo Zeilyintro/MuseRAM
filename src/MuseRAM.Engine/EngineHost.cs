@@ -161,7 +161,15 @@ public sealed partial class EngineHost
     internal object CalibrationWriteQueueGate => _calibrationWriteQueueGate;
     internal Dictionary<int, DateTimeOffset> LastTrimTimes => _lastTrimTimes;
     internal Dictionary<int, long> LastTrimProcessStartTimes => _lastTrimProcessStartTimes;
-    public LocalSettings Settings { get => _settings; set => _settings = value; }
+    public LocalSettings Settings
+    {
+        get => _settings;
+        set
+        {
+            _settings = value;
+            NotifyCoreSnapshot(Protocol.EngineSnapshotReason.StateChanged);
+        }
+    }
     internal IReadOnlyList<ProcessFamilySnapshot> Families { get => _families; set => _families = value; }
     internal IReadOnlyDictionary<string, BackgroundActivity> Activity { get => _activity; set => _activity = value; }
     internal IReadOnlyDictionary<string, BackgroundActivity> StrictActivity { get => _strictActivity; set => _strictActivity = value; }

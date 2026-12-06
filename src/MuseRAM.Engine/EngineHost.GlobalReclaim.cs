@@ -155,6 +155,7 @@ public sealed partial class EngineHost
                 hooks.ReportMetric("CumulativeTrim", _cumulativeTrimBytes);
                 if (_memoryStatus.TryGetSnapshot(out var memoryAfter))
                 {
+                    RecordProtocolMemory(memoryAfter);
                     var netAvailable = checked((long)memoryAfter.AvailablePhysicalBytes -
                                                (long)memoryBefore.AvailablePhysicalBytes);
                     _cumulativeNetGainBytes = checked(_cumulativeNetGainBytes + netAvailable);
@@ -162,6 +163,7 @@ public sealed partial class EngineHost
                     _recentNetGainBytes = netAvailable;
                     hooks.ReportMetric("CumulativeNetGain", _cumulativeNetGainBytes);
                     hooks.UpdateMetrics(memoryAfter);
+                    NotifyCoreSnapshot(Protocol.EngineSnapshotReason.Optimization);
                 }
                 else
                 {
@@ -178,6 +180,7 @@ public sealed partial class EngineHost
         {
             hooks.SetBusy(false);
             hooks.UpdateMonitoringInterval();
+            NotifyCoreSnapshot(Protocol.EngineSnapshotReason.OptimizationCompleted);
         }
     }
 }

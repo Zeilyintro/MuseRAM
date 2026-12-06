@@ -72,7 +72,7 @@ public partial class MainWindow
             window.AddHistoryNested(key, "OptimizationResultFormat",
                 new object?[] { DisplayFormat.Bytes(workingSetReduction), SignedBytes(netAvailable) });
         public void UpdateApplicationReboundSummary() => window.UpdateApplicationReboundSummary();
-        public void UpdateMetrics(MemorySnapshot memory) => window.UpdateMetrics(memory);
+        public void UpdateMetrics(MemorySnapshot memory) { }
         public void UpdateMonitoringInterval() => window.UpdateMonitoringInterval();
     }
 }

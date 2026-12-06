@@ -19,6 +19,7 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using MuseRAM.Core;
+using MuseRAM.Engine.Protocol;
 using Button = System.Windows.Controls.Button;
 using ColorConverter = System.Windows.Media.ColorConverter;
 using Forms = System.Windows.Forms;
@@ -38,7 +39,6 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         typeof(MainWindow).Assembly.ManifestModule.ModuleVersionId.ToString("N");
     private readonly AppState _state = new();
     private readonly EngineHost _engine;
-    private MemoryStatusService _memoryStatus => _engine.MemoryStatus;
     private ProcessSampler _processSampler => _engine.ProcessSampler;
     private OptimizationPlanner _planner => _engine.Planner;
     private OptimizationReboundTracker _reboundTracker => _engine.ReboundTracker;
@@ -248,6 +248,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         BenefitLearningList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(BenefitLearningList_OnScrollChanged));
         SelectCandidateFilter("All");
         RefreshSpinnerActivity();
+        InitializeEngineClient();
     }
 
     internal bool StartsHidden => _startHidden;
@@ -371,33 +372,19 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
 
     private bool CanRunUnattendedOptimization() => _engine.CanRunUnattendedOptimization();
 
-    private void UpdateMetrics(MemorySnapshot memory)
+    private void UpdateMetrics(EngineCoreSnapshot snapshot)
     {
-        if (_previousAvailablePhysicalBytes.HasValue)
-        {
-            var change = checked((long)memory.AvailablePhysicalBytes - (long)_previousAvailablePhysicalBytes.Value);
-            _state.MemoryChange = FormatMetricBytes(change);
-        }
-        _previousAvailablePhysicalBytes = memory.AvailablePhysicalBytes;
-        _state.MemoryUsage = $"{memory.LoadPercent}%";
-        _state.MemoryLoadPercent = memory.LoadPercent;
-        _state.AvailableMemory = DisplayFormat.Bytes(memory.AvailablePhysicalBytes);
-        _state.UsedMemory = DisplayFormat.Bytes(memory.UsedPhysicalBytes);
-        _state.PhysicalMemorySummary = $"{DisplayFormat.Bytes(memory.UsedPhysicalBytes)} / {DisplayFormat.Bytes(memory.TotalPhysicalBytes)}";
-        _state.CommitLoadPercent = memory.CommitLoadPercent;
-        _state.TotalPhysicalBytes = memory.TotalPhysicalBytes;
-        _state.UsedPhysicalBytes = memory.UsedPhysicalBytes;
-        _state.CommittedMemorySummary = $"{DisplayFormat.Bytes(memory.CommittedBytes)} / {DisplayFormat.Bytes(memory.CommitLimitBytes)}";
-        _state.LastUpdated = DateTime.Now.ToString("HH:mm:ss");
+        ProjectCoreMetrics(_state, snapshot, ref _previousAvailablePhysicalBytes);
         UpdateSessionUptime();
-        MemoryChart.AddSample(memory.LoadPercent, memory.AvailablePhysicalBytes);
+        MemoryChart.AddSample(snapshot.LoadPercent, snapshot.AvailablePhysicalBytes);
+        var memory = SnapshotMemory(snapshot);
         UpdateReboundRate(memory);
         UpdateLongIdleOptimizationStatus(DateTimeOffset.UtcNow);
     }
 
     private void UpdateSessionUptime()
     {
-        var elapsed = CurrentSessionUptime();
+        var elapsed = _engineClient?.LatestSnapshot?.SessionUptime ?? TimeSpan.Zero;
         _state.SessionUptime = elapsed.TotalDays >= 1
             ? TF("SessionUptimeDaysFormat", (int)elapsed.TotalDays, elapsed.Hours, elapsed.Minutes)
             : elapsed.TotalHours >= 1
@@ -409,21 +396,14 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
 
     private DateTimeOffset ApplicationRuleMuseRamStartedAt() => _runtime.ApplicationRuleMuseRamStartedAt();
 
-    private void RefreshMemoryMetrics()
-    {
-        UpdateSessionUptime();
-        if (!_memoryStatus.TryGetSnapshot(out var memory)) return;
-        _currentMemory = memory;
-        UpdateTrayMemoryIcon(memory);
-        UpdateMemoryMetricsIfDue(memory);
-    }
+    private void RefreshMemoryMetrics() => _runtime.SampleMemory();
 
-    private void UpdateMemoryMetricsIfDue(MemorySnapshot memory, bool force = false)
+    private void UpdateMemoryMetricsIfDue(EngineCoreSnapshot snapshot, bool force = false)
     {
         var now = DateTimeOffset.UtcNow;
         if (!force && _lastMemoryMetricsAt.HasValue && now - _lastMemoryMetricsAt.Value < TimeSpan.FromSeconds(2.5)) return;
         _lastMemoryMetricsAt = now;
-        UpdateMetrics(memory);
+        UpdateMetrics(snapshot);
         UpdateSelfOverhead();
     }
 
@@ -10255,11 +10235,9 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
 
     private void UpdateTrayMemoryIcon(MemorySnapshot? memory = null)
     {
-        var percent = memory.HasValue
-            ? (int?)memory.Value.LoadPercent
-            : _currentMemory.TotalPhysicalBytes > 0
-                ? (int?)_currentMemory.LoadPercent
-                : null;
+        var snapshot = _engineClient?.LatestSnapshot;
+        var percent = memory.HasValue ? (int?)memory.Value.LoadPercent
+            : snapshot is { TotalPhysicalBytes: > 0 } ? (int?)snapshot.LoadPercent : null;
         var tooltip = _settings.ShowMemoryUsageInTrayIcon && percent.HasValue
             ? TF("TrayMemoryUsageFormat", percent.Value)
             : "MuseRAM";
@@ -10509,6 +10487,8 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         ShutdownMemoryCaps();
         _runtime.SaveShutdownState();
         _exitRequested = true;
+        _engineClient?.Dispose();
+        _protocolServer?.Dispose();
         _runtime.StopMonitoring();
         _memoryTimer.Stop();
         _actionCountdownTimer.Stop();

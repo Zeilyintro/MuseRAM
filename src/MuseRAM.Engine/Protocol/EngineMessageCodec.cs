@@ -1,0 +1,92 @@
+using System.Buffers.Binary;
+using System.Text.Json;
+
+namespace MuseRAM.Engine.Protocol;
+
+public enum EngineDecodeStatus { Success, NeedMoreData, InvalidLength, InvalidMessage, ProtocolMismatch, EndOfStream }
+public sealed record EngineDecodeResult(EngineDecodeStatus Status, EngineMessage? Message = null);
+
+public static class EngineMessageCodec
+{
+    public const int MaximumPayloadBytes = 1024 * 1024;
+
+    public static byte[] Encode(EngineMessage message)
+    {
+        var payload = JsonSerializer.SerializeToUtf8Bytes(message, EngineJsonContext.Default.EngineMessage);
+        if (payload.Length > MaximumPayloadBytes) throw new ArgumentException("Engine message is too large.", nameof(message));
+        var frame = new byte[4 + payload.Length];
+        BinaryPrimitives.WriteInt32LittleEndian(frame, payload.Length);
+        payload.CopyTo(frame, 4);
+        return frame;
+    }
+
+    public static EngineDecodeResult Decode(ReadOnlySpan<byte> frame, out int consumed)
+    {
+        consumed = 0;
+        if (frame.Length < 4) return new(EngineDecodeStatus.NeedMoreData);
+        var length = BinaryPrimitives.ReadInt32LittleEndian(frame);
+        if (length <= 0 || length > MaximumPayloadBytes) return new(EngineDecodeStatus.InvalidLength);
+        if (frame.Length - 4 < length) return new(EngineDecodeStatus.NeedMoreData);
+        consumed = length + 4;
+        try
+        {
+            using var document = JsonDocument.Parse(frame.Slice(4, length).ToArray());
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty(nameof(EngineMessage.ProtocolVersion), out var versionElement) ||
+                versionElement.ValueKind != JsonValueKind.Number || !versionElement.TryGetInt32(out var version)) return new(EngineDecodeStatus.InvalidMessage);
+            if (version != EngineMessage.CurrentProtocolVersion)
+                return new(EngineDecodeStatus.ProtocolMismatch);
+            var message = JsonSerializer.Deserialize(frame.Slice(4, length), EngineJsonContext.Default.EngineMessage);
+            if (message is null) return new(EngineDecodeStatus.InvalidMessage);
+            var payloads = (message.Hello is null ? 0 : 1) + (message.Snapshot is null ? 0 : 1) +
+                (message.Event is null ? 0 : 1) + (message.Request is null ? 0 : 1) + (message.Response is null ? 0 : 1);
+            var valid = payloads == 1 && message.Kind switch
+            {
+                EngineMessageKind.Hello => message.Hello is not null && Enum.IsDefined(message.Hello.Status),
+                EngineMessageKind.Snapshot => message.Snapshot is { } snapshot && snapshot.Revision == message.Revision && snapshot.Settings is not null && Enum.IsDefined(snapshot.Reason),
+                EngineMessageKind.Event => message.Event is not null && Enum.IsDefined(message.Event.Code),
+                EngineMessageKind.Request => message.Request is not null && message.RequestId.HasValue && Enum.IsDefined(message.Request.Command),
+                EngineMessageKind.Response => message.Response is not null && message.RequestId.HasValue &&
+                    Enum.IsDefined(message.Response.Status) && (message.Response.Snapshot is not { } queried ||
+                    queried.Revision == message.Revision && queried.Settings is not null && Enum.IsDefined(queried.Reason)),
+                _ => false
+            };
+            return new(valid ? EngineDecodeStatus.Success : EngineDecodeStatus.InvalidMessage, message);
+        }
+        catch (JsonException) { return new(EngineDecodeStatus.InvalidMessage); }
+    }
+
+    public static async ValueTask WriteAsync(Stream stream, EngineMessage message, CancellationToken cancellationToken = default) =>
+        await stream.WriteAsync(Encode(message), cancellationToken);
+
+    public static async ValueTask<EngineDecodeResult> ReadAsync(Stream stream, CancellationToken cancellationToken = default)
+    {
+        var prefix = new byte[4];
+        var read = await FillAsync(stream, prefix, cancellationToken);
+        if (read == 0) return new(EngineDecodeStatus.EndOfStream);
+        if (read != 4) return new(EngineDecodeStatus.NeedMoreData);
+        var length = BinaryPrimitives.ReadInt32LittleEndian(prefix);
+        if (length <= 0 || length > MaximumPayloadBytes) return new(EngineDecodeStatus.InvalidLength);
+        var frame = new byte[length + 4];
+        prefix.CopyTo(frame, 0);
+        if (await FillAsync(stream, frame.AsMemory(4), cancellationToken) != length)
+            return new(EngineDecodeStatus.NeedMoreData);
+        return Decode(frame, out _);
+    }
+
+    private static async ValueTask<int> FillAsync(Stream stream, Memory<byte> bytes, CancellationToken cancellationToken)
+    {
+        var total = 0;
+        while (total < bytes.Length)
+        {
+            var count = await stream.ReadAsync(bytes[total..], cancellationToken);
+            if (count == 0) break;
+            total += count;
+        }
+        return total;
+    }
+
+    internal static LocalSettings CopySettings(LocalSettings settings) => JsonSerializer.Deserialize(
+        JsonSerializer.SerializeToUtf8Bytes(settings, EngineJsonContext.Default.LocalSettings),
+        EngineJsonContext.Default.LocalSettings)!;
+}
