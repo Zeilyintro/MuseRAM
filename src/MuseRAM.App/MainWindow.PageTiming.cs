@@ -16,9 +16,14 @@ public partial class MainWindow
 
     private void InitializePageTiming()
     {
+        AddHandler(System.Windows.UIElement.PreviewMouseWheelEvent,
+            new System.Windows.Input.MouseWheelEventHandler((_, _) =>
+                Dispatcher.BeginInvoke(() => UpdateProcessSubscription(recordTransitions: false), System.Windows.Threading.DispatcherPriority.Input)),
+            handledEventsToo: true);
         SmoothScroll.GlideFinished = line => _diagnosticLog.Info(line);
         SmoothScroll.GlideEnded += () =>
         {
+            UpdateProcessSubscription(recordTransitions: _sampleRefreshDeferred);
             if (!_sampleRefreshDeferred) return;
             _sampleRefreshDeferred = false;
             // After the glide's last frame, not inside it.

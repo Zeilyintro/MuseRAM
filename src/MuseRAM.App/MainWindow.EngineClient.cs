@@ -18,7 +18,9 @@ public partial class MainWindow
         _engineClient = new EngineClient(channel, context);
         _engineClient.SnapshotReceived += ApplyCoreSnapshot;
         _engineClient.EventReceived += ApplyEngineEvent;
+        _engineClient.ProcessSnapshotReceived += ApplyProcessSnapshot;
         _engineClient.Connect();
+        UpdateProcessSubscription();
     }
 
     private void ApplyCoreSnapshot(EngineCoreSnapshot snapshot)
@@ -46,11 +48,6 @@ public partial class MainWindow
                 UpdateTrayMemoryIcon(memory);
             if (snapshot.Reason == EngineSnapshotReason.Optimization) UpdateMetrics(snapshot);
             else UpdateMemoryMetricsIfDue(snapshot, force: snapshot.Reason == EngineSnapshotReason.Connected);
-        }
-        if (snapshot.Reason == EngineSnapshotReason.Observation)
-        {
-            if (SmoothScroll.IsGliding) _sampleRefreshDeferred = true;
-            else UpdateVisibleProcessCollections();
         }
     }
 

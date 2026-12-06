@@ -62,7 +62,7 @@ public partial class MainWindow
             return;
         }
         if (!requested) Report(_memoryCaps.LiftAll(MemoryCapLiftReason.Disabled));
-        UpdatePreviewRows();
+        RequestProcessRefresh();
     }
 
     private void ShutdownMemoryCaps()
@@ -74,7 +74,8 @@ public partial class MainWindow
         }
     }
 
-    private long? MemoryCapBytes(IReadOnlySet<string> componentKeys) => _engine.MemoryCapBytes(componentKeys);
+    private long? MemoryCapBytes(IReadOnlySet<string> componentKeys) => _processSnapshot.Caps
+        .Where(pair => componentKeys.Contains(pair.Key)).Select(pair => (long?)pair.Value).FirstOrDefault();
 
     private void Report(IReadOnlyList<MemoryCapAction> actions) => _engine.ReportMemoryCapActions(actions);
 

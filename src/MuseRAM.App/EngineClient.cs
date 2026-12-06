@@ -13,6 +13,8 @@ public sealed class EngineClient : IDisposable
     private long _nextRequestId;
     private bool _closed;
     public EngineCoreSnapshot? LatestSnapshot { get; private set; }
+    public EngineProcessSnapshot? LatestProcessSnapshot { get; private set; }
+    public event Action<EngineProcessSnapshot>? ProcessSnapshotReceived;
     public EngineResponseStatus ConnectionStatus { get; private set; } = EngineResponseStatus.ChannelClosed;
     public event Action<EngineCoreSnapshot>? SnapshotReceived;
     public event Action<EngineEvent>? EventReceived;
@@ -41,13 +43,27 @@ public sealed class EngineClient : IDisposable
             if (hello.Status != EngineResponseStatus.Success) FailPending(hello.Status);
         }
         if (message.Event is { } notification) EventReceived?.Invoke(notification);
+        if (message.ProcessSnapshot is { } processes) AcceptProcessSnapshot(processes);
         if (message.Snapshot is { } snapshot) AcceptSnapshot(snapshot);
         if (message.Response is { } response && message.RequestId is { } id && _pending.Remove(id, out var pending))
         {
+            if (response.ProcessSnapshot is { } queriedProcesses) AcceptProcessSnapshot(queriedProcesses);
             if (response.Snapshot is { } queried) AcceptSnapshot(queried);
             pending.TrySetResult(response);
         }
     }
+
+    private void AcceptProcessSnapshot(EngineProcessSnapshot snapshot)
+    {
+        if (LatestProcessSnapshot is not null && snapshot.Revision <= LatestProcessSnapshot.Revision) return;
+        LatestProcessSnapshot = snapshot;
+        ProcessSnapshotReceived?.Invoke(snapshot);
+    }
+
+    public Task<EngineResponse> SetProcessSubscriptionAsync(ProcessSubscription subscription, bool recordTransitions = true) =>
+        SendAsync(new(EngineRequestKind.SetProcessSubscription, ProcessSubscription: subscription, RecordPreviewTransitions: recordTransitions), TimeSpan.FromSeconds(5));
+    public Task<EngineResponse> RefreshPreviewAsync() =>
+        SendAsync(new(EngineRequestKind.RefreshPreview), TimeSpan.FromSeconds(5));
 
     private void AcceptSnapshot(EngineCoreSnapshot snapshot)
     {

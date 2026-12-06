@@ -160,6 +160,8 @@ public sealed partial class EngineHost
             longTermRetrySettings.MinimumFamilyWorkingSetBytes,
             longTermRetryGrowthSettings,
             DateTimeOffset.Now);
+        ObservationRevision++;
+        ProcessObservedAt = DateTimeOffset.Now;
         hooks.AfterLongTermRetryPermissionsUpdated(_currentMemory);
         return new EngineObservationOutcome(true, applicationRules);
     }

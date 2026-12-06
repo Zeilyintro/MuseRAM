@@ -28,7 +28,7 @@ public partial class MainWindow
     private void UpdateFreezeMenuItems(ProcessRow? row)
     {
         var family = row is null ? null : ResolveCurrentTargetFamily(row) ?? row.Family;
-        var frozen = family is not null && _freezes.FindFrozen(family) is not null;
+        var frozen = family is not null && DisplayState(family).Frozen is not null;
         FreezeSelectedApplicationMenuItem.Tag = row;
         ThawSelectedApplicationMenuItem.Tag = row;
         FreezeSelectedApplicationMenuItem.Visibility =
@@ -71,13 +71,13 @@ public partial class MainWindow
             $"working set before {frozen.WorkingSetBeforeBytes / 1048576d:0} MB.");
         _state.Status = TF("FreezeDoneFormat", name, DisplayFormat.Bytes(frozen.WorkingSetBeforeBytes));
         UpdateProcessRows();
-        UpdatePreviewRows();
+        RequestProcessRefresh();
     }
 
     private void ThawSelectedApplication_OnClick(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not ProcessRow row) return;
-        var family = ResolveCurrentTargetFamily(row) ?? row.Family;
+        var family = _engine.ResolveCurrentTargetFamily(row.Family.Key, row.Path) ?? row.Family;
         if (_freezes.FindFrozen(family) is not { } application) return;
         ReportThaw(new[] { _freezes.Thaw(application, ThawReason.User) }.OfType<ThawResult>().ToArray(), announce: true);
     }
@@ -92,7 +92,7 @@ public partial class MainWindow
     private void ShutdownFreeze() => _engine.ShutdownFreeze();
 
     private string FrozenStatusHelp(ProcessFamilySnapshot family) =>
-        _freezes.FindFrozen(family) is { } application
+        DisplayState(family).Frozen is { } application
             ? TF("ProcessStatusFrozenHelp",
                 application.FrozenAt.ToLocalTime().ToString("HH:mm"),
                 DisplayFormat.Bytes(application.WorkingSetBeforeBytes))
@@ -104,7 +104,7 @@ public partial class MainWindow
         out bool isProtected,
         out IReadOnlySet<int> audio)
     {
-        family = ResolveCurrentTargetFamily(row)!;
+        family = _engine.ResolveCurrentTargetFamily(row.Family.Key, row.Path)!;
         isProtected = false;
         audio = new HashSet<int>();
         if (family is null)
@@ -112,8 +112,8 @@ public partial class MainWindow
             _state.Status = TF("FreezeRefusedFormat", row.Name, T("FreezeRefusalIdentity"));
             return false;
         }
-        var protection = CurrentProtectionRules();
-        var context = protection.CreateContext(_families.SelectMany(item => item.Processes).ToArray());
+        var protection = _engine.CurrentProtectionRules();
+        var context = protection.CreateContext(_engine.Families.SelectMany(item => item.Processes).ToArray());
         var unprotected = protection.FilterUnprotectedProcesses(family, context);
         isProtected = unprotected is null || unprotected.Processes.Count < family.Processes.Count;
         var active = AudioSessionProbe.ActiveProcessIds();

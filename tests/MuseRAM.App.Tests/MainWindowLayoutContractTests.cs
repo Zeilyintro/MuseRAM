@@ -620,7 +620,7 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("new EngineRuntime(_engine, new DispatcherSynchronizationContext(Dispatcher, DispatcherPriority.Background), this, yieldForRender:", code);
         // The visible-collection refresh now runs in the engine's last observation hook, which
         // RefreshSnapshotAsync awaits before the unattended busy guard.
-        var observationHook = MethodBody(code, "private void ApplyCoreSnapshot", "private static MemorySnapshot SnapshotMemory");
+        var observationHook = MethodBody(code, "private void ApplyProcessSnapshot", "private EngineRowDisplay DisplayState");
         Assert.Contains("UpdateVisibleProcessCollections();", observationHook);
         var observe = MethodBody(code, "public async Task<EngineObservationOutcome> ObserveAsync", "internal void PruneLastTrimHistory");
         Assert.EndsWith("hooks.AfterLongTermRetryPermissionsUpdated(_currentMemory);\n        return new EngineObservationOutcome(true, applicationRules);", observe[..(observe.LastIndexOf(';') + 1)]);
@@ -1053,7 +1053,8 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("StableAnchorAdaptiveButton.IsChecked != true", handler);
         Assert.Contains("ResetStableAnchorLearning(row.ScopeKey)", handler);
         Assert.Contains("SaveBenefitLearning()", handler);
-        Assert.Contains("UpdatePreviewRows()", handler);
+        // Preview is computed by the engine now; the window requests a fresh process snapshot instead of planning locally.
+        Assert.True(handler.IndexOf("RequestProcessRefresh()", StringComparison.Ordinal) > handler.IndexOf("SaveBenefitLearning()", StringComparison.Ordinal));
         Assert.DoesNotContain("RemoveLearningForFamily", handler);
         Assert.DoesNotContain("ClearLearning()", handler);
     }
@@ -1250,7 +1251,8 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("Select(ProtectionSuggestionPolicy.SuggestionId)", handler);
         Assert.Contains("SaveBenefitLearning()", handler);
         Assert.Contains("UpdateBenefitLearningStatus()", handler);
-        Assert.Contains("UpdatePreviewRows()", handler);
+        // Preview is computed by the engine now; the window requests a fresh process snapshot instead of planning locally.
+        Assert.True(handler.IndexOf("RequestProcessRefresh()", StringComparison.Ordinal) > handler.IndexOf("RemoveLearningForFamily", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1934,7 +1936,9 @@ public sealed class MainWindowLayoutContractTests
 
         Assert.Contains("Binding=\"{Binding AutoOptimizationStatus}\"", layout);
         Assert.Contains("FormatBackoffStatus(candidate.Family, now)", code);
-        Assert.Contains("ApplicationComponentIdentity.GroupProcesses(family).Keys.ToArray()", code);
+        // The component-scoped backoff lookup runs in the engine's row display; the window formats the result.
+        Assert.Contains("ApplicationComponentIdentity.GroupProcesses(activityFamily).Keys.ToArray()", code);
+        Assert.Contains("DisplayState(family, candidate: true).Backoff switch", code);
         Assert.Contains("_applicationBackoffTracker.GetBackoffStatus(", code);
         Assert.Contains("BlockedComponentKeys(now)", code);
         Assert.Contains("PendingObservationComponentKeys(now)", code);
@@ -2727,24 +2731,26 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("ProcessRetentionPresentation.Resolve(", method);
         Assert.Contains("FormatRetentionIndicator", method);
         Assert.DoesNotContain("DateTimeOffset.Now", method);
-        Assert.Contains("ResolvePendingObservationKinds(componentKeys, now)", method);
-        Assert.Contains("PendingApplicationRuleObservationComponentKeys(now)", code);
-        Assert.Contains("ruleObservationPending: pendingObservations.ApplicationRule", method);
+        var rowDisplay = MethodBody(code, "private EngineRowDisplay BuildRowDisplay(", "LearningSampleCount = ");
+        Assert.Contains("var benefit = componentKeys.Any(k => pending.Contains(k) && !rule.Contains(k));", rowDisplay);
+        Assert.Contains("PendingApplicationRuleObservationComponentKeys(now)", rowDisplay);
+        Assert.Contains("ruleObservationPending: display.PendingApplicationRule", method);
         Assert.Contains("evaluation.ExclusionReasons", method);
         Assert.Contains("isEligible: evaluation.IsEligible", method);
         Assert.Contains("hasProcessableTargets: evaluation.TargetProcessCount > 0", method);
-        Assert.Contains("stableComponentKeys = activeStableRecord", method);
-        Assert.Contains("!pendingBenefitObservation && stableComponentKeys.Any(", method);
-        Assert.Contains("family.Key,", method);
-        Assert.Contains("stableComponentKeys,", method);
-        Assert.Contains("StableStateSuppressionPolicy.CurrentNaturalStableLaunchSignature(", method);
+        Assert.Contains("var stableKeys = activeRecord is { ComponentKeys.Count: > 0 } ? activeRecord.ComponentKeys.ToArray() : componentKeys;", rowDisplay);
+        Assert.Contains("!benefit && stableKeys.Any(", rowDisplay);
+        Assert.Contains("StableStateSuppressionPolicy.CurrentNaturalStableLaunchSignature(pause ? family : activityFamily, stableKeys)", rowDisplay);
+        Assert.Contains("var stableComponentKeys = display.StableComponentKeys;", method);
         Assert.Contains("family, stableComponentKeys, statuses", method);
-        Assert.Contains("NaturalStableGrowthReviewComponentKeys", method);
-        Assert.Contains("NaturalStableProvisionalValidationComponentKeys", method);
-        Assert.Contains("NaturalStableReviewComponentKeys", method);
-        Assert.Contains("NaturalStableObservationComponentKeys", method);
-        Assert.Contains("StableStateSuppressionPolicy.ActiveStableRecord(", method);
-        Assert.Contains("StableStateSuppressionPolicy.TryGetSuppressionLimit(", method);
+        Assert.Contains("NaturalStableGrowthReviewComponentKeys", rowDisplay);
+        Assert.Contains("NaturalStableProvisionalValidationComponentKeys", rowDisplay);
+        Assert.Contains("NaturalStableReviewComponentKeys", rowDisplay);
+        Assert.Contains("NaturalStableObservationComponentKeys", rowDisplay);
+        Assert.Contains("StableStateSuppressionPolicy.ActiveStableRecord(", rowDisplay);
+        Assert.Contains("StableStateSuppressionPolicy.TryGetSuppressionLimit(", code);
+        // The pause display uses the original family's stable record with the automatic settings, as before.
+        Assert.Contains("BuildRowDisplay(family, pauseFamily, unprotected, _settings.ResolveOptimizationSettings(manual: false), protection, now, pause: true)", code);
         Assert.Contains("hasLongTermStableReference: hasLongTermStableReference", method);
         Assert.Contains("RetentionIconFor(indicator)", method);
 
@@ -3043,7 +3049,7 @@ public sealed class MainWindowLayoutContractTests
     {
         var document = LoadDocument();
         var code = CodeText();
-        var loadSettings = MethodBody(code, "private void LoadSettingsIntoControls", "private Task<bool> RefreshSnapshotAsync");
+        var loadSettings = MethodBody(code, "private void LoadSettingsIntoControls", "private async Task<bool> RefreshSnapshotAsync");
         var stableTab = MethodBody(code, "private void CustomStableSuppressionTab_OnClick", "private void ShowCustomConfigurationSection");
         var editable = MethodBody(code, "private void SetStableSuppressionEditorEditable", "private void CopyStableSuppressionProfile_OnClick");
 
@@ -3333,7 +3339,8 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
 
         Assert.Contains("internal ProtectionRules CurrentProtectionRules() => _settings.CreateProtectionRules();", code);
-        Assert.Contains("private ProtectionRules CurrentProtectionRules() => _engine.CurrentProtectionRules();", code);
+        // The window builds protection rules from its decoded settings copy; it never writes legacy fields.
+        Assert.Contains("private ProtectionRules CurrentProtectionRules() => (_processSnapshot.Settings ?? _engineClient?.LatestSnapshot?.Settings ?? new LocalSettings()).CreateProtectionRules();", code);
         Assert.Contains("ApplicationProtectionSettings.ProtectSelectedExecutables", code);
         Assert.Contains("ApplicationProtectionSettings.ProtectEntireFamily", code);
         Assert.Contains("ApplicationProtectionSettings.Remove", code);
@@ -3358,7 +3365,8 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("ApplicationProtectionSettings.ProtectEntireFamily", handler);
         Assert.Contains("RefreshProtectedList();", handler);
         Assert.Contains("UpdateProcessRows();", handler);
-        Assert.Contains("UpdatePreviewRows();", handler);
+        // Preview is computed by the engine now; the window requests a fresh process snapshot instead of planning locally.
+        Assert.Contains("RequestProcessRefresh();", handler);
     }
 
     [Fact]
@@ -3368,7 +3376,7 @@ public sealed class MainWindowLayoutContractTests
 
         var profileHandler = MethodBody(code, "private void ProfileBox_OnSelectionChanged", "private bool ShowUltimateRiskDialog");
         var profileCommit = profileHandler.IndexOf("TryUpdateSettings", StringComparison.Ordinal);
-        var previewUpdate = profileHandler.IndexOf("UpdatePreviewRows();", StringComparison.Ordinal);
+        var previewUpdate = profileHandler.IndexOf("RequestProcessRefresh();", StringComparison.Ordinal);
         var profileHistory = profileHandler.IndexOf("AddHistory", StringComparison.Ordinal);
         Assert.True(profileCommit >= 0);
         Assert.True(previewUpdate > profileCommit);

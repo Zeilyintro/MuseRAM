@@ -39,11 +39,12 @@ public static class EngineMessageCodec
             var message = JsonSerializer.Deserialize(frame.Slice(4, length), EngineJsonContext.Default.EngineMessage);
             if (message is null) return new(EngineDecodeStatus.InvalidMessage);
             var payloads = (message.Hello is null ? 0 : 1) + (message.Snapshot is null ? 0 : 1) +
-                (message.Event is null ? 0 : 1) + (message.Request is null ? 0 : 1) + (message.Response is null ? 0 : 1);
+                (message.ProcessSnapshot is null ? 0 : 1) + (message.Event is null ? 0 : 1) + (message.Request is null ? 0 : 1) + (message.Response is null ? 0 : 1);
             var valid = payloads == 1 && message.Kind switch
             {
                 EngineMessageKind.Hello => message.Hello is not null && Enum.IsDefined(message.Hello.Status),
                 EngineMessageKind.Snapshot => message.Snapshot is { } snapshot && snapshot.Revision == message.Revision && snapshot.Settings is not null && Enum.IsDefined(snapshot.Reason),
+                EngineMessageKind.ProcessSnapshot => message.ProcessSnapshot is { } processes && processes.Revision == message.Revision && processes.Families is not null,
                 EngineMessageKind.Event => message.Event is { } notification && Enum.IsDefined(notification.Code) &&
                     (notification.RunResult is null || Enum.IsDefined(notification.RunResult.Value)) &&
                     ValidPlan(notification.Plan) && (notification.Arguments is null || notification.Arguments.All(arg =>
@@ -52,6 +53,8 @@ public static class EngineMessageCodec
                     (message.Request.Optimize?.Target is not { } target || !string.IsNullOrWhiteSpace(target.FamilyKey)),
                 EngineMessageKind.Response => message.Response is not null && message.RequestId.HasValue &&
                     Enum.IsDefined(message.Response.Status) &&
+                    (message.Response.ProcessSnapshot is not { } queriedProcesses ||
+                        queriedProcesses.Revision == message.Revision && queriedProcesses.Families is not null) &&
                     (message.Response.Run is not { } run || Enum.IsDefined(run.Code) && ValidPlan(run.Plan)) && (message.Response.Snapshot is not { } queried ||
                     queried.Revision == message.Revision && queried.Settings is not null && Enum.IsDefined(queried.Reason)),
                 _ => false

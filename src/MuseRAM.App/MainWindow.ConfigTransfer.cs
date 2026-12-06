@@ -252,7 +252,7 @@ public partial class MainWindow
             UpdateLongIdleOptimizationStatus(DateTimeOffset.UtcNow);
             UpdateActionCountdowns();
             UpdateProcessRows();
-            UpdatePreviewRows();
+            RequestProcessRefresh();
         }
         catch (Exception exception)
         {

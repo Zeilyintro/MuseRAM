@@ -2,8 +2,8 @@ using System.Reflection;
 
 namespace MuseRAM.Engine.Protocol;
 
-public enum EngineMessageKind { Hello, Snapshot, Event, Request, Response }
-public enum EngineRequestKind { GetCoreSnapshot, Optimize, GlobalReclaim }
+public enum EngineMessageKind { Hello, Snapshot, Event, Request, Response, ProcessSnapshot }
+public enum EngineRequestKind { GetCoreSnapshot, Optimize, GlobalReclaim, SetProcessSubscription, RefreshPreview }
 public enum EngineResponseStatus { Success, Timeout, ChannelClosed, ProtocolMismatch, InvalidMessage }
 public enum EngineSnapshotReason { Connected, Observation, MemorySample, Optimization, OptimizationCompleted, StateChanged }
 public enum EngineEventKind { ConnectionClosing, RunStarted, RunCompleted, Status, Plan, ResultFallback, Metric, Result, ApplicationReboundSummary, HistoryAdded }
@@ -20,6 +20,7 @@ public sealed class EngineMessage
     public long Revision { get; init; }
     public EngineHello? Hello { get; init; }
     public EngineCoreSnapshot? Snapshot { get; init; }
+    public EngineProcessSnapshot? ProcessSnapshot { get; init; }
     public EngineEvent? Event { get; init; }
     public EngineRequest? Request { get; init; }
     public EngineResponse? Response { get; init; }
@@ -30,8 +31,8 @@ public sealed record EngineEvent(EngineEventKind Code, string? Detail = null,
     EngineTextArgument[]? Arguments = null, EnginePlanSummary? Plan = null,
     long? Bytes = null, EngineOptimizationResult? Result = null,
     string? RunId = null, EngineRunResultCode? RunResult = null);
-public sealed record EngineRequest(EngineRequestKind Command, OptimizeCommand? Optimize = null);
-public sealed record EngineResponse(EngineResponseStatus Status, EngineCoreSnapshot? Snapshot = null, EngineRunResult? Run = null);
+public sealed record EngineRequest(EngineRequestKind Command, OptimizeCommand? Optimize = null, ProcessSubscription? ProcessSubscription = null, bool RecordPreviewTransitions = true);
+public sealed record EngineResponse(EngineResponseStatus Status, EngineCoreSnapshot? Snapshot = null, EngineRunResult? Run = null, EngineProcessSnapshot? ProcessSnapshot = null);
 public sealed record EngineOptimizationResult(long WorkingSetReductionBytes, long NetAvailableBytes);
 
 public sealed class EngineCoreSnapshot

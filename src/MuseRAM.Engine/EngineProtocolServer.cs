@@ -10,6 +10,10 @@ public sealed class EngineProtocolServer : IDisposable
     private readonly LoopbackEngineChannel _channel;
     private bool _subscribed;
     private long _revision;
+    private long _processRevision;
+    private ProcessSubscription _processSubscription = new();
+    public long ProcessSnapshotsBuilt { get; private set; }
+    public long ProcessSnapshotsEncoded { get; private set; }
     public long SnapshotsBuilt { get; private set; }
 
     public EngineProtocolServer(EngineHost engine, EngineRuntime runtime, LoopbackEngineChannel channel)
@@ -55,6 +59,15 @@ public sealed class EngineProtocolServer : IDisposable
                 _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
                     Response = new(EngineResponseStatus.Success, Run: result) });
             }
+            else if (message.Request?.Command == EngineRequestKind.SetProcessSubscription)
+            {
+                _processSubscription = message.Request.ProcessSubscription ?? new();
+                ReplyProcesses(message.RequestId, recordTransitions: message.Request.RecordPreviewTransitions);
+            }
+            else if (message.Request?.Command == EngineRequestKind.RefreshPreview)
+            {
+                ReplyProcesses(message.RequestId, recordTransitions: message.Request.RecordPreviewTransitions);
+            }
             else
             {
                 var snapshot = BuildSnapshot(EngineSnapshotReason.StateChanged);
@@ -72,13 +85,38 @@ public sealed class EngineProtocolServer : IDisposable
         _channel.SendToClient(new() { Kind = EngineMessageKind.Event, Event = create() });
     }
 
-    private void OnClosed() => _subscribed = false;
+    private void OnClosed()
+    {
+        _subscribed = false;
+        _processSubscription = new();
+    }
+
+    private EngineProcessSnapshot? BuildProcesses(bool recordTransitions)
+    {
+        if (!_subscribed || _channel.IsClosed || !_processSubscription.Processes && !_processSubscription.Preview) return null;
+        ProcessSnapshotsBuilt++;
+        return _engine.BuildProcessSnapshot(++_processRevision, _processSubscription, recordTransitions);
+    }
+
+    private void ReplyProcesses(long? requestId, bool recordTransitions)
+    {
+        var snapshot = BuildProcesses(recordTransitions);
+        if (snapshot is not null) ProcessSnapshotsEncoded++;
+        _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = requestId,
+            Revision = snapshot?.Revision ?? 0,
+            Response = new(EngineResponseStatus.Success, ProcessSnapshot: snapshot) });
+    }
 
     private void Publish(EngineSnapshotReason reason)
     {
         if (!_subscribed || _channel.IsClosed) return;
         var snapshot = BuildSnapshot(reason);
         _channel.SendToClient(new() { Kind = EngineMessageKind.Snapshot, Revision = snapshot.Revision, Snapshot = snapshot });
+        if (reason == EngineSnapshotReason.Observation && BuildProcesses(recordTransitions: true) is { } processes)
+        {
+            ProcessSnapshotsEncoded++;
+            _channel.SendToClient(new() { Kind = EngineMessageKind.ProcessSnapshot, Revision = processes.Revision, ProcessSnapshot = processes });
+        }
     }
 
     private EngineCoreSnapshot BuildSnapshot(EngineSnapshotReason reason)

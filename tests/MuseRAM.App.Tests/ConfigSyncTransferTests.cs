@@ -230,7 +230,8 @@ public sealed class ConfigSyncTransferTests
         Assert.Contains("_lastLongIdleEvaluationAt = null", source);
         Assert.Contains("_memoryCaps.LiftAll(MemoryCapLiftReason.Disabled)", source);
         Assert.Contains("UpdateProcessRows();", source);
-        Assert.Contains("UpdatePreviewRows();", source);
+        // Preview is computed by the engine now; the window requests a fresh process snapshot instead of planning locally.
+        Assert.Contains("RequestProcessRefresh();", source);
         Assert.Contains("if (SyncStateStore.Save(ConfigSyncDirectory, state)) return true;", source);
         Assert.Contains("_diagnosticLog.Warning(", source);
         Assert.DoesNotContain("plan.Changes.Count - plan.SkippedItems.Count", source);

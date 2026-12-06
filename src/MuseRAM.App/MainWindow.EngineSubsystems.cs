@@ -19,7 +19,7 @@ public partial class MainWindow : IEngineSubsystemHooks
         if (!_exitRequested)
         {
             UpdateProcessRows();
-            UpdatePreviewRows();
+            RequestProcessRefresh();
         }
     }
 
