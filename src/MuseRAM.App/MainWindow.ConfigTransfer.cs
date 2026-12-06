@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using MuseRAM.App.ConfigSync;
+using MuseRAM.Engine.ConfigSync;
 using MuseRAM.Core;
 using Button = System.Windows.Controls.Button;
 

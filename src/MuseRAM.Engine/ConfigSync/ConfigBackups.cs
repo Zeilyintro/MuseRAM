@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.IO;
 
-namespace MuseRAM.App.ConfigSync;
+namespace MuseRAM.Engine.ConfigSync;
 
 public sealed record ConfigBackupInfo(string Path, DateTimeOffset CreatedAtUtc, string Reason);
 

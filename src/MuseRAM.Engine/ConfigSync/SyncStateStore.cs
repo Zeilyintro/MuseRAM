@@ -1,7 +1,7 @@
 using System.IO;
 using System.Text.Json;
 
-namespace MuseRAM.App.ConfigSync;
+namespace MuseRAM.Engine.ConfigSync;
 
 public static class SyncStateStore
 {

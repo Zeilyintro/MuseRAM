@@ -1,5 +1,3 @@
-using System.IO;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -18,7 +16,7 @@ public partial class MainWindow
 {
     private readonly ProcessFreezeController _freezes = new(new WindowsProcessSuspender());
 
-    private static string FrozenProcessesFile => Path.Combine(AppDataPaths.RootDirectory, "frozen-processes.json");
+    private readonly FrozenProcessStore _frozenProcessStore = new();
 
     private void InitializeFreeze()
     {
@@ -185,12 +183,7 @@ public partial class MainWindow
                 .Concat(pending ?? Array.Empty<FrozenProcessIdentity>())
                 .Distinct()
                 .ToArray();
-            if (identities.Length == 0)
-            {
-                if (File.Exists(FrozenProcessesFile)) File.Delete(FrozenProcessesFile);
-                return;
-            }
-            File.WriteAllText(FrozenProcessesFile, JsonSerializer.Serialize(identities));
+            _frozenProcessStore.Save(identities);
         }
         catch (Exception exception)
         {
@@ -203,9 +196,8 @@ public partial class MainWindow
     {
         try
         {
-            if (!File.Exists(FrozenProcessesFile)) return;
-            var left = JsonSerializer.Deserialize<FrozenProcessIdentity[]>(File.ReadAllText(FrozenProcessesFile)) ??
-                       Array.Empty<FrozenProcessIdentity>();
+            if (!_frozenProcessStore.Exists) return;
+            var left = _frozenProcessStore.Load();
             var suspender = new WindowsProcessSuspender();
             foreach (var process in left)
             {
@@ -213,7 +205,7 @@ public partial class MainWindow
                 var resumed = suspender.TryResume(process.ProcessId, process.StartTimeFileTimeUtc);
                 _diagnosticLog.Info($"Frozen process left by the previous run: pid {process.ProcessId}, resumed={resumed}.");
             }
-            File.Delete(FrozenProcessesFile);
+            _frozenProcessStore.Delete();
         }
         catch (Exception exception)
         {

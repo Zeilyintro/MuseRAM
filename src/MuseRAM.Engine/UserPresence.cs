@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace MuseRAM.App;
+namespace MuseRAM.Engine;
 
 public enum AwayOptimizationEvaluation
 {

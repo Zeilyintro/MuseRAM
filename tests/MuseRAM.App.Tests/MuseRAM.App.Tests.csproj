@@ -13,6 +13,8 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.5.3" />
   </ItemGroup>
   <ItemGroup>
+    <Using Include="MuseRAM.Engine" />
+    <Using Include="MuseRAM.Engine.ConfigSync" />
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>

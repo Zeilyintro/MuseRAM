@@ -3,7 +3,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using MuseRAM.App.ConfigSync;
+using MuseRAM.Engine.ConfigSync;
 using MuseRAM.Core;
 
 namespace MuseRAM.App.Tests;
@@ -475,7 +475,8 @@ public sealed class ConfigSyncTests
     [Fact]
     public void SyncTypesHoldNoStaticStateAndExposeNoAsyncOrNetworkWork()
     {
-        var types = typeof(SyncDocument).Assembly.GetTypes().Where(type => type.Namespace == "MuseRAM.App.ConfigSync" && !type.Name.StartsWith('<'));
+        var types = typeof(SyncDocument).Assembly.GetTypes().Where(type => type.Namespace == "MuseRAM.Engine.ConfigSync" && !type.Name.StartsWith('<'));
+        Assert.NotEmpty(types);
         foreach (var type in types)
         {
             Assert.Empty(type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static).Where(field => !field.IsLiteral));

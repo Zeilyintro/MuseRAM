@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace MuseRAM.App.ConfigSync;
+namespace MuseRAM.Engine.ConfigSync;
 
 public sealed record ConfigRuntimeChangeFlags(
     bool ResetScheduledOptimizationAnchor,

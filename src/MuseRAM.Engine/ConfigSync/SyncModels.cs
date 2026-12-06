@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace MuseRAM.App.ConfigSync;
+namespace MuseRAM.Engine.ConfigSync;
 
 public sealed record SyncItem
 {

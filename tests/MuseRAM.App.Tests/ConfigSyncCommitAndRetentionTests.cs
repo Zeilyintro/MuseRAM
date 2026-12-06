@@ -1,4 +1,4 @@
-using MuseRAM.App.ConfigSync;
+using MuseRAM.Engine.ConfigSync;
 
 namespace MuseRAM.App.Tests;
 

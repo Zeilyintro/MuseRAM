@@ -5,7 +5,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 
-namespace MuseRAM.App;
+namespace MuseRAM.Engine;
 
 public enum UpdateCheckFrequency
 {
@@ -422,9 +422,4 @@ public static class UpdateCompletionService
 
     private static bool PathsEqual(string left, string right) =>
         string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), StringComparison.OrdinalIgnoreCase);
-}
-
-public static class AppVersion
-{
-    public static Version Current => Assembly.GetExecutingAssembly().GetName().Version ?? new Version(0, 1, 0);
 }

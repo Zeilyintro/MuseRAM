@@ -1,6 +1,4 @@
-using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using System.Windows;
 using MuseRAM.Core;
 
@@ -18,7 +16,7 @@ public partial class MainWindow
     private WinEventDelegate? _foregroundHookProc;
     private IntPtr _foregroundHook;
 
-    private static string MemoryCapsFile => Path.Combine(AppDataPaths.RootDirectory, "memory-caps.json");
+    private readonly MemoryCapStore _memoryCapStore = new();
 
     private void InitializeMemoryCaps()
     {
@@ -193,12 +191,7 @@ public partial class MainWindow
             var capped = _memoryCaps.CappedProcesses
                 .Select(item => new PersistedMemoryCap(item.ProcessId, item.StartTimeFileTimeUtc))
                 .ToArray();
-            if (capped.Length == 0)
-            {
-                if (File.Exists(MemoryCapsFile)) File.Delete(MemoryCapsFile);
-                return;
-            }
-            File.WriteAllText(MemoryCapsFile, JsonSerializer.Serialize(capped));
+            _memoryCapStore.Save(capped);
         }
         catch (Exception exception)
         {
@@ -211,9 +204,8 @@ public partial class MainWindow
     {
         try
         {
-            if (!File.Exists(MemoryCapsFile)) return;
-            var left = JsonSerializer.Deserialize<PersistedMemoryCap[]>(File.ReadAllText(MemoryCapsFile)) ??
-                       Array.Empty<PersistedMemoryCap>();
+            if (!_memoryCapStore.Exists) return;
+            var left = _memoryCapStore.Load();
             var limiter = new WindowsWorkingSetLimiter();
             foreach (var cap in left)
             {
@@ -221,15 +213,13 @@ public partial class MainWindow
                 var lifted = limiter.TryLift(cap.ProcessId, cap.StartTimeFileTimeUtc, MemoryCapSettings.Default.LiftHeadroomBytes);
                 _diagnosticLog.Info($"Memory cap left by the previous run: pid {cap.ProcessId}, lifted={lifted}.");
             }
-            File.Delete(MemoryCapsFile);
+            _memoryCapStore.Delete();
         }
         catch (Exception exception)
         {
             _diagnosticLog.Warning("Unable to lift background memory caps left by the previous run.", exception);
         }
     }
-
-    private sealed record PersistedMemoryCap(int ProcessId, long StartTimeFileTimeUtc);
 
     private delegate void WinEventDelegate(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId,
         uint threadId, uint time);

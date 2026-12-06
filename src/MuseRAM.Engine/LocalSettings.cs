@@ -5,7 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using MuseRAM.Core;
 
-namespace MuseRAM.App;
+namespace MuseRAM.Engine;
 
 public enum CloseButtonBehavior
 {

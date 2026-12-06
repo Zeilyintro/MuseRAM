@@ -1,11 +1,14 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <ProjectReference Include="..\MuseRAM.Engine\MuseRAM.Engine.csproj" />
     <ProjectReference Include="..\MuseRAM.Core\MuseRAM.Core.csproj" />
     <Resource Include="Assets\MuseRAM.ico" />
   </ItemGroup>
 
   <ItemGroup>
+    <Using Include="MuseRAM.Engine" />
+    <Using Include="MuseRAM.Engine.ConfigSync" />
     <!-- .NET 10 Windows Forms brings back legacy controls (MenuItem, ContextMenu, DataGrid, ToolBar)
          whose names clash with WPF under implicit usings; this app only uses the WPF ones. -->
     <Using Include="System.Windows.Controls.MenuItem" Alias="MenuItem" />

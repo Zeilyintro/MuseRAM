@@ -2,14 +2,6 @@ using System.IO;
 
 namespace MuseRAM.App;
 
-public enum BenefitLearningSort
-{
-    Recent,
-    WorkingSet,
-    Rebound,
-    Name
-}
-
 /// <summary>
 /// Display order, search and same-name disambiguation for the benefit learning list. Learning
 /// data is keyed by install folder, so an app whose folder carries its version (Codex, EA

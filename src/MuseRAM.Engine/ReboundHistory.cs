@@ -1,7 +1,7 @@
 using System.IO;
 using System.Text.Json;
 
-namespace MuseRAM.App;
+namespace MuseRAM.Engine;
 
 public enum OptimizationRunKind
 {

@@ -1,13 +1,5 @@
 namespace MuseRAM.App;
 
-/// <summary>Colour families the user can pick. Each family has a light and a dark variant.</summary>
-public enum ThemeFamily
-{
-    Mono,
-    Blue,
-    Orange
-}
-
 /// <summary>
 /// The colour tokens behind every DynamicResource brush. Styles only reference token names,
 /// so adding a family means adding one more pair of tables here.

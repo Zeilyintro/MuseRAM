@@ -1,6 +1,6 @@
 using System.IO;
 
-namespace MuseRAM.App.ConfigSync;
+namespace MuseRAM.Engine.ConfigSync;
 
 /// <summary>On-demand conversion through the application's settings store, using an injected scratch directory.</summary>
 public static class ConfigSettingsTransfer

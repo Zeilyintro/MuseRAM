@@ -1,4 +1,4 @@
-namespace MuseRAM.App.ConfigSync;
+namespace MuseRAM.Engine.ConfigSync;
 
 /// <summary>Injected Windows folders. No environment access or filesystem access is performed.</summary>
 public sealed class KnownFolderMap

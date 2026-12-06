@@ -15,6 +15,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MuseRAM.Core.Tests", "tests
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MuseRAM.App.Tests", "tests\MuseRAM.App.Tests\MuseRAM.App.Tests.csproj", "{A6B70F13-06D8-4622-93A4-B7B33B23981D}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MuseRAM.Engine", "src\MuseRAM.Engine\MuseRAM.Engine.csproj", "{F41C1F41-91AF-46B7-8422-0B91885E4816}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -24,6 +26,10 @@ Global
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{F41C1F41-91AF-46B7-8422-0B91885E4816}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F41C1F41-91AF-46B7-8422-0B91885E4816}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F41C1F41-91AF-46B7-8422-0B91885E4816}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F41C1F41-91AF-46B7-8422-0B91885E4816}.Release|Any CPU.Build.0 = Release|Any CPU
 		{417BB26D-3030-44AE-A2C0-2BB4B6AA800A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{417BB26D-3030-44AE-A2C0-2BB4B6AA800A}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{417BB26D-3030-44AE-A2C0-2BB4B6AA800A}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -42,6 +48,7 @@ Global
 		{A6B70F13-06D8-4622-93A4-B7B33B23981D}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
+		{F41C1F41-91AF-46B7-8422-0B91885E4816} = {BD0413EE-B3C1-4425-89CF-EB5399664635}
 		{417BB26D-3030-44AE-A2C0-2BB4B6AA800A} = {BD0413EE-B3C1-4425-89CF-EB5399664635}
 		{D67FE88E-A096-4A06-8FF3-F144C6D84CD1} = {BD0413EE-B3C1-4425-89CF-EB5399664635}
 		{5639946E-72CF-4C74-83B2-10B7B1D4911E} = {6AE15A15-B210-45BD-A1FC-129CD6AC96B7}

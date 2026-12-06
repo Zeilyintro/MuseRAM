@@ -1,4 +1,4 @@
-namespace MuseRAM.App.ConfigSync;
+namespace MuseRAM.Engine.ConfigSync;
 
 public enum SyncCategory { General, Appearance, Profiles, ApplicationRules, Protection, MemoryCap }
 

@@ -1,5 +1,5 @@
 using System.Text.Json;
-using MuseRAM.App.ConfigSync;
+using MuseRAM.Engine.ConfigSync;
 using MuseRAM.Core;
 
 namespace MuseRAM.App.Tests;

@@ -2,7 +2,7 @@ using System.IO;
 using System.Text.Json;
 using MuseRAM.Core;
 
-namespace MuseRAM.App;
+namespace MuseRAM.Engine;
 
 public static class RuntimeProgressPolicy
 {
