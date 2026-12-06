@@ -47,4 +47,15 @@
   <Geometry x:Key="IconInfo">M12,22 A10,10 0 1 0 12,2 A10,10 0 1 0 12,22 M12,16 L12,12 M12,8 L12.01,8</Geometry>
   <Geometry x:Key="IconMemory">M6,19 L6,5 A1,1 0 0 1 7,4 L17,4 A1,1 0 0 1 18,5 L18,19 A1,1 0 0 1 17,20 L7,20 A1,1 0 0 1 6,19 Z M9,8 L15,8 M9,12 L15,12 M9,16 L12,16 M3,8 L6,8 M3,16 L6,16 M18,8 L21,8 M18,16 L21,16</Geometry>
   <Geometry x:Key="IconRotateCcw">M3,12 A9,9 0 1 0 6,5.3 L3,8 M3,3 L3,8 L8,8</Geometry>
+  <!-- Account menu and settings popup (2026-12-05). -->
+  <Geometry x:Key="IconUpload">M21,15 L21,19 A2,2 0 0 1 19,21 L5,21 A2,2 0 0 1 3,19 L3,15 M17,8 L12,3 L7,8 M12,3 L12,15</Geometry>
+  <Geometry x:Key="IconDownload">M21,15 L21,19 A2,2 0 0 1 19,21 L5,21 A2,2 0 0 1 3,19 L3,15 M7,10 L12,15 L17,10 M12,15 L12,3</Geometry>
+  <Geometry x:Key="IconUser">M19,21 L19,19 A4,4 0 0 0 15,15 L9,15 A4,4 0 0 0 5,19 L5,21 M12,11 A4,4 0 1 0 12,3 A4,4 0 1 0 12,11</Geometry>
+  <Geometry x:Key="IconChevronsUpDown">M7,15 L12,20 L17,15 M7,9 L12,4 L17,9</Geometry>
+  <Geometry x:Key="IconGlobe">M12,22 A10,10 0 1 0 12,2 A10,10 0 1 0 12,22 M2,12 L22,12 M12,2 C14.5,4.7 16,8.2 16,12 C16,15.8 14.5,19.3 12,22 C9.5,19.3 8,15.8 8,12 C8,8.2 9.5,4.7 12,2</Geometry>
+  <Geometry x:Key="IconPower">M18.4,6.6 A9,9 0 1 1 5.6,6.6 M12,2 L12,12</Geometry>
+  <Geometry x:Key="IconMessage">M21,15 A2,2 0 0 1 19,17 L7,17 L3,21 L3,5 A2,2 0 0 1 5,3 L19,3 A2,2 0 0 1 21,5 Z</Geometry>
+  <Geometry x:Key="IconBook">M4,19.5 A2.5,2.5 0 0 1 6.5,17 L20,17 L20,2 L6.5,2 A2.5,2.5 0 0 0 4,4.5 Z M4,19.5 A2.5,2.5 0 0 0 6.5,22 L20,22 L20,17</Geometry>
+  <Geometry x:Key="IconPalette">M12,22 A10,10 0 1 1 22,12 C22,15.3 19.3,16 17,16 L15,16 A2,2 0 0 0 13.5,19.3 C14,20 13.6,22 12,22 Z M7.5,11 L7.51,11 M11,7 L11.01,7 M16,8.5 L16.01,8.5</Geometry>
+  <Geometry x:Key="IconDatabase">M12,8 C16.97,8 21,6.66 21,5 C21,3.34 16.97,2 12,2 C7.03,2 3,3.34 3,5 C3,6.66 7.03,8 12,8 Z M3,5 L3,19 C3,20.66 7.03,22 12,22 C16.97,22 21,20.66 21,19 L21,5 M3,12 C3,13.66 7.03,15 12,15 C16.97,15 21,13.66 21,12</Geometry>
 </ResourceDictionary>

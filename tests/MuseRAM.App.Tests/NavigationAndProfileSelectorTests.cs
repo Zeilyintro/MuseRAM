@@ -94,7 +94,7 @@ public sealed class NavigationAndProfileSelectorContractTests
             .Where(element => (string?)element.Attribute("Style") == "{StaticResource NavButtonStyle}")
             .ToArray();
 
-        Assert.Equal(7, navigation.Length);
+        Assert.Equal(13, navigation.Length);
         Assert.All(navigation, button => Assert.Null(button.Attribute("ToolTip")));
 
         var overlay = Named(document, "NavigationOverlay");

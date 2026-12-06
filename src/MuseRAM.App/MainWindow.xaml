@@ -64,21 +64,19 @@
               <TextBlock x:Name="SidebarVersionText" Style="{StaticResource CaptionStyle}" FontSize="12" />
             </StackPanel>
           </Grid>
-          <StackPanel Grid.Row="1" Margin="0,20,0,0">
-            <TextBlock x:Name="SidebarMonitorLabel" Text="{DynamicResource SidebarGroupMonitor}" Style="{StaticResource SidebarGroupLabelStyle}" />
+          <!-- One evenly spaced list: no group names or dividers (user, 2026-12-05). -->
+          <StackPanel Grid.Row="1" Margin="0,16,0,0">
             <ToggleButton x:Name="OverviewNav" Style="{StaticResource NavButtonStyle}" Tag="OverviewPage" AutomationProperties.Name="{DynamicResource Overview}" Click="Nav_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconDashboard}" /><TextBlock Text="{DynamicResource Overview}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
             <ToggleButton x:Name="ProcessesNav" Style="{StaticResource NavButtonStyle}" Tag="ProcessesPage" AutomationProperties.Name="{DynamicResource Processes}" Click="Nav_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconActivity}" /><TextBlock Text="{DynamicResource Processes}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
             <ToggleButton x:Name="HistoryNav" Style="{StaticResource NavButtonStyle}" Tag="HistoryPage" AutomationProperties.Name="{DynamicResource History}" Click="Nav_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconHistory}" /><TextBlock Text="{DynamicResource History}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
-            <Grid Margin="0,14,0,0"><TextBlock x:Name="SidebarManageLabel" Text="{DynamicResource SidebarGroupManage}" Style="{StaticResource SidebarGroupLabelStyle}" /><Border x:Name="SidebarManageDivider" Height="2" Width="22" CornerRadius="1" Margin="0,10" VerticalAlignment="Center" Background="{DynamicResource MutedBrush}" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" /></Grid>
             <ToggleButton x:Name="ProtectionNav" Style="{StaticResource NavButtonStyle}" Tag="ProtectionPage" AutomationProperties.Name="{DynamicResource Protection}" Click="Nav_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconShield}" /><TextBlock Text="{DynamicResource Protection}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
             <ToggleButton x:Name="ApplicationRulesNav" Style="{StaticResource NavButtonStyle}" Tag="ApplicationRulesPage" AutomationProperties.Name="{DynamicResource ApplicationRules}" Click="Nav_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconListChecks}" /><TextBlock Text="{DynamicResource ApplicationRules}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
             <ToggleButton x:Name="CustomNav" Style="{StaticResource NavButtonStyle}" Tag="CustomPage" AutomationProperties.Name="{DynamicResource Custom}" Click="Nav_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconSliders}" /><TextBlock Text="{DynamicResource Custom}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
-            <Grid Margin="0,14,0,0"><TextBlock x:Name="SidebarSystemLabel" Text="{DynamicResource SidebarGroupSystem}" Style="{StaticResource SidebarGroupLabelStyle}" /><Border x:Name="SidebarSystemDivider" Height="2" Width="22" CornerRadius="1" Margin="0,10" VerticalAlignment="Center" Background="{DynamicResource MutedBrush}" Opacity="0" Visibility="Collapsed" IsHitTestVisible="False" /></Grid>
-            <ToggleButton x:Name="SettingsNav" Style="{StaticResource NavButtonStyle}" Tag="SettingsPage" AutomationProperties.Name="{DynamicResource Settings}" Click="Nav_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconSettings}" /><TextBlock Text="{DynamicResource Settings}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
           </StackPanel>
           <!-- Footer: a glanceable memory meter that is also the way into the memory health report.
                It is a navigation entry, so the sliding highlight moves onto it when the report is open. -->
-          <ToggleButton x:Name="HealthNav" Grid.Row="2" Style="{StaticResource SidebarMemoryCardStyle}" Tag="HealthPage"
+          <StackPanel Grid.Row="2">
+          <ToggleButton x:Name="HealthNav" Style="{StaticResource SidebarMemoryCardStyle}" Tag="HealthPage"
                         AutomationProperties.Name="{DynamicResource HealthReport}" Click="Nav_OnClick"
                         ToolTip="{Binding PhysicalMemorySummary}">
             <Grid>
@@ -104,6 +102,21 @@
               </Grid>
             </Grid>
           </ToggleButton>
+          <!-- Account entry (Claude-style): avatar + name; collapsed, only the avatar, at the same
+               x as the nav icons. Opens the account menu (MainWindow.AccountMenu.cs). -->
+          <Border Height="1" Margin="2,8,2,6" Background="{DynamicResource BorderBrush}" />
+          <Button x:Name="AccountButton" Style="{StaticResource SidebarAccountButtonStyle}" Click="AccountButton_OnClick"
+                  AutomationProperties.Name="{DynamicResource AccountMenu}">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="28"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <Border Width="28" Height="28" CornerRadius="14" Background="{DynamicResource SurfaceRaisedBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                <Path Style="{StaticResource LucideIconPathStyle}" Stroke="{DynamicResource MutedBrush}" Width="14" Height="14" Data="{StaticResource IconUser}" />
+              </Border>
+              <TextBlock x:Name="AccountNameText" Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+              <Path x:Name="AccountChevron" Grid.Column="2" Style="{StaticResource LucideIconPathStyle}" Stroke="{DynamicResource MutedBrush}" Width="9" Height="13" Margin="8,0,6,0" Data="{StaticResource IconChevronsUpDown}" />
+            </Grid>
+          </Button>
+          </StackPanel>
         </Grid>
       </Border>
 
@@ -120,6 +133,88 @@
           <Border.RenderTransform><TranslateTransform x:Name="NavBubbleOffset" /></Border.RenderTransform>
           <TextBlock x:Name="NavBubbleText" Margin="11,0" HorizontalAlignment="Left" VerticalAlignment="Center"
                      FontSize="13" Foreground="{DynamicResource TextBrush}" />
+        </Border>
+      </Canvas>
+      <!-- In-window menus: the account menu and its submenus (MainWindow.AccountMenu.cs). The
+           canvas has no background, so it only catches clicks on the menus themselves. -->
+      <Canvas x:Name="MenuLayer" Grid.ColumnSpan="2" Panel.ZIndex="30" Visibility="Collapsed">
+        <Border x:Name="AccountMenu" Style="{StaticResource FloatingMenuStyle}" Width="248">
+          <StackPanel x:Name="AccountMenuItems">
+            <TextBlock Text="{DynamicResource AccountLocalOnly}" Margin="10,6,10,6" Style="{StaticResource CaptionStyle}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
+            <Button x:Name="AccountMenuSettingsItem" Style="{StaticResource FloatingMenuItemStyle}" Click="AccountMenuSettings_OnClick">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Path Style="{StaticResource MenuIconStyle}" Data="{StaticResource IconSettings}" />
+                <TextBlock Grid.Column="1" Text="{DynamicResource Settings}" Style="{StaticResource MenuLabelStyle}" />
+                <TextBlock Grid.Column="2" Text="Ctrl+," Style="{StaticResource MenuHintStyle}" />
+              </Grid>
+            </Button>
+            <Button x:Name="AccountMenuLanguageItem" Style="{StaticResource FloatingMenuItemStyle}">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Path Style="{StaticResource MenuIconStyle}" Data="{StaticResource IconGlobe}" />
+                <TextBlock Grid.Column="1" Text="{DynamicResource Language}" Style="{StaticResource MenuLabelStyle}" />
+                <Path Grid.Column="2" Style="{StaticResource MenuChevronStyle}" />
+              </Grid>
+            </Button>
+            <Border Style="{StaticResource FloatingMenuSeparatorStyle}" />
+            <Button x:Name="AccountMenuExportItem" Style="{StaticResource FloatingMenuItemStyle}" Click="AccountMenuExport_OnClick">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Path Style="{StaticResource MenuIconStyle}" Data="{StaticResource IconUpload}" />
+                <TextBlock Grid.Column="1" Text="{DynamicResource MenuExportConfig}" Style="{StaticResource MenuLabelStyle}" />
+              </Grid>
+            </Button>
+            <Button x:Name="AccountMenuImportItem" Style="{StaticResource FloatingMenuItemStyle}" Click="AccountMenuImport_OnClick">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Path Style="{StaticResource MenuIconStyle}" Data="{StaticResource IconDownload}" />
+                <TextBlock Grid.Column="1" Text="{DynamicResource MenuImportConfig}" Style="{StaticResource MenuLabelStyle}" />
+              </Grid>
+            </Button>
+            <Border Style="{StaticResource FloatingMenuSeparatorStyle}" />
+            <Button x:Name="AccountMenuHelpItem" Style="{StaticResource FloatingMenuItemStyle}">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Path Style="{StaticResource MenuIconStyle}" Data="{StaticResource IconCircleHelp}" />
+                <TextBlock Grid.Column="1" Text="{DynamicResource MenuHelp}" Style="{StaticResource MenuLabelStyle}" />
+                <Path Grid.Column="2" Style="{StaticResource MenuChevronStyle}" />
+              </Grid>
+            </Button>
+            <Button x:Name="AccountMenuAboutItem" Style="{StaticResource FloatingMenuItemStyle}" Click="AccountMenuAbout_OnClick">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Path Style="{StaticResource MenuIconStyle}" Data="{StaticResource IconInfo}" />
+                <TextBlock Grid.Column="1" Text="{DynamicResource MenuAbout}" Style="{StaticResource MenuLabelStyle}" />
+              </Grid>
+            </Button>
+            <Border Style="{StaticResource FloatingMenuSeparatorStyle}" />
+            <Button x:Name="AccountMenuExitItem" Style="{StaticResource FloatingMenuItemStyle}" Click="AccountMenuExit_OnClick">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Path Style="{StaticResource MenuIconStyle}" Data="{StaticResource IconPower}" />
+                <TextBlock Grid.Column="1" Text="{DynamicResource MenuExit}" Style="{StaticResource MenuLabelStyle}" />
+              </Grid>
+            </Button>
+          </StackPanel>
+        </Border>
+        <Border x:Name="LanguageSubmenu" Style="{StaticResource FloatingMenuStyle}" MinWidth="168" Visibility="Collapsed">
+          <StackPanel x:Name="LanguageSubmenuItems" />
+        </Border>
+        <Border x:Name="HelpSubmenu" Style="{StaticResource FloatingMenuStyle}" MinWidth="176" Visibility="Collapsed">
+          <StackPanel>
+            <Button x:Name="HelpUserGuideItem" Style="{StaticResource FloatingMenuItemStyle}" Click="HelpUserGuide_OnClick">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Path Style="{StaticResource MenuIconStyle}" Data="{StaticResource IconBook}" />
+                <TextBlock Grid.Column="1" Text="{DynamicResource MenuUserGuide}" Style="{StaticResource MenuLabelStyle}" />
+              </Grid>
+            </Button>
+            <Button x:Name="HelpCheckUpdatesItem" Style="{StaticResource FloatingMenuItemStyle}" Click="HelpCheckUpdates_OnClick">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Path Style="{StaticResource MenuIconStyle}" Data="{StaticResource IconRefresh}" />
+                <TextBlock Grid.Column="1" Text="{DynamicResource CheckUpdates}" Style="{StaticResource MenuLabelStyle}" />
+              </Grid>
+            </Button>
+            <Button x:Name="HelpFeedbackItem" Style="{StaticResource FloatingMenuItemStyle}" Click="HelpFeedback_OnClick">
+              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Path Style="{StaticResource MenuIconStyle}" Data="{StaticResource IconMessage}" />
+                <TextBlock Grid.Column="1" Text="{DynamicResource MenuFeedback}" Style="{StaticResource MenuLabelStyle}" />
+              </Grid>
+            </Button>
+          </StackPanel>
         </Border>
       </Canvas>
 
@@ -1928,452 +2023,573 @@
             </Grid>
           </Grid>
 
-          <Grid x:Name="SettingsPage" Visibility="Collapsed">
-            <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel x:Name="SettingsSections" Margin="0,4,12,24">
-
-              <!-- General -->
-              <Grid Style="{StaticResource SettingsSectionStyle}">
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                <StackPanel Margin="2,0,0,12">
-                  <TextBlock Text="{DynamicResource SettingsGroupGeneral}" Style="{StaticResource SettingsSectionTitleStyle}" />
-                  <TextBlock Text="{DynamicResource SettingsGroupGeneralHint}" Style="{StaticResource SettingDescriptionStyle}" />
-                </StackPanel>
-                <Border Grid.Row="1" Style="{StaticResource SettingsGroupCardStyle}">
-                  <StackPanel>
-                    <Border Style="{StaticResource SettingRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
-                          <TextBlock Text="{DynamicResource Language}" Style="{StaticResource SettingTitleStyle}" />
-                          <TextBlock Text="{DynamicResource SettingLanguageHint}" Style="{StaticResource SettingDescriptionStyle}" />
-                        </StackPanel>
-                        <ComboBox x:Name="LanguageBox" Grid.Column="1" Style="{StaticResource ThemedComboBoxStyle}" Width="210" VerticalAlignment="Center" DisplayMemberPath="DisplayName" AutomationProperties.Name="{DynamicResource Language}" SelectionChanged="LanguageBox_OnSelectionChanged" />
-                      </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
-                          <TextBlock Text="{DynamicResource CloseButtonSetting}" Style="{StaticResource SettingTitleStyle}" />
-                          <TextBlock Text="{DynamicResource SettingCloseHint}" Style="{StaticResource SettingDescriptionStyle}" />
-                        </StackPanel>
-                        <ComboBox x:Name="CloseBehaviorBox" Grid.Column="1" Style="{StaticResource ThemedComboBoxStyle}" Width="210" VerticalAlignment="Center" AutomationProperties.Name="{DynamicResource CloseButtonSetting}" SelectionChanged="CloseBehaviorBox_OnSelectionChanged">
-                          <ComboBoxItem Content="{DynamicResource CloseBehaviorAsk}" Tag="Ask" />
-                          <ComboBoxItem Content="{DynamicResource CloseBehaviorExit}" Tag="Exit" />
-                          <ComboBoxItem Content="{DynamicResource CloseBehaviorTray}" Tag="MinimizeToTray" />
-                        </ComboBox>
-                      </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
-                          <TextBlock Text="{DynamicResource TrayClickSetting}" Style="{StaticResource SettingTitleStyle}" />
-                          <TextBlock Text="{DynamicResource TrayClickSettingHint}" Style="{StaticResource SettingDescriptionStyle}" />
-                        </StackPanel>
-                        <CheckBox x:Name="TrayClickOpensMainWindowCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
-                                  local:ToggleLabels.Off="{DynamicResource TrayClickOpensPanel}" local:ToggleLabels.On="{DynamicResource TrayClickOpensWindow}"
-                                  AutomationProperties.Name="{DynamicResource TrayClickSetting}"
-                                  Checked="TrayClickOpensMainWindowCheckBox_OnChanged" Unchecked="TrayClickOpensMainWindowCheckBox_OnChanged" />
-                      </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                          <TextBlock Text="{DynamicResource ReleaseInterfaceWhenHidden}" Style="{StaticResource SettingTitleStyle}" />
-                          <TextBlock Text="{DynamicResource ReleaseInterfaceWhenHiddenHint}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
-                        </StackPanel>
-                        <CheckBox x:Name="ReleaseInterfaceWhenHiddenCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
-                                  AutomationProperties.Name="{DynamicResource ReleaseInterfaceWhenHidden}"
-                                  Checked="ReleaseInterfaceWhenHiddenCheckBox_OnChanged" Unchecked="ReleaseInterfaceWhenHiddenCheckBox_OnChanged" />
-                      </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
-                          <TextBlock Text="{DynamicResource WindowSizeSetting}" Style="{StaticResource SettingTitleStyle}" />
-                          <TextBlock Text="{DynamicResource WindowSizeSettingHint}" Style="{StaticResource SettingDescriptionStyle}" />
-                        </StackPanel>
-                        <Button x:Name="ResetWindowSizeButton" Grid.Column="1" Style="{StaticResource ButtonStyle}" VerticalAlignment="Center" Click="ResetWindowSize_OnClick">
-                          <StackPanel Orientation="Horizontal"><Path Style="{StaticResource ButtonIconPathStyle}" Width="15" Height="15" Margin="0,0,8,0" Data="{StaticResource IconRotateCcw}" /><TextBlock Text="{DynamicResource ResetWindowSize}" VerticalAlignment="Center" /></StackPanel>
-                        </Button>
-                      </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingLastRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
-                          <TextBlock Text="{DynamicResource StartWithWindows}" Style="{StaticResource SettingTitleStyle}" />
-                          <TextBlock Text="{DynamicResource SettingStartupHint}" Style="{StaticResource SettingDescriptionStyle}" />
-                        </StackPanel>
-                        <CheckBox x:Name="StartupCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
-                                  AutomationProperties.Name="{DynamicResource StartWithWindows}"
-                                  Checked="StartupCheckBox_OnChanged" Unchecked="StartupCheckBox_OnChanged" />
-                      </Grid>
-                    </Border>
-                  </StackPanel>
-                </Border>
-              </Grid>
-
-              <!-- Optimization -->
-              <Grid Style="{StaticResource SettingsSectionStyle}">
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                <StackPanel Margin="2,0,0,12">
-                  <TextBlock Text="{DynamicResource OptimizationStrategy}" Style="{StaticResource SettingsSectionTitleStyle}" />
-                  <TextBlock Text="{DynamicResource ExtremeSafety}" Style="{StaticResource SettingDescriptionStyle}" />
-                </StackPanel>
-                <Border Grid.Row="1" Style="{StaticResource SettingsGroupCardStyle}">
-                  <StackPanel>
-                    <Border Style="{StaticResource SettingRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
-                          <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="{DynamicResource EnhancedSafety}" Style="{StaticResource SettingTitleStyle}" VerticalAlignment="Center"><TextBlock.ToolTip><ToolTip><TextBlock Text="{DynamicResource EnhancedSafetyDescription}" Width="340" TextWrapping="Wrap" /></ToolTip></TextBlock.ToolTip></TextBlock>
-                          </StackPanel>
-                          <TextBlock Text="{DynamicResource EnhancedSafetySummary}" Style="{StaticResource SettingDescriptionStyle}" />
-                        </StackPanel>
-                        <CheckBox x:Name="EnhancedSafetyCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
-                                  AutomationProperties.Name="{DynamicResource EnhancedSafety}"
-                                  Checked="EnhancedSafetyCheckBox_OnChanged" Unchecked="EnhancedSafetyCheckBox_OnChanged" />
-                      </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
-                          <TextBlock Text="{DynamicResource BackgroundMemoryCap}" Style="{StaticResource SettingTitleStyle}" ToolTip="{DynamicResource BackgroundMemoryCapHelp}" />
-                          <TextBlock Text="{DynamicResource BackgroundMemoryCapSummary}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
-                        </StackPanel>
-                        <CheckBox x:Name="BackgroundMemoryCapCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
-                                  AutomationProperties.Name="{DynamicResource BackgroundMemoryCap}"
-                                  Checked="BackgroundMemoryCapCheckBox_OnChanged" Unchecked="BackgroundMemoryCapCheckBox_OnChanged" />
-                      </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingRowStyle}">
-                      <StackPanel>
-                        <Grid>
-                          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                          <StackPanel VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal">
-                              <TextBlock Text="{DynamicResource IntelligentCandidateSelection}" Style="{StaticResource SettingTitleStyle}" VerticalAlignment="Center"><TextBlock.ToolTip><ToolTip><TextBlock Text="{DynamicResource IntelligentCandidateSelectionDescription}" Width="340" TextWrapping="Wrap" /></ToolTip></TextBlock.ToolTip></TextBlock>
-                            </StackPanel>
-                            <TextBlock Text="{DynamicResource IntelligentCandidateSelectionSummary}" Style="{StaticResource SettingDescriptionStyle}" />
-                          </StackPanel>
-                          <CheckBox x:Name="IntelligentCandidateSelectionCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
-                                    AutomationProperties.Name="{DynamicResource IntelligentCandidateSelection}"
-                                    Checked="IntelligentCandidateSelectionCheckBox_OnChanged" Unchecked="IntelligentCandidateSelectionCheckBox_OnChanged" />
-                        </Grid>
-                        <Grid Margin="0,10,0,0">
-                          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                          <TextBlock x:Name="SettingsBenefitLearningStatus" Text="{Binding BenefitLearningStatus}" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
-                          <!-- Clearing learned data is rare and destructive, so it lives behind the "more" menu. -->
-                          <Button x:Name="BenefitLearningMoreButton" Grid.Column="1" Style="{StaticResource GhostIconButtonStyle}"
-                                  ToolTip="{DynamicResource MoreActions}" AutomationProperties.Name="{DynamicResource MoreActions}" Click="MoreMenuButton_OnClick">
-                            <Path Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16" Data="{StaticResource IconMoreHorizontal}" StrokeThickness="2.6" />
-                            <Button.ContextMenu>
-                              <ContextMenu Style="{StaticResource ThemedContextMenuStyle}">
-                                <MenuItem x:Name="ClearLegacyBenefitLearningButton" Style="{StaticResource DangerMenuItemStyle}" Visibility="Collapsed"
-                                          Header="{DynamicResource ClearLegacyBenefitLearning}" Click="ClearLegacyBenefitLearning_OnClick" />
-                                <MenuItem x:Name="ClearBenefitLearningButton" Style="{StaticResource DangerMenuItemStyle}"
-                                          Header="{DynamicResource ClearBenefitLearning}" Click="ClearBenefitLearning_OnClick" />
-                              </ContextMenu>
-                            </Button.ContextMenu>
-                          </Button>
-                        </Grid>
-                      </StackPanel>
-                    </Border>
-                    <Border Style="{StaticResource SettingLastRowStyle}">
-                      <StackPanel>
-                        <Grid>
-                          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                          <StackPanel VerticalAlignment="Center">
-                            <StackPanel Orientation="Horizontal">
-                              <TextBlock Text="{DynamicResource LongIdleOptimization}" Style="{StaticResource SettingTitleStyle}" VerticalAlignment="Center"><TextBlock.ToolTip><ToolTip><TextBlock Text="{DynamicResource LongIdleOptimizationHelp}" Width="360" TextWrapping="Wrap" /></ToolTip></TextBlock.ToolTip></TextBlock>
-                            </StackPanel>
-                            <TextBlock Text="{DynamicResource LongIdleOptimizationDescription}" Style="{StaticResource SettingDescriptionStyle}" />
-                          </StackPanel>
-                          <CheckBox x:Name="LongIdleOptimizationCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
-                                    AutomationProperties.Name="{DynamicResource LongIdleOptimization}"
-                                    Checked="LongIdleOptimizationCheckBox_OnChanged" Unchecked="LongIdleOptimizationCheckBox_OnChanged" />
-                        </Grid>
-                        <Grid x:Name="LongIdleMinutesPanel" Margin="0,14,0,0" Visibility="Collapsed">
-                          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                          <TextBlock Text="{DynamicResource LongIdleMinutes}" Style="{StaticResource CaptionStyle}" VerticalAlignment="Bottom" />
-                          <Slider x:Name="LongIdleMinutesSlider" Style="{StaticResource EditorSliderStyle}" Minimum="5" Maximum="60" TickFrequency="5" IsSnapToTickEnabled="True"
-                                  Grid.Row="1" Grid.ColumnSpan="2"
-                                  AutomationProperties.Name="{DynamicResource LongIdleMinutes}"
-                                  ToolTip="{DynamicResource LongIdleMinutesHelp}"
-                                  ValueChanged="LongIdleMinutesSlider_OnValueChanged" />
-                          <!-- Declared after the slider: its ValueChanged handler skips start-up while this is still null. -->
-                          <TextBlock x:Name="LongIdleMinutesText" Grid.Column="1" Style="{StaticResource SliderValueTextStyle}" />
-                          <TextBlock x:Name="LongIdleStatusText" Grid.Row="2" Grid.ColumnSpan="2" Style="{StaticResource CaptionStyle}"
-                                     Margin="0,4,0,0" TextWrapping="Wrap" />
-                        </Grid>
-                      </StackPanel>
-                    </Border>
-                  </StackPanel>
-                </Border>
-              </Grid>
-
-              <!-- Appearance -->
-              <Grid Style="{StaticResource SettingsSectionStyle}">
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                <StackPanel Margin="2,0,0,12">
-                  <TextBlock Text="{DynamicResource SettingsGroupAppearance}" Style="{StaticResource SettingsSectionTitleStyle}" />
-                  <TextBlock Text="{DynamicResource SettingsGroupAppearanceHint}" Style="{StaticResource SettingDescriptionStyle}" />
-                </StackPanel>
-                <Border Grid.Row="1" Style="{StaticResource SettingsGroupCardStyle}">
-                  <StackPanel>
-                    <Border Style="{StaticResource SettingRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
-                          <TextBlock Text="{DynamicResource SettingColorTheme}" Style="{StaticResource SettingTitleStyle}" />
-                          <TextBlock Text="{DynamicResource SettingColorThemeHint}" Style="{StaticResource SettingDescriptionStyle}" />
-                        </StackPanel>
-                        <StackPanel x:Name="ColorThemePicker" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                          <RadioButton x:Name="ColorThemeMonoButton" Tag="Mono" GroupName="ColorTheme" Style="{StaticResource ThemeSwatchStyle}"
-                                       AutomationProperties.Name="{DynamicResource ColorThemeMono}" Checked="ColorTheme_OnChecked">
-                            <StackPanel Orientation="Horizontal">
-                              <Ellipse Width="14" Height="14" Stroke="{DynamicResource BorderBrush}" StrokeThickness="1" VerticalAlignment="Center" Margin="0,0,8,0">
-                                <Ellipse.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#18181B" Offset="0.5" /><GradientStop Color="#FAFAFA" Offset="0.5" /></LinearGradientBrush></Ellipse.Fill>
-                              </Ellipse>
-                              <TextBlock Text="{DynamicResource ColorThemeMono}" VerticalAlignment="Center"
-                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
-                                         FontWeight="{Binding FontWeight, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
-                            </StackPanel>
-                          </RadioButton>
-                          <RadioButton x:Name="ColorThemeBlueButton" Tag="Blue" GroupName="ColorTheme" Style="{StaticResource ThemeSwatchStyle}"
-                                       AutomationProperties.Name="{DynamicResource ColorThemeBlue}" Checked="ColorTheme_OnChecked">
-                            <StackPanel Orientation="Horizontal">
-                              <Ellipse Width="14" Height="14" Stroke="{DynamicResource BorderBrush}" StrokeThickness="1" VerticalAlignment="Center" Margin="0,0,8,0">
-                                <Ellipse.Fill><SolidColorBrush Color="#4169B1" /></Ellipse.Fill>
-                              </Ellipse>
-                              <TextBlock Text="{DynamicResource ColorThemeBlue}" VerticalAlignment="Center"
-                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
-                                         FontWeight="{Binding FontWeight, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
-                            </StackPanel>
-                          </RadioButton>
-                          <RadioButton x:Name="ColorThemeOrangeButton" Tag="Orange" GroupName="ColorTheme" Style="{StaticResource ThemeSwatchStyle}"
-                                       AutomationProperties.Name="{DynamicResource ColorThemeOrange}" Checked="ColorTheme_OnChecked">
-                            <StackPanel Orientation="Horizontal">
-                              <Ellipse Width="14" Height="14" Stroke="{DynamicResource BorderBrush}" StrokeThickness="1" VerticalAlignment="Center" Margin="0,0,8,0">
-                                <Ellipse.Fill><SolidColorBrush Color="#EA580C" /></Ellipse.Fill>
-                              </Ellipse>
-                              <TextBlock Text="{DynamicResource ColorThemeOrange}" VerticalAlignment="Center"
-                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
-                                         FontWeight="{Binding FontWeight, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
-                            </StackPanel>
-                          </RadioButton>
-                        </StackPanel>
-                      </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
-                          <TextBlock Text="{DynamicResource SettingThemeTitle}" Style="{StaticResource SettingTitleStyle}" />
-                          <TextBlock Text="{DynamicResource SettingThemeHint}" Style="{StaticResource SettingDescriptionStyle}" />
-                        </StackPanel>
-                        <Button x:Name="ThemeButton" Grid.Column="1" Style="{StaticResource CommandButtonStyle}" VerticalAlignment="Center" Click="Theme_OnClick">
-                          <StackPanel Orientation="Horizontal"><Path x:Name="ThemeButtonIcon" Style="{StaticResource ThemeIconPathStyle}" Width="16" Height="16" Margin="0,0,10,0" Data="{StaticResource IconSun}"/><TextBlock Text="{DynamicResource ToggleTheme}" VerticalAlignment="Center"/></StackPanel>
-                        </Button>
-                      </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                          <TextBlock Text="{DynamicResource FollowSystemTheme}" Style="{StaticResource SettingTitleStyle}" />
-                          <TextBlock Text="{DynamicResource FollowSystemThemeHint}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
-                        </StackPanel>
-                        <CheckBox x:Name="FollowSystemThemeCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
-                                  AutomationProperties.Name="{DynamicResource FollowSystemTheme}"
-                                  Checked="FollowSystemThemeCheckBox_OnChanged" Unchecked="FollowSystemThemeCheckBox_OnChanged" />
-                      </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingLastRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                          <TextBlock Text="{DynamicResource TrayMemoryUsageIcon}" Style="{StaticResource SettingTitleStyle}" />
-                          <TextBlock Text="{DynamicResource TrayMemoryUsageIconDescription}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
-                        </StackPanel>
-                        <CheckBox x:Name="TrayMemoryUsageIconCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
-                                  AutomationProperties.Name="{DynamicResource TrayMemoryUsageIcon}"
-                                  Checked="TrayMemoryUsageIconCheckBox_OnChanged" Unchecked="TrayMemoryUsageIconCheckBox_OnChanged" />
-                      </Grid>
-                    </Border>
-                  </StackPanel>
-                </Border>
-              </Grid>
-
-              <!-- Updates -->
-              <Grid Style="{StaticResource SettingsSectionStyle}">
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                <StackPanel Margin="2,0,0,12">
-                  <TextBlock Text="{DynamicResource SettingsGroupUpdates}" Style="{StaticResource SettingsSectionTitleStyle}" />
-                  <TextBlock Text="{DynamicResource SettingsGroupUpdatesHint}" Style="{StaticResource SettingDescriptionStyle}" />
-                </StackPanel>
-                <Border Grid.Row="1" Style="{StaticResource SettingsGroupCardStyle}">
-                  <Border Style="{StaticResource SettingLastRowStyle}">
-                    <Grid>
-                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                      <StackPanel VerticalAlignment="Center">
-                        <WrapPanel>
-                          <TextBlock x:Name="CurrentVersionText" Style="{StaticResource SettingTitleStyle}" Margin="0,0,16,0" />
-                          <TextBlock x:Name="LatestVersionText" Style="{StaticResource SettingTitleStyle}" Foreground="{DynamicResource MutedBrush}" />
-                        </WrapPanel>
-                        <TextBlock Text="{DynamicResource UpdateUnavailable}" Style="{StaticResource SettingDescriptionStyle}" />
-                      </StackPanel>
-                      <Grid Grid.Column="1" VerticalAlignment="Center">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="34"/></Grid.ColumnDefinitions>
-                        <Button x:Name="CheckUpdateButton" Style="{StaticResource CommandButtonStyle}" Click="CheckUpdate_OnClick" Margin="0">
-                          <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions><Path Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16" Margin="0,0,10,0" Data="{StaticResource IconRefresh}"/><TextBlock Grid.Column="1" Text="{DynamicResource CheckUpdates}" VerticalAlignment="Center"/></Grid>
-                        </Button>
-                        <Button x:Name="UpdateFrequencyMenuButton" Grid.Column="1" Style="{StaticResource ExpandCommandButtonStyle}" Width="34" Height="34" Margin="0"
-                                ToolTip="{DynamicResource UpdateFrequency}" AutomationProperties.Name="{DynamicResource UpdateFrequency}"
-                                PreviewMouseLeftButtonDown="ManagedPopupTrigger_OnPreviewMouseLeftButtonDown" Click="UpdateFrequencyMenuButton_OnClick">
-                          <Path Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Data="{StaticResource IconChevronDown}" />
-                        </Button>
-                        <Popup x:Name="UpdateFrequencyPopup" Style="{StaticResource FadePopupStyle}" Placement="Bottom"
-                               PlacementTarget="{Binding ElementName=UpdateFrequencyMenuButton}" StaysOpen="True" AllowsTransparency="True"
-                               VerticalOffset="6" Closed="UpdateFrequencyPopup_OnClosed">
-                          <Border MinWidth="176" Padding="6" CornerRadius="8" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
-                            <StackPanel>
-                              <Button Tag="EveryStartup" Content="{DynamicResource UpdateEveryStartup}" Style="{StaticResource PopupMenuButtonStyle}" Click="UpdateFrequencyOption_OnClick" />
-                              <Button Tag="Daily" Content="{DynamicResource UpdateDaily}" Style="{StaticResource PopupMenuButtonStyle}" Click="UpdateFrequencyOption_OnClick" />
-                              <Button Tag="Weekly" Content="{DynamicResource UpdateWeekly}" Style="{StaticResource PopupMenuButtonStyle}" Click="UpdateFrequencyOption_OnClick" />
-                              <Button Tag="ManualOnly" Content="{DynamicResource UpdateManualOnly}" Style="{StaticResource PopupMenuButtonStyle}" Click="UpdateFrequencyOption_OnClick" />
-                            </StackPanel>
-                          </Border>
-                        </Popup>
-                      </Grid>
-                    </Grid>
-                  </Border>
-                </Border>
-              </Grid>
-
-              <!-- Data and diagnostics -->
-              <Grid Style="{StaticResource SettingsSectionStyle}">
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                <StackPanel Margin="2,0,0,12">
-                  <TextBlock Text="{DynamicResource SettingsGroupData}" Style="{StaticResource SettingsSectionTitleStyle}" />
-                  <TextBlock Text="{DynamicResource SettingsGroupDataHint}" Style="{StaticResource SettingDescriptionStyle}" />
-                </StackPanel>
-                <Border Grid.Row="1" Style="{StaticResource SettingsGroupCardStyle}">
-                  <StackPanel>
-                    <Border Style="{StaticResource SettingRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                          <TextBlock Text="{DynamicResource RuntimeProgressPersistence}" Style="{StaticResource SettingTitleStyle}" ToolTip="{DynamicResource RuntimeProgressPersistenceHelp}" />
-                          <TextBlock Text="{DynamicResource RuntimeProgressPersistenceDescription}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
-                        </StackPanel>
-                        <CheckBox x:Name="RuntimeProgressPersistenceCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
-                                  AutomationProperties.Name="{DynamicResource RuntimeProgressPersistence}"
-                                  Checked="RuntimeProgressPersistenceCheckBox_OnChanged" Unchecked="RuntimeProgressPersistenceCheckBox_OnChanged" />
-                      </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                          <TextBlock Text="{DynamicResource DiagnosticDataCollection}" Style="{StaticResource SettingTitleStyle}" ToolTip="{DynamicResource DiagnosticDataCollectionHelp}" />
-                          <TextBlock Text="{DynamicResource DiagnosticDataCollectionDescription}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
-                        </StackPanel>
-                        <CheckBox x:Name="DiagnosticDataCollectionCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
-                                  AutomationProperties.Name="{DynamicResource DiagnosticDataCollection}"
-                                  Checked="DiagnosticDataCollectionCheckBox_OnChanged" Unchecked="DiagnosticDataCollectionCheckBox_OnChanged" />
-                      </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingRowStyle}">
-                      <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <StackPanel VerticalAlignment="Center">
-                          <TextBlock Text="{DynamicResource SelfOverhead}" Style="{StaticResource SettingTitleStyle}" />
-                          <TextBlock Text="{DynamicResource SelfOverheadHint}" Style="{StaticResource SettingDescriptionStyle}" />
-                        </StackPanel>
-                        <TextBlock Grid.Column="1" Text="{Binding SelfOverhead}" Style="{StaticResource CaptionStyle}" Foreground="{DynamicResource TextBrush}"
-                                   MaxWidth="320" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                   ToolTip="{DynamicResource SelfOverheadMemoryTip}" />
-                      </Grid>
-                    </Border>
-                    <Border Style="{StaticResource SettingLastRowStyle}">
-                      <StackPanel>
-                        <TextBlock Text="{DynamicResource LocalData}" Style="{StaticResource SettingTitleStyle}" />
-                        <TextBlock Text="{DynamicResource LocalDataHint}" Style="{StaticResource SettingDescriptionStyle}" />
-                        <Border Margin="0,12,0,0" Padding="14,10" CornerRadius="10" Background="{DynamicResource SurfaceRaisedBrush}">
-                          <Grid>
-                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="170"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                            <TextBlock Text="{DynamicResource SettingsAndCustomProfilesData}" Style="{StaticResource CaptionStyle}" Margin="0,3,10,3" />
-                            <TextBlock Grid.Column="1" Text=".\settings.json" Style="{StaticResource DataPathTextStyle}" ToolTip="{DynamicResource ProgramDirectoryPathHelp}" />
-                            <TextBlock Grid.Row="1" Text="{DynamicResource BenefitLearningData}" Style="{StaticResource CaptionStyle}" Margin="0,3,10,3" />
-                            <TextBlock Grid.Row="1" Grid.Column="1" Text=".\benefit-learning.json" Style="{StaticResource DataPathTextStyle}" ToolTip="{DynamicResource ProgramDirectoryPathHelp}" />
-                            <TextBlock Grid.Row="2" Text="{DynamicResource RuntimeProgressData}" Style="{StaticResource CaptionStyle}" Margin="0,3,10,3" />
-                            <TextBlock Grid.Row="2" Grid.Column="1" Text=".\runtime-state.json" Style="{StaticResource DataPathTextStyle}" ToolTip="{DynamicResource ProgramDirectoryPathHelp}" />
-                            <TextBlock Grid.Row="3" Text="{DynamicResource ActivityHistory}" Style="{StaticResource CaptionStyle}" Margin="0,3,10,3" />
-                            <TextBlock Grid.Row="3" Grid.Column="1" Text=".\history.json" Style="{StaticResource DataPathTextStyle}" ToolTip="{DynamicResource ProgramDirectoryPathHelp}" />
-                            <TextBlock Grid.Row="4" Text="{DynamicResource ReboundHistory}" Style="{StaticResource CaptionStyle}" Margin="0,3,10,3" />
-                            <TextBlock Grid.Row="4" Grid.Column="1" Text=".\rebound-history.json" Style="{StaticResource DataPathTextStyle}" ToolTip="{DynamicResource ProgramDirectoryPathHelp}" />
-                            <TextBlock Grid.Row="5" Text="{DynamicResource DiagnosticCalibrationData}" Style="{StaticResource CaptionStyle}" Margin="0,3,10,3" />
-                            <TextBlock Grid.Row="5" Grid.Column="1" Text=".\diagnostics\calibration-metrics.jsonl" Style="{StaticResource DataPathTextStyle}" ToolTip="{DynamicResource DiagnosticFilesHelp}" />
-                            <TextBlock Grid.Row="6" Text="{DynamicResource DiagnosticLogData}" Style="{StaticResource CaptionStyle}" Margin="0,3,10,3" />
-                            <TextBlock Grid.Row="6" Grid.Column="1" Text=".\diagnostics\museram.log" Style="{StaticResource DataPathTextStyle}" ToolTip="{DynamicResource DiagnosticFilesHelp}" />
-                          </Grid>
-                        </Border>
-                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                          <Button x:Name="OpenDataFolderButton" Style="{StaticResource ButtonStyle}" Padding="14,0" Click="OpenDataFolder_OnClick">
-                            <StackPanel Orientation="Horizontal"><Path Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16" Margin="0,0,8,0" Data="{StaticResource IconFolderOpen}"/><TextBlock Text="{DynamicResource OpenDataFolder}" VerticalAlignment="Center"/></StackPanel>
-                          </Button>
-                          <Button x:Name="DataMoreButton" Style="{StaticResource GhostIconButtonStyle}" Margin="6,0,0,0" VerticalAlignment="Center"
-                                  ToolTip="{DynamicResource MoreActions}" AutomationProperties.Name="{DynamicResource MoreActions}" Click="MoreMenuButton_OnClick">
-                            <Path Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16" Data="{StaticResource IconMoreHorizontal}" StrokeThickness="2.6" />
-                            <Button.ContextMenu>
-                              <ContextMenu Style="{StaticResource ThemedContextMenuStyle}">
-                                <MenuItem x:Name="ClearDiagnosticDataButton" Style="{StaticResource DangerMenuItemStyle}"
-                                          Header="{DynamicResource ClearDiagnosticData}" Click="ClearDiagnosticData_OnClick" />
-                              </ContextMenu>
-                            </Button.ContextMenu>
-                          </Button>
-                        </StackPanel>
-                      </StackPanel>
-                    </Border>
-                  </StackPanel>
-                </Border>
-              </Grid>
-
-              <!-- About -->
-              <Border x:Name="SettingsAboutPanel" Padding="20,16" CornerRadius="12" Background="{DynamicResource SurfaceRaisedBrush}">
-                <Grid>
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                  <Border Width="36" Height="36" CornerRadius="9" Background="{DynamicResource BrandLogoBrush}" VerticalAlignment="Center">
-                    <TextBlock Text="M" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource BrandLogoTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                  </Border>
-                  <StackPanel Grid.Column="2" VerticalAlignment="Center">
-                    <TextBlock Text="{DynamicResource Tagline}" Style="{StaticResource SettingTitleStyle}" TextWrapping="Wrap" />
-                    <TextBlock Text="{DynamicResource StarInvite}" Style="{StaticResource SettingDescriptionStyle}" />
-                  </StackPanel>
-                  <Button Grid.Column="3" Style="{StaticResource CommandButtonStyle}"
-                          Width="Auto" MinWidth="120" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="16,0,0,0" Click="OpenGitHub_OnClick">
-                    <StackPanel Orientation="Horizontal">
-                      <Path Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Data="{StaticResource IconStar}" Margin="0,0,6,0" VerticalAlignment="Center" />
-                      <TextBlock Text="{DynamicResource StarOnGitHub}" VerticalAlignment="Center" />
-                    </StackPanel>
-                  </Button>
-                </Grid>
-              </Border>
-            </StackPanel>
-            </ScrollViewer>
-          </Grid>
         </Grid>
       </Grid>
+    </Grid>
+
+    <!-- Settings: a popup over the window (Claude-style): search and categories on the left, one
+         category on the right. Opened from the account menu or Ctrl+, (MainWindow.SettingsOverlay.cs).
+         The scrim also covers the caption strip, so a click there closes settings instead of dragging. -->
+    <Grid x:Name="SettingsOverlay" Grid.Row="1" Panel.ZIndex="40" Visibility="Collapsed">
+      <Border x:Name="SettingsScrim" Background="#8C000000" shell:WindowChrome.IsHitTestVisibleInChrome="True"
+              MouseLeftButtonDown="SettingsScrim_OnMouseLeftButtonDown" />
+      <Border x:Name="SettingsDialog" Width="880" Height="640" CornerRadius="14" Background="{DynamicResource WindowBrush}"
+              BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+              shell:WindowChrome.IsHitTestVisibleInChrome="True">
+        <Border.Effect><DropShadowEffect BlurRadius="40" ShadowDepth="12" Direction="270" Opacity="0.5" Color="Black" /></Border.Effect>
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="54"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+          <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1">
+            <Grid Margin="20,0,12,0">
+              <TextBlock Text="{DynamicResource Settings}" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <Button x:Name="SettingsCloseButton" Style="{StaticResource GhostIconButtonStyle}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                      ToolTip="{DynamicResource CloseSettings}" AutomationProperties.Name="{DynamicResource CloseSettings}" Click="SettingsClose_OnClick">
+                <Path Style="{StaticResource ButtonIconPathStyle}" Width="13" Height="13" Data="{StaticResource IconClose}" />
+              </Button>
+            </Grid>
+          </Border>
+          <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="220"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0">
+              <Grid Margin="12,14,12,12">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <Grid Height="34" Margin="0,0,0,10">
+                  <TextBox x:Name="SettingsSearchBox" Style="{StaticResource EditorTextBoxStyle}" Padding="30,0,10,0" VerticalContentAlignment="Center"
+                           AutomationProperties.Name="{DynamicResource SettingsSearchPlaceholder}" TextChanged="SettingsSearchBox_OnTextChanged" />
+                  <Path Style="{StaticResource LucideIconPathStyle}" Stroke="{DynamicResource MutedBrush}" Width="14" Height="14" Margin="11,0,0,0"
+                        HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" Data="{StaticResource IconSearch}" />
+                  <TextBlock Text="{DynamicResource SettingsSearchPlaceholder}" Style="{StaticResource CaptionStyle}" Margin="32,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                             Visibility="{Binding Text.IsEmpty, ElementName=SettingsSearchBox, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                </Grid>
+                <Grid Grid.Row="1">
+                  <Canvas x:Name="SettingsCategoryHighlightLayer" IsHitTestVisible="False">
+                    <Border x:Name="SettingsCategoryIndicator" Height="36" CornerRadius="8" Background="{DynamicResource SidebarAccentBrush}" Visibility="Collapsed" />
+                  </Canvas>
+                  <StackPanel x:Name="SettingsCategoryList">
+                    <ToggleButton x:Name="SettingsAccountCategory" Style="{StaticResource NavButtonStyle}" Tag="Account" AutomationProperties.Name="{DynamicResource SettingsGroupAccount}" Click="SettingsCategory_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconUser}" /><TextBlock Text="{DynamicResource SettingsGroupAccount}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
+                    <Border Height="1" Margin="10,7" Background="{DynamicResource BorderBrush}" />
+                    <ToggleButton x:Name="SettingsGeneralCategory" Style="{StaticResource NavButtonStyle}" Tag="General" AutomationProperties.Name="{DynamicResource SettingsGroupGeneral}" Click="SettingsCategory_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconSettings}" /><TextBlock Text="{DynamicResource SettingsGroupGeneral}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
+                    <ToggleButton x:Name="SettingsAppearanceCategory" Style="{StaticResource NavButtonStyle}" Tag="Appearance" AutomationProperties.Name="{DynamicResource SettingsGroupAppearance}" Click="SettingsCategory_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconPalette}" /><TextBlock Text="{DynamicResource SettingsGroupAppearance}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
+                    <Border Height="1" Margin="10,7" Background="{DynamicResource BorderBrush}" />
+                    <ToggleButton x:Name="SettingsOptimizationCategory" Style="{StaticResource NavButtonStyle}" Tag="Optimization" AutomationProperties.Name="{DynamicResource OptimizationStrategy}" Click="SettingsCategory_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconShield}" /><TextBlock Text="{DynamicResource OptimizationStrategy}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
+                    <ToggleButton x:Name="SettingsDataCategory" Style="{StaticResource NavButtonStyle}" Tag="Data" AutomationProperties.Name="{DynamicResource SettingsGroupData}" Click="SettingsCategory_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconDatabase}" /><TextBlock Text="{DynamicResource SettingsGroupData}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
+                    <Border Height="1" Margin="10,7" Background="{DynamicResource BorderBrush}" />
+                    <ToggleButton x:Name="SettingsUpdatesCategory" Style="{StaticResource NavButtonStyle}" Tag="Updates" AutomationProperties.Name="{DynamicResource SettingsGroupUpdates}" Click="SettingsCategory_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconRefresh}" /><TextBlock Text="{DynamicResource SettingsGroupUpdates}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
+                    <ToggleButton x:Name="SettingsAboutCategory" Style="{StaticResource NavButtonStyle}" Tag="About" AutomationProperties.Name="{DynamicResource SettingsCategoryAbout}" Click="SettingsCategory_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconInfo}" /><TextBlock Text="{DynamicResource SettingsCategoryAbout}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
+                  </StackPanel>
+                </Grid>
+              </Grid>
+            </Border>
+            <Grid Grid.Column="1" Margin="24,10,10,0">
+              <Grid x:Name="SettingsPage">
+                <ScrollViewer x:Name="SettingsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="SettingsSections" Margin="0,4,12,24">
+
+                  <!-- Account and sync (2026-12-05): file export / import and restore now; Microsoft account
+                       sign-in and automatic OneDrive sync join this card later. -->
+                  <Grid x:Name="SettingsAccountSection" Style="{StaticResource SettingsSectionStyle}">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <StackPanel Margin="2,0,0,12">
+                      <TextBlock Text="{DynamicResource SettingsGroupAccount}" Style="{StaticResource SettingsSectionTitleStyle}" />
+                      <TextBlock Text="{DynamicResource SettingsGroupAccountHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                    </StackPanel>
+                    <Border Grid.Row="1" Style="{StaticResource SettingsGroupCardStyle}">
+                      <StackPanel>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                              <TextBlock Text="{DynamicResource ConfigCloudSync}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource ConfigCloudSyncHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Text="{DynamicResource ComingSoon}" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" />
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                              <TextBlock Text="{DynamicResource ConfigExport}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource ConfigExportHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                            </StackPanel>
+                            <Button x:Name="ConfigExportButton" Grid.Column="1" Style="{StaticResource ButtonStyle}" VerticalAlignment="Center" Click="ConfigExport_OnClick">
+                              <StackPanel Orientation="Horizontal"><Path Style="{StaticResource ButtonIconPathStyle}" Width="15" Height="15" Margin="0,0,8,0" Data="{StaticResource IconUpload}" /><TextBlock Text="{DynamicResource ConfigExportButtonText}" VerticalAlignment="Center" /></StackPanel>
+                            </Button>
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                              <TextBlock Text="{DynamicResource ConfigImport}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource ConfigImportHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                            </StackPanel>
+                            <Button x:Name="ConfigImportButton" Grid.Column="1" Style="{StaticResource ButtonStyle}" VerticalAlignment="Center" Click="ConfigImport_OnClick">
+                              <StackPanel Orientation="Horizontal"><Path Style="{StaticResource ButtonIconPathStyle}" Width="15" Height="15" Margin="0,0,8,0" Data="{StaticResource IconDownload}" /><TextBlock Text="{DynamicResource ConfigImportButtonText}" VerticalAlignment="Center" /></StackPanel>
+                            </Button>
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingLastRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                              <TextBlock Text="{DynamicResource ConfigRestore}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource ConfigRestoreHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                            </StackPanel>
+                            <Button x:Name="ConfigRestoreButton" Grid.Column="1" Style="{StaticResource ButtonStyle}" VerticalAlignment="Center" Click="ConfigRestore_OnClick">
+                              <StackPanel Orientation="Horizontal"><Path Style="{StaticResource ButtonIconPathStyle}" Width="15" Height="15" Margin="0,0,8,0" Data="{StaticResource IconRotateCcw}" /><TextBlock Text="{DynamicResource ConfigRestoreButtonText}" VerticalAlignment="Center" /></StackPanel>
+                            </Button>
+                          </Grid>
+                        </Border>
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+
+                  <!-- General -->
+                  <Grid x:Name="SettingsGeneralSection" Style="{StaticResource SettingsSectionStyle}">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <StackPanel Margin="2,0,0,12">
+                      <TextBlock Text="{DynamicResource SettingsGroupGeneral}" Style="{StaticResource SettingsSectionTitleStyle}" />
+                      <TextBlock Text="{DynamicResource SettingsGroupGeneralHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                    </StackPanel>
+                    <Border Grid.Row="1" Style="{StaticResource SettingsGroupCardStyle}">
+                      <StackPanel>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                              <TextBlock Text="{DynamicResource Language}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource SettingLanguageHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                            </StackPanel>
+                            <ComboBox x:Name="LanguageBox" Grid.Column="1" Style="{StaticResource ThemedComboBoxStyle}" Width="210" VerticalAlignment="Center" DisplayMemberPath="DisplayName" AutomationProperties.Name="{DynamicResource Language}" SelectionChanged="LanguageBox_OnSelectionChanged" />
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                              <TextBlock Text="{DynamicResource CloseButtonSetting}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource SettingCloseHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                            </StackPanel>
+                            <ComboBox x:Name="CloseBehaviorBox" Grid.Column="1" Style="{StaticResource ThemedComboBoxStyle}" Width="210" VerticalAlignment="Center" AutomationProperties.Name="{DynamicResource CloseButtonSetting}" SelectionChanged="CloseBehaviorBox_OnSelectionChanged">
+                              <ComboBoxItem Content="{DynamicResource CloseBehaviorAsk}" Tag="Ask" />
+                              <ComboBoxItem Content="{DynamicResource CloseBehaviorExit}" Tag="Exit" />
+                              <ComboBoxItem Content="{DynamicResource CloseBehaviorTray}" Tag="MinimizeToTray" />
+                            </ComboBox>
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                              <TextBlock Text="{DynamicResource TrayClickSetting}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource TrayClickSettingHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                            </StackPanel>
+                            <CheckBox x:Name="TrayClickOpensMainWindowCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
+                                      local:ToggleLabels.Off="{DynamicResource TrayClickOpensPanel}" local:ToggleLabels.On="{DynamicResource TrayClickOpensWindow}"
+                                      AutomationProperties.Name="{DynamicResource TrayClickSetting}"
+                                      Checked="TrayClickOpensMainWindowCheckBox_OnChanged" Unchecked="TrayClickOpensMainWindowCheckBox_OnChanged" />
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                              <TextBlock Text="{DynamicResource ReleaseInterfaceWhenHidden}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource ReleaseInterfaceWhenHiddenHint}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <CheckBox x:Name="ReleaseInterfaceWhenHiddenCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
+                                      AutomationProperties.Name="{DynamicResource ReleaseInterfaceWhenHidden}"
+                                      Checked="ReleaseInterfaceWhenHiddenCheckBox_OnChanged" Unchecked="ReleaseInterfaceWhenHiddenCheckBox_OnChanged" />
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                              <TextBlock Text="{DynamicResource WindowSizeSetting}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource WindowSizeSettingHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                            </StackPanel>
+                            <Button x:Name="ResetWindowSizeButton" Grid.Column="1" Style="{StaticResource ButtonStyle}" VerticalAlignment="Center" Click="ResetWindowSize_OnClick">
+                              <StackPanel Orientation="Horizontal"><Path Style="{StaticResource ButtonIconPathStyle}" Width="15" Height="15" Margin="0,0,8,0" Data="{StaticResource IconRotateCcw}" /><TextBlock Text="{DynamicResource ResetWindowSize}" VerticalAlignment="Center" /></StackPanel>
+                            </Button>
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingLastRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                              <TextBlock Text="{DynamicResource StartWithWindows}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource SettingStartupHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                            </StackPanel>
+                            <CheckBox x:Name="StartupCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
+                                      AutomationProperties.Name="{DynamicResource StartWithWindows}"
+                                      Checked="StartupCheckBox_OnChanged" Unchecked="StartupCheckBox_OnChanged" />
+                          </Grid>
+                        </Border>
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+
+                  <!-- Optimization -->
+                  <Grid x:Name="SettingsOptimizationSection" Style="{StaticResource SettingsSectionStyle}">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <StackPanel Margin="2,0,0,12">
+                      <TextBlock Text="{DynamicResource OptimizationStrategy}" Style="{StaticResource SettingsSectionTitleStyle}" />
+                      <TextBlock Text="{DynamicResource ExtremeSafety}" Style="{StaticResource SettingDescriptionStyle}" />
+                    </StackPanel>
+                    <Border Grid.Row="1" Style="{StaticResource SettingsGroupCardStyle}">
+                      <StackPanel>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                              <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{DynamicResource EnhancedSafety}" Style="{StaticResource SettingTitleStyle}" VerticalAlignment="Center"><TextBlock.ToolTip><ToolTip><TextBlock Text="{DynamicResource EnhancedSafetyDescription}" Width="340" TextWrapping="Wrap" /></ToolTip></TextBlock.ToolTip></TextBlock>
+                              </StackPanel>
+                              <TextBlock Text="{DynamicResource EnhancedSafetySummary}" Style="{StaticResource SettingDescriptionStyle}" />
+                            </StackPanel>
+                            <CheckBox x:Name="EnhancedSafetyCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
+                                      AutomationProperties.Name="{DynamicResource EnhancedSafety}"
+                                      Checked="EnhancedSafetyCheckBox_OnChanged" Unchecked="EnhancedSafetyCheckBox_OnChanged" />
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                              <TextBlock Text="{DynamicResource BackgroundMemoryCap}" Style="{StaticResource SettingTitleStyle}" ToolTip="{DynamicResource BackgroundMemoryCapHelp}" />
+                              <TextBlock Text="{DynamicResource BackgroundMemoryCapSummary}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <CheckBox x:Name="BackgroundMemoryCapCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
+                                      AutomationProperties.Name="{DynamicResource BackgroundMemoryCap}"
+                                      Checked="BackgroundMemoryCapCheckBox_OnChanged" Unchecked="BackgroundMemoryCapCheckBox_OnChanged" />
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <StackPanel>
+                            <Grid>
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                              <StackPanel VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                  <TextBlock Text="{DynamicResource IntelligentCandidateSelection}" Style="{StaticResource SettingTitleStyle}" VerticalAlignment="Center"><TextBlock.ToolTip><ToolTip><TextBlock Text="{DynamicResource IntelligentCandidateSelectionDescription}" Width="340" TextWrapping="Wrap" /></ToolTip></TextBlock.ToolTip></TextBlock>
+                                </StackPanel>
+                                <TextBlock Text="{DynamicResource IntelligentCandidateSelectionSummary}" Style="{StaticResource SettingDescriptionStyle}" />
+                              </StackPanel>
+                              <CheckBox x:Name="IntelligentCandidateSelectionCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
+                                        AutomationProperties.Name="{DynamicResource IntelligentCandidateSelection}"
+                                        Checked="IntelligentCandidateSelectionCheckBox_OnChanged" Unchecked="IntelligentCandidateSelectionCheckBox_OnChanged" />
+                            </Grid>
+                            <Grid Margin="0,10,0,0">
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                              <TextBlock x:Name="SettingsBenefitLearningStatus" Text="{Binding BenefitLearningStatus}" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
+                              <!-- Clearing learned data is rare and destructive, so it lives behind the "more" menu. -->
+                              <Button x:Name="BenefitLearningMoreButton" Grid.Column="1" Style="{StaticResource GhostIconButtonStyle}"
+                                      ToolTip="{DynamicResource MoreActions}" AutomationProperties.Name="{DynamicResource MoreActions}" Click="MoreMenuButton_OnClick">
+                                <Path Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16" Data="{StaticResource IconMoreHorizontal}" StrokeThickness="2.6" />
+                                <Button.ContextMenu>
+                                  <ContextMenu Style="{StaticResource ThemedContextMenuStyle}">
+                                    <MenuItem x:Name="ClearLegacyBenefitLearningButton" Style="{StaticResource DangerMenuItemStyle}" Visibility="Collapsed"
+                                              Header="{DynamicResource ClearLegacyBenefitLearning}" Click="ClearLegacyBenefitLearning_OnClick" />
+                                    <MenuItem x:Name="ClearBenefitLearningButton" Style="{StaticResource DangerMenuItemStyle}"
+                                              Header="{DynamicResource ClearBenefitLearning}" Click="ClearBenefitLearning_OnClick" />
+                                  </ContextMenu>
+                                </Button.ContextMenu>
+                              </Button>
+                            </Grid>
+                          </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SettingLastRowStyle}">
+                          <StackPanel>
+                            <Grid>
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                              <StackPanel VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                  <TextBlock Text="{DynamicResource LongIdleOptimization}" Style="{StaticResource SettingTitleStyle}" VerticalAlignment="Center"><TextBlock.ToolTip><ToolTip><TextBlock Text="{DynamicResource LongIdleOptimizationHelp}" Width="360" TextWrapping="Wrap" /></ToolTip></TextBlock.ToolTip></TextBlock>
+                                </StackPanel>
+                                <TextBlock Text="{DynamicResource LongIdleOptimizationDescription}" Style="{StaticResource SettingDescriptionStyle}" />
+                              </StackPanel>
+                              <CheckBox x:Name="LongIdleOptimizationCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
+                                        AutomationProperties.Name="{DynamicResource LongIdleOptimization}"
+                                        Checked="LongIdleOptimizationCheckBox_OnChanged" Unchecked="LongIdleOptimizationCheckBox_OnChanged" />
+                            </Grid>
+                            <Grid x:Name="LongIdleMinutesPanel" Margin="0,14,0,0" Visibility="Collapsed">
+                              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                              <TextBlock Text="{DynamicResource LongIdleMinutes}" Style="{StaticResource CaptionStyle}" VerticalAlignment="Bottom" />
+                              <Slider x:Name="LongIdleMinutesSlider" Style="{StaticResource EditorSliderStyle}" Minimum="5" Maximum="60" TickFrequency="5" IsSnapToTickEnabled="True"
+                                      Grid.Row="1" Grid.ColumnSpan="2"
+                                      AutomationProperties.Name="{DynamicResource LongIdleMinutes}"
+                                      ToolTip="{DynamicResource LongIdleMinutesHelp}"
+                                      ValueChanged="LongIdleMinutesSlider_OnValueChanged" />
+                              <!-- Declared after the slider: its ValueChanged handler skips start-up while this is still null. -->
+                              <TextBlock x:Name="LongIdleMinutesText" Grid.Column="1" Style="{StaticResource SliderValueTextStyle}" />
+                              <TextBlock x:Name="LongIdleStatusText" Grid.Row="2" Grid.ColumnSpan="2" Style="{StaticResource CaptionStyle}"
+                                         Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </Grid>
+                          </StackPanel>
+                        </Border>
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+
+                  <!-- Appearance -->
+                  <Grid x:Name="SettingsAppearanceSection" Style="{StaticResource SettingsSectionStyle}">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <StackPanel Margin="2,0,0,12">
+                      <TextBlock Text="{DynamicResource SettingsGroupAppearance}" Style="{StaticResource SettingsSectionTitleStyle}" />
+                      <TextBlock Text="{DynamicResource SettingsGroupAppearanceHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                    </StackPanel>
+                    <Border Grid.Row="1" Style="{StaticResource SettingsGroupCardStyle}">
+                      <StackPanel>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                              <TextBlock Text="{DynamicResource SettingColorTheme}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource SettingColorThemeHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                            </StackPanel>
+                            <StackPanel x:Name="ColorThemePicker" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                              <RadioButton x:Name="ColorThemeMonoButton" Tag="Mono" GroupName="ColorTheme" Style="{StaticResource ThemeSwatchStyle}"
+                                           AutomationProperties.Name="{DynamicResource ColorThemeMono}" Checked="ColorTheme_OnChecked">
+                                <StackPanel Orientation="Horizontal">
+                                  <Ellipse Width="14" Height="14" Stroke="{DynamicResource BorderBrush}" StrokeThickness="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                                    <Ellipse.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#18181B" Offset="0.5" /><GradientStop Color="#FAFAFA" Offset="0.5" /></LinearGradientBrush></Ellipse.Fill>
+                                  </Ellipse>
+                                  <TextBlock Text="{DynamicResource ColorThemeMono}" VerticalAlignment="Center"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                             FontWeight="{Binding FontWeight, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                                </StackPanel>
+                              </RadioButton>
+                              <RadioButton x:Name="ColorThemeBlueButton" Tag="Blue" GroupName="ColorTheme" Style="{StaticResource ThemeSwatchStyle}"
+                                           AutomationProperties.Name="{DynamicResource ColorThemeBlue}" Checked="ColorTheme_OnChecked">
+                                <StackPanel Orientation="Horizontal">
+                                  <Ellipse Width="14" Height="14" Stroke="{DynamicResource BorderBrush}" StrokeThickness="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                                    <Ellipse.Fill><SolidColorBrush Color="#4169B1" /></Ellipse.Fill>
+                                  </Ellipse>
+                                  <TextBlock Text="{DynamicResource ColorThemeBlue}" VerticalAlignment="Center"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                             FontWeight="{Binding FontWeight, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                                </StackPanel>
+                              </RadioButton>
+                              <RadioButton x:Name="ColorThemeOrangeButton" Tag="Orange" GroupName="ColorTheme" Style="{StaticResource ThemeSwatchStyle}"
+                                           AutomationProperties.Name="{DynamicResource ColorThemeOrange}" Checked="ColorTheme_OnChecked">
+                                <StackPanel Orientation="Horizontal">
+                                  <Ellipse Width="14" Height="14" Stroke="{DynamicResource BorderBrush}" StrokeThickness="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                                    <Ellipse.Fill><SolidColorBrush Color="#EA580C" /></Ellipse.Fill>
+                                  </Ellipse>
+                                  <TextBlock Text="{DynamicResource ColorThemeOrange}" VerticalAlignment="Center"
+                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"
+                                             FontWeight="{Binding FontWeight, RelativeSource={RelativeSource AncestorType=RadioButton}}" />
+                                </StackPanel>
+                              </RadioButton>
+                            </StackPanel>
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                              <TextBlock Text="{DynamicResource SettingThemeTitle}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource SettingThemeHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                            </StackPanel>
+                            <Button x:Name="ThemeButton" Grid.Column="1" Style="{StaticResource CommandButtonStyle}" VerticalAlignment="Center" Click="Theme_OnClick">
+                              <StackPanel Orientation="Horizontal"><Path x:Name="ThemeButtonIcon" Style="{StaticResource ThemeIconPathStyle}" Width="16" Height="16" Margin="0,0,10,0" Data="{StaticResource IconSun}"/><TextBlock Text="{DynamicResource ToggleTheme}" VerticalAlignment="Center"/></StackPanel>
+                            </Button>
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                              <TextBlock Text="{DynamicResource FollowSystemTheme}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource FollowSystemThemeHint}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <CheckBox x:Name="FollowSystemThemeCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
+                                      AutomationProperties.Name="{DynamicResource FollowSystemTheme}"
+                                      Checked="FollowSystemThemeCheckBox_OnChanged" Unchecked="FollowSystemThemeCheckBox_OnChanged" />
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingLastRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                              <TextBlock Text="{DynamicResource TrayMemoryUsageIcon}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource TrayMemoryUsageIconDescription}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <CheckBox x:Name="TrayMemoryUsageIconCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
+                                      AutomationProperties.Name="{DynamicResource TrayMemoryUsageIcon}"
+                                      Checked="TrayMemoryUsageIconCheckBox_OnChanged" Unchecked="TrayMemoryUsageIconCheckBox_OnChanged" />
+                          </Grid>
+                        </Border>
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+
+                  <!-- Updates -->
+                  <Grid x:Name="SettingsUpdatesSection" Style="{StaticResource SettingsSectionStyle}">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <StackPanel Margin="2,0,0,12">
+                      <TextBlock Text="{DynamicResource SettingsGroupUpdates}" Style="{StaticResource SettingsSectionTitleStyle}" />
+                      <TextBlock Text="{DynamicResource SettingsGroupUpdatesHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                    </StackPanel>
+                    <Border Grid.Row="1" Style="{StaticResource SettingsGroupCardStyle}">
+                      <Border Style="{StaticResource SettingLastRowStyle}">
+                        <Grid>
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                          <StackPanel VerticalAlignment="Center">
+                            <WrapPanel>
+                              <TextBlock x:Name="CurrentVersionText" Style="{StaticResource SettingTitleStyle}" Margin="0,0,16,0" />
+                              <TextBlock x:Name="LatestVersionText" Style="{StaticResource SettingTitleStyle}" Foreground="{DynamicResource MutedBrush}" />
+                            </WrapPanel>
+                            <TextBlock Text="{DynamicResource UpdateUnavailable}" Style="{StaticResource SettingDescriptionStyle}" />
+                          </StackPanel>
+                          <Grid Grid.Column="1" VerticalAlignment="Center">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="34"/></Grid.ColumnDefinitions>
+                            <Button x:Name="CheckUpdateButton" Style="{StaticResource CommandButtonStyle}" Click="CheckUpdate_OnClick" Margin="0">
+                              <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions><Path Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16" Margin="0,0,10,0" Data="{StaticResource IconRefresh}"/><TextBlock Grid.Column="1" Text="{DynamicResource CheckUpdates}" VerticalAlignment="Center"/></Grid>
+                            </Button>
+                            <Button x:Name="UpdateFrequencyMenuButton" Grid.Column="1" Style="{StaticResource ExpandCommandButtonStyle}" Width="34" Height="34" Margin="0"
+                                    ToolTip="{DynamicResource UpdateFrequency}" AutomationProperties.Name="{DynamicResource UpdateFrequency}"
+                                    PreviewMouseLeftButtonDown="ManagedPopupTrigger_OnPreviewMouseLeftButtonDown" Click="UpdateFrequencyMenuButton_OnClick">
+                              <Path Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Data="{StaticResource IconChevronDown}" />
+                            </Button>
+                            <Popup x:Name="UpdateFrequencyPopup" Style="{StaticResource FadePopupStyle}" Placement="Bottom"
+                                   PlacementTarget="{Binding ElementName=UpdateFrequencyMenuButton}" StaysOpen="True" AllowsTransparency="True"
+                                   VerticalOffset="6" Closed="UpdateFrequencyPopup_OnClosed">
+                              <Border MinWidth="176" Padding="6" CornerRadius="8" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                                <StackPanel>
+                                  <Button Tag="EveryStartup" Content="{DynamicResource UpdateEveryStartup}" Style="{StaticResource PopupMenuButtonStyle}" Click="UpdateFrequencyOption_OnClick" />
+                                  <Button Tag="Daily" Content="{DynamicResource UpdateDaily}" Style="{StaticResource PopupMenuButtonStyle}" Click="UpdateFrequencyOption_OnClick" />
+                                  <Button Tag="Weekly" Content="{DynamicResource UpdateWeekly}" Style="{StaticResource PopupMenuButtonStyle}" Click="UpdateFrequencyOption_OnClick" />
+                                  <Button Tag="ManualOnly" Content="{DynamicResource UpdateManualOnly}" Style="{StaticResource PopupMenuButtonStyle}" Click="UpdateFrequencyOption_OnClick" />
+                                </StackPanel>
+                              </Border>
+                            </Popup>
+                          </Grid>
+                        </Grid>
+                      </Border>
+                    </Border>
+                  </Grid>
+
+                  <!-- Data and diagnostics -->
+                  <Grid x:Name="SettingsDataSection" Style="{StaticResource SettingsSectionStyle}">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <StackPanel Margin="2,0,0,12">
+                      <TextBlock Text="{DynamicResource SettingsGroupData}" Style="{StaticResource SettingsSectionTitleStyle}" />
+                      <TextBlock Text="{DynamicResource SettingsGroupDataHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                    </StackPanel>
+                    <Border Grid.Row="1" Style="{StaticResource SettingsGroupCardStyle}">
+                      <StackPanel>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                              <TextBlock Text="{DynamicResource RuntimeProgressPersistence}" Style="{StaticResource SettingTitleStyle}" ToolTip="{DynamicResource RuntimeProgressPersistenceHelp}" />
+                              <TextBlock Text="{DynamicResource RuntimeProgressPersistenceDescription}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <CheckBox x:Name="RuntimeProgressPersistenceCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
+                                      AutomationProperties.Name="{DynamicResource RuntimeProgressPersistence}"
+                                      Checked="RuntimeProgressPersistenceCheckBox_OnChanged" Unchecked="RuntimeProgressPersistenceCheckBox_OnChanged" />
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                              <TextBlock Text="{DynamicResource DiagnosticDataCollection}" Style="{StaticResource SettingTitleStyle}" ToolTip="{DynamicResource DiagnosticDataCollectionHelp}" />
+                              <TextBlock Text="{DynamicResource DiagnosticDataCollectionDescription}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <CheckBox x:Name="DiagnosticDataCollectionCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
+                                      AutomationProperties.Name="{DynamicResource DiagnosticDataCollection}"
+                                      Checked="DiagnosticDataCollectionCheckBox_OnChanged" Unchecked="DiagnosticDataCollectionCheckBox_OnChanged" />
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                              <TextBlock Text="{DynamicResource SelfOverhead}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource SelfOverheadHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Text="{Binding SelfOverhead}" Style="{StaticResource CaptionStyle}" Foreground="{DynamicResource TextBrush}"
+                                       MaxWidth="320" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                       ToolTip="{DynamicResource SelfOverheadMemoryTip}" />
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingLastRowStyle}">
+                          <StackPanel>
+                            <TextBlock Text="{DynamicResource LocalData}" Style="{StaticResource SettingTitleStyle}" />
+                            <TextBlock Text="{DynamicResource LocalDataHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                            <Border Margin="0,12,0,0" Padding="14,10" CornerRadius="10" Background="{DynamicResource SurfaceRaisedBrush}">
+                              <Grid>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="170"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="{DynamicResource SettingsAndCustomProfilesData}" Style="{StaticResource CaptionStyle}" Margin="0,3,10,3" />
+                                <TextBlock Grid.Column="1" Text=".\settings.json" Style="{StaticResource DataPathTextStyle}" ToolTip="{DynamicResource ProgramDirectoryPathHelp}" />
+                                <TextBlock Grid.Row="1" Text="{DynamicResource BenefitLearningData}" Style="{StaticResource CaptionStyle}" Margin="0,3,10,3" />
+                                <TextBlock Grid.Row="1" Grid.Column="1" Text=".\benefit-learning.json" Style="{StaticResource DataPathTextStyle}" ToolTip="{DynamicResource ProgramDirectoryPathHelp}" />
+                                <TextBlock Grid.Row="2" Text="{DynamicResource RuntimeProgressData}" Style="{StaticResource CaptionStyle}" Margin="0,3,10,3" />
+                                <TextBlock Grid.Row="2" Grid.Column="1" Text=".\runtime-state.json" Style="{StaticResource DataPathTextStyle}" ToolTip="{DynamicResource ProgramDirectoryPathHelp}" />
+                                <TextBlock Grid.Row="3" Text="{DynamicResource ActivityHistory}" Style="{StaticResource CaptionStyle}" Margin="0,3,10,3" />
+                                <TextBlock Grid.Row="3" Grid.Column="1" Text=".\history.json" Style="{StaticResource DataPathTextStyle}" ToolTip="{DynamicResource ProgramDirectoryPathHelp}" />
+                                <TextBlock Grid.Row="4" Text="{DynamicResource ReboundHistory}" Style="{StaticResource CaptionStyle}" Margin="0,3,10,3" />
+                                <TextBlock Grid.Row="4" Grid.Column="1" Text=".\rebound-history.json" Style="{StaticResource DataPathTextStyle}" ToolTip="{DynamicResource ProgramDirectoryPathHelp}" />
+                                <TextBlock Grid.Row="5" Text="{DynamicResource DiagnosticCalibrationData}" Style="{StaticResource CaptionStyle}" Margin="0,3,10,3" />
+                                <TextBlock Grid.Row="5" Grid.Column="1" Text=".\diagnostics\calibration-metrics.jsonl" Style="{StaticResource DataPathTextStyle}" ToolTip="{DynamicResource DiagnosticFilesHelp}" />
+                                <TextBlock Grid.Row="6" Text="{DynamicResource DiagnosticLogData}" Style="{StaticResource CaptionStyle}" Margin="0,3,10,3" />
+                                <TextBlock Grid.Row="6" Grid.Column="1" Text=".\diagnostics\museram.log" Style="{StaticResource DataPathTextStyle}" ToolTip="{DynamicResource DiagnosticFilesHelp}" />
+                              </Grid>
+                            </Border>
+                            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                              <Button x:Name="OpenDataFolderButton" Style="{StaticResource ButtonStyle}" Padding="14,0" Click="OpenDataFolder_OnClick">
+                                <StackPanel Orientation="Horizontal"><Path Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16" Margin="0,0,8,0" Data="{StaticResource IconFolderOpen}"/><TextBlock Text="{DynamicResource OpenDataFolder}" VerticalAlignment="Center"/></StackPanel>
+                              </Button>
+                              <Button x:Name="DataMoreButton" Style="{StaticResource GhostIconButtonStyle}" Margin="6,0,0,0" VerticalAlignment="Center"
+                                      ToolTip="{DynamicResource MoreActions}" AutomationProperties.Name="{DynamicResource MoreActions}" Click="MoreMenuButton_OnClick">
+                                <Path Style="{StaticResource ButtonIconPathStyle}" Width="16" Height="16" Data="{StaticResource IconMoreHorizontal}" StrokeThickness="2.6" />
+                                <Button.ContextMenu>
+                                  <ContextMenu Style="{StaticResource ThemedContextMenuStyle}">
+                                    <MenuItem x:Name="ClearDiagnosticDataButton" Style="{StaticResource DangerMenuItemStyle}"
+                                              Header="{DynamicResource ClearDiagnosticData}" Click="ClearDiagnosticData_OnClick" />
+                                  </ContextMenu>
+                                </Button.ContextMenu>
+                              </Button>
+                            </StackPanel>
+                          </StackPanel>
+                        </Border>
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+
+                  <!-- About -->
+                  <Border x:Name="SettingsAboutPanel" Padding="20,16" CornerRadius="12" Background="{DynamicResource SurfaceRaisedBrush}">
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                      <Border Width="36" Height="36" CornerRadius="9" Background="{DynamicResource BrandLogoBrush}" VerticalAlignment="Center">
+                        <TextBlock Text="M" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource BrandLogoTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Border>
+                      <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                        <TextBlock Text="{DynamicResource Tagline}" Style="{StaticResource SettingTitleStyle}" TextWrapping="Wrap" />
+                        <TextBlock Text="{DynamicResource StarInvite}" Style="{StaticResource SettingDescriptionStyle}" />
+                      </StackPanel>
+                      <Button Grid.Column="3" Style="{StaticResource CommandButtonStyle}"
+                              Width="Auto" MinWidth="120" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="16,0,0,0" Click="OpenGitHub_OnClick">
+                        <StackPanel Orientation="Horizontal">
+                          <Path Style="{StaticResource ButtonIconPathStyle}" Width="14" Height="14" Data="{StaticResource IconStar}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                          <TextBlock Text="{DynamicResource StarOnGitHub}" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </Button>
+                    </Grid>
+                  </Border>
+                </StackPanel>
+                </ScrollViewer>
+              </Grid>
+              <TextBlock x:Name="SettingsNoResultsText" Text="{DynamicResource SettingsNoResults}" Style="{StaticResource CaptionStyle}" Margin="0,40,14,0" HorizontalAlignment="Center" VerticalAlignment="Top" Visibility="Collapsed" />
+            </Grid>
+          </Grid>
+        </Grid>
+      </Border>
     </Grid>
 
     <!-- Bottom-centred notifications; see MainWindow.Toast.cs. -->

@@ -1726,6 +1726,7 @@ public partial class MainWindow : Window
         System.Windows.Input.MouseButtonEventArgs e)
     {
         if (e.OriginalSource is not DependencyObject source) return;
+        CloseAccountMenuOnOutsideClick(source);
         if (FindAncestorButton(source) is { } trigger && ResolveManagedPopup(trigger) is not null)
         {
             return;
@@ -7404,7 +7405,7 @@ public partial class MainWindow : Window
         var switchStarted = Stopwatch.StartNew();
         _currentPageName = page.Name;
         var pageChanged = page.Visibility != Visibility.Visible;
-        foreach (var candidate in new[] { OverviewPage, ProcessesPage, ProtectionPage, ApplicationRulesPage, HistoryPage, CustomPage, SettingsPage, HealthPage })
+        foreach (var candidate in new[] { OverviewPage, ProcessesPage, ProtectionPage, ApplicationRulesPage, HistoryPage, CustomPage, HealthPage })
             candidate.Visibility = candidate == page ? Visibility.Visible : Visibility.Collapsed;
         if (pageChanged && IsLoaded) Reveal.Show(page, rise: 6);
         foreach (var navigation in NavigationButtons)
@@ -7888,9 +7889,8 @@ public partial class MainWindow : Window
             VerticalOffset = 6,
             StaysOpen = false,
             AllowsTransparency = true,
-            PopupAnimation = MotionPolicy.Current.IsEnabled
-                ? PopupAnimation.Fade
-                : PopupAnimation.None,
+            // Entrance comes from PopMotion, like every other menu.
+            PopupAnimation = PopupAnimation.None,
             Child = new Border
             {
                 Width = 320,
@@ -7902,6 +7902,7 @@ public partial class MainWindow : Window
                 Child = historyPopupContent
             }
         };
+        PopMotion.SetIsEnabled(historyPopup, true);
         var grid = new DataGrid
         {
             ItemsSource = rows,
