@@ -10,7 +10,7 @@ public partial class MainWindow
         ProcessRow? target,
         ProtectedOptimizationTarget? protectedTarget) : IEngineRunHooks
     {
-        public bool IsBusy => window._state.IsBusy;
+        public bool IsBusy => window._runtime.IsBusy;
         public long LongIdleEpisodeId => window._awayEpisode.EpisodeId;
         public string CurrentBuildId => MainWindow.CurrentBuildId;
         public string? TargetDisplayName => target?.Name ?? protectedTarget?.DisplayName;

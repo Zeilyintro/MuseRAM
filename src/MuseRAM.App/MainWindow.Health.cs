@@ -77,7 +77,7 @@ public partial class MainWindow
 
     private void InitializeHealth()
     {
-        _ = Task.Run(() => RunHealthStore(store => store.Prune(DateTimeOffset.Now), "prune"));
+        _runtime.PruneHealth();
         var timer = new DispatcherTimer { Interval = HealthBadgeStartupDelay };
         timer.Tick += (_, _) =>
         {

@@ -611,17 +611,27 @@ public sealed class MainWindowLayoutContractTests
         Assert.True(closeApplications > executionRecheck);
         Assert.True(finallyBlock > closeApplications);
         Assert.True(clearBusy > finallyBlock);
-        Assert.Contains("if (!_state.IsBusy) await RefreshSnapshotAsync();", code);
+        // The monitor tick lives in the engine runtime; deep release sets busy through the same runtime.
+        Assert.Contains("if (!IsBusy) await RefreshSnapshotAsync();", code);
+        Assert.Contains("private void SetBusyState(bool isBusy) => _runtime.SetBusy(isBusy);", code);
+        Assert.Contains("new EngineRuntime(_engine, new DispatcherSynchronizationContext(Dispatcher, DispatcherPriority.Background), this, this);", code);
         // The visible-collection refresh now runs in the engine's last observation hook, which
         // RefreshSnapshotAsync awaits before the unattended busy guard.
         var observationHook = MethodBody(code, "void IEngineObservationHooks.AfterLongTermRetryPermissionsUpdated", "bool IEngineObservationHooks.TryUpdateSettings");
         Assert.Contains("UpdateVisibleProcessCollections();", observationHook);
         var observe = MethodBody(code, "public async Task<EngineObservationOutcome> ObserveAsync", "internal void PruneLastTrimHistory");
         Assert.EndsWith("hooks.AfterLongTermRetryPermissionsUpdated(_currentMemory);\n        return new EngineObservationOutcome(true, applicationRules);", observe[..(observe.LastIndexOf(';') + 1)]);
-        var visibleCollectionsUpdate = code.IndexOf("var observation = await _engine.ObserveAsync(this);", StringComparison.Ordinal);
-        var unattendedBusyGuard = code.IndexOf("if (!_state.IsBusy)", visibleCollectionsUpdate, StringComparison.Ordinal);
-        var scheduledDue = code.IndexOf("var scheduledOptimizationDue", unattendedBusyGuard, StringComparison.Ordinal);
-        Assert.True(unattendedBusyGuard > visibleCollectionsUpdate);
+        // Observation (and its visible-collection hook) runs in the engine runtime before due work;
+        // due work re-checks busy before deciding on scheduled optimization.
+        var observeAndRun = MethodBody(code, "private async Task<bool> ObserveAndRunAsync", "public void UpdateMonitoringInterval");
+        var visibleCollectionsUpdate = observeAndRun.IndexOf("var observation = await _engine.ObserveAsync(this);", StringComparison.Ordinal);
+        var dueWork = observeAndRun.IndexOf("await _engine.RunDueWorkAsync(observation.ApplicationRules, this);", StringComparison.Ordinal);
+        Assert.True(visibleCollectionsUpdate >= 0);
+        Assert.True(dueWork > visibleCollectionsUpdate);
+        var runDueWork = MethodBody(code, "internal async Task RunDueWorkAsync", "if (scheduledOptimizationDue)");
+        var unattendedBusyGuard = runDueWork.IndexOf("if (!hooks.IsBusy)", StringComparison.Ordinal);
+        var scheduledDue = runDueWork.IndexOf("var scheduledOptimizationDue", StringComparison.Ordinal);
+        Assert.True(unattendedBusyGuard >= 0);
         Assert.True(scheduledDue > unattendedBusyGuard);
         Assert.True(CountOccurrences(code, "TryOpenSafeDeepReleaseProcess(target)") >= 3);
         Assert.Contains("await Task.Run(() =>", code[closeApplications..]);
@@ -3018,7 +3028,7 @@ public sealed class MainWindowLayoutContractTests
     {
         var document = LoadDocument();
         var code = CodeText();
-        var loadSettings = MethodBody(code, "private void LoadSettingsIntoControls", "private async Task<bool> RefreshSnapshotAsync");
+        var loadSettings = MethodBody(code, "private void LoadSettingsIntoControls", "private Task<bool> RefreshSnapshotAsync");
         var stableTab = MethodBody(code, "private void CustomStableSuppressionTab_OnClick", "private void ShowCustomConfigurationSection");
         var editable = MethodBody(code, "private void SetStableSuppressionEditorEditable", "private void CopyStableSuppressionProfile_OnClick");
 
@@ -3770,6 +3780,7 @@ public sealed class MainWindowLayoutContractTests
         var parts = new[] { CodeFixturePath() }
             .Concat(Directory.GetFiles(directory, "MainWindow.*.cs").Where(path => !path.EndsWith("MainWindow.xaml.cs", StringComparison.OrdinalIgnoreCase)).OrderBy(path => path, StringComparer.Ordinal))
             .Concat(Directory.GetFiles(directory, "EngineHost*.cs").OrderBy(path => path, StringComparer.Ordinal))
+            .Concat(Directory.GetFiles(directory, "EngineRuntime*.cs").OrderBy(path => path, StringComparer.Ordinal))
             .Concat(new[] { Path.Combine(directory, "TrayIconHost.cs") })
             .Concat(new[] { "IEngineObservationHooks.cs", "EngineObservationOutcome.cs", "IEngineRunHooks.cs", "IEngineScheduleHooks.cs", "IEngineSubsystemHooks.cs" }.Select(name => Path.Combine(directory, name)))
             .Concat(new[] { "DialogChrome.cs", "TrayFlyout.cs" }.Select(name => Path.Combine(directory, name)));

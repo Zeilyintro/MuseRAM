@@ -68,17 +68,15 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
     private ActivityThresholdShadowTracker _activityThresholdShadowTracker => _engine.ActivityThresholdShadowTracker;
     private DiagnosticLog _diagnosticLog => _engine.DiagnosticLog;
     private readonly WindowsServiceManager _serviceManager = new();
-    private readonly DispatcherTimer _monitorTimer = new() { Interval = MonitoringIntervalPolicy.IdleInterval };
+    private readonly EngineRuntime _runtime;
     private readonly DispatcherTimer _memoryTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _actionCountdownTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _uiResponsivenessTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
-    private readonly long _sessionStartedTimestamp = Stopwatch.GetTimestamp();
-    private readonly DateTimeOffset _museRamStartedAt = DateTimeOffset.UtcNow;
-    private TimeSpan _restoredSessionUptime;
+    private DateTimeOffset _museRamStartedAt => _runtime.MuseRamStartedAt;
+    private TimeSpan _restoredSessionUptime { get => _runtime.RestoredSessionUptime; set => _runtime.RestoredSessionUptime = value; }
     private IReadOnlyList<ApplicationOptimizationRuleTargetProgress> _pendingApplicationRuleProgress { get => _engine.PendingApplicationRuleProgress; set => _engine.PendingApplicationRuleProgress = value; }
     private CancellationTokenSource? _responsivenessCancellation;
     private object _calibrationWriteQueueGate => _engine.CalibrationWriteQueueGate;
-    private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private Dictionary<int, DateTimeOffset> _lastTrimTimes => _engine.LastTrimTimes;
     private Dictionary<int, long> _lastTrimProcessStartTimes => _engine.LastTrimProcessStartTimes;
     private readonly System.Drawing.Icon _applicationIcon;
@@ -123,6 +121,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
     private readonly HashSet<Popup> _openApplicationRulePopups = new();
     private readonly HashSet<Button> _suppressedPopupTriggerClicks = new();
     private bool _exitRequested;
+    private bool _preparedForExit;
     private bool _revealAfterRendering;
     private readonly bool _startHidden;
     private string _currentPageName = "OverviewPage";
@@ -185,6 +184,9 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         // Before InitializeComponent: fields moved into the engine used to exist while XAML loads,
         // and control events raised during loading read them through the forwarding properties.
         _engine = new EngineHost(CurrentAppVersion);
+        _runtime = new EngineRuntime(_engine, new DispatcherSynchronizationContext(Dispatcher, DispatcherPriority.Background), this, this);
+        _runtime.BusyChanged += ApplyBusyState;
+        _runtime.RefreshStatus += (key, args) => _state.Status = args.Length == 0 ? T(key) : TF(key, args);
         InitializeComponent();
         InputModality.Attach(this);
         DataContext = _state;
@@ -192,20 +194,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         var benefitLearningLoad = _engine.BenefitLearningLoad;
         _settingsLoadedSafely = settingsLoad.ErrorMessage is null;
         _settingsWriteAvailable = _settingsLoadedSafely;
-        if (_settings.RuntimeProgressPersistenceEnabled)
-        {
-            var runtimeProgressLoad = _runtimeProgressStore.LoadWithStatus(DateTimeOffset.UtcNow);
-            if (runtimeProgressLoad.Progress is { } progress)
-                LoadRuntimeProgress(progress, DateTimeOffset.UtcNow);
-            if (!string.IsNullOrWhiteSpace(runtimeProgressLoad.ErrorMessage))
-                _diagnosticLog.Warning($"Runtime progress was ignored: {runtimeProgressLoad.ErrorMessage}");
-        }
-        var reboundHistoryLoad = _reboundHistoryStore.LoadWithStatus(DateTimeOffset.UtcNow);
-        if (reboundHistoryLoad.History is { } reboundHistory)
-            LoadReboundHistory(reboundHistory);
-        if (!string.IsNullOrWhiteSpace(reboundHistoryLoad.ErrorMessage))
-            _diagnosticLog.Warning($"Rebound history was ignored: {reboundHistoryLoad.ErrorMessage}");
-        _lastRuntimeProgressSaveAt = DateTimeOffset.UtcNow;
+        _runtime.LoadProgressAndReboundHistory(ReportRestoredMetric);
         var commandLineArguments = Environment.GetCommandLineArgs();
         _startHidden = StartupLaunchPolicy.ShouldStartHidden(commandLineArguments);
         if (_startHidden)
@@ -222,24 +211,21 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
                 : null;
         if (settingsLoad.Migrated) _diagnosticLog.Info("Migrated settings.json to schema version 1.");
         if (benefitLearningLoad.Migrated) _diagnosticLog.Info($"Migrated benefit-learning.json to schema version {BenefitLearningStore.CurrentSchemaVersion}.");
-        _activityHistory.AddRange(_historyStore.Load());
+        _runtime.LoadActivityHistory();
         RefreshActivityHistory();
         ApplyTheme(IsLightThemeActive());
         _applicationIcon = LoadApplicationIcon();
         _trayIcon = CreateTrayIcon();
         UpdateTrayMemoryIcon();
         SystemEvents.UserPreferenceChanged += SystemEvents_OnUserPreferenceChanged;
-        _monitorTimer.Tick += async (_, _) =>
-        {
-            if (!_state.IsBusy) await RefreshSnapshotAsync();
-            CollectAfterHiddenSample();
-        };
         _memoryTimer.Tick += (_, _) => RefreshMemoryMetrics();
         _actionCountdownTimer.Tick += (_, _) => UpdateActionCountdowns();
         _uiResponsivenessTimer.Tick += UiResponsivenessTimer_OnTick;
         BenefitLearningPanel.IsVisibleChanged += (_, _) => RefreshBenefitLearningAnalysis();
+        _runtime.IsVisible = IsVisible;
         IsVisibleChanged += (_, _) =>
         {
+            _runtime.IsVisible = IsVisible;
             RefreshSpinnerActivity();
             SyncProtectionSuggestionShimmerWithVisibility();
         };
@@ -313,10 +299,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         RefreshProtectedList();
         RefreshApplicationRuleList();
         SelectNavigation(OverviewPage, "概览");
-        await RefreshSnapshotAsync();
-        await Task.Delay(300);
-        await RefreshSnapshotAsync();
-        _monitorTimer.Start();
+        await _runtime.StartAsync();
         _memoryTimer.Start();
         _actionCountdownTimer.Start();
         UpdateActionCountdowns();
@@ -383,41 +366,8 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         EnsureStableSuppressionEditorSelection();
     }
 
-    private async Task<bool> RefreshSnapshotAsync(bool waitForCurrentRefresh = false)
-    {
-        if (waitForCurrentRefresh)
-        {
-            await _refreshGate.WaitAsync();
-        }
-        else if (!await _refreshGate.WaitAsync(0))
-        {
-            return false;
-        }
-
-        try
-        {
-            var observation = await _engine.ObserveAsync(this);
-            if (!observation.MemorySnapshotAvailable)
-            {
-                _state.Status = T("StatusMemoryUnavailable");
-                return false;
-            }
-            var applicationRules = observation.ApplicationRules;
-            await _engine.RunDueWorkAsync(applicationRules, this);
-            return true;
-        }
-        catch (Exception exception)
-        {
-            _state.Status = TF("StatusRefreshSkippedFormat", exception.Message);
-            _diagnosticLog.Warning("Monitoring refresh was skipped.", exception);
-            return false;
-        }
-        finally
-        {
-            _refreshGate.Release();
-            UpdateMonitoringInterval();
-        }
-    }
+    private Task<bool> RefreshSnapshotAsync(bool waitForCurrentRefresh = false) =>
+        _runtime.RefreshSnapshotAsync(waitForCurrentRefresh);
 
     private bool CanRunUnattendedOptimization() => _engine.CanRunUnattendedOptimization();
 
@@ -455,16 +405,9 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
                 : TF("SessionUptimeMinutesFormat", (int)elapsed.TotalMinutes);
     }
 
-    private TimeSpan CurrentSessionUptime()
-    {
-        var currentProcessUptime = Stopwatch.GetElapsedTime(_sessionStartedTimestamp);
-        return _restoredSessionUptime > TimeSpan.MaxValue - currentProcessUptime
-            ? TimeSpan.MaxValue
-            : _restoredSessionUptime + currentProcessUptime;
-    }
+    private TimeSpan CurrentSessionUptime() => _runtime.CurrentSessionUptime();
 
-    private DateTimeOffset ApplicationRuleMuseRamStartedAt() =>
-        _museRamStartedAt - _restoredSessionUptime;
+    private DateTimeOffset ApplicationRuleMuseRamStartedAt() => _runtime.ApplicationRuleMuseRamStartedAt();
 
     private void RefreshMemoryMetrics()
     {
@@ -6412,16 +6355,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         if (OverviewPage.Visibility == Visibility.Visible) UpdatePreviewRows();
     }
 
-    private void UpdateMonitoringInterval()
-    {
-        var desired = MonitoringIntervalPolicy.Resolve(
-            _settings.AutoOptimization,
-            _reboundTracker.IsTracking(DateTimeOffset.Now) ||
-            _applicationReboundDetailTracker.IsTracking(DateTimeOffset.Now) ||
-            // A capped program must be watched closely: the fault guard acts per sample.
-            _memoryCaps.CappedProcesses.Count > 0);
-        if (_monitorTimer.Interval != desired) _monitorTimer.Interval = desired;
-    }
+    private void UpdateMonitoringInterval() => _runtime.UpdateMonitoringInterval();
 
     private void LanguageBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -9834,7 +9768,9 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         bool applicationRule = false,
         string? runId = null) => _engine.CreateOptimizationRunContext(settings, manual, scheduled, longIdle, applicationRule, runId);
 
-    private void SetBusyState(bool isBusy)
+    private void SetBusyState(bool isBusy) => _runtime.SetBusy(isBusy);
+
+    private void ApplyBusyState(bool isBusy)
     {
         _state.IsBusy = isBusy;
         OptimizeNowButton.IsEnabled = !isBusy;
@@ -10004,18 +9940,18 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         return false;
     }
 
-    private void LoadRuntimeProgress(RuntimeProgressDocument progress, DateTimeOffset now)
+    private void LoadRuntimeProgress(RuntimeProgressDocument progress, DateTimeOffset now) =>
+        _runtime.LoadRuntimeProgress(progress, now, ReportRestoredMetric);
+
+    private void ReportRestoredMetric(string metric, long bytes)
     {
-        _engine.LoadRuntimeProgress(progress, now, ref _restoredSessionUptime, (metric, bytes) =>
+        switch (metric)
         {
-            switch (metric)
-            {
-                case "RecentTrim": _state.RecentTrim = FormatMetricBytes(bytes); break;
-                case "BoostNetGain": _state.BoostNetGain = FormatMetricBytes(bytes); break;
-                case "CumulativeTrim": _state.CumulativeTrim = FormatMetricBytes(bytes); break;
-                case "CumulativeNetGain": _state.CumulativeNetGain = FormatMetricBytes(bytes); break;
-            }
-        });
+            case "RecentTrim": _state.RecentTrim = FormatMetricBytes(bytes); break;
+            case "BoostNetGain": _state.BoostNetGain = FormatMetricBytes(bytes); break;
+            case "CumulativeTrim": _state.CumulativeTrim = FormatMetricBytes(bytes); break;
+            case "CumulativeNetGain": _state.CumulativeNetGain = FormatMetricBytes(bytes); break;
+        }
     }
 
     private void LoadReboundHistory(ReboundHistoryDocument document) => _engine.LoadReboundHistory(document);
@@ -10087,7 +10023,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         var metric = new MonitoringCalibrationMetric(
             now,
             _lastProcessCaptureDuration.TotalMilliseconds,
-            _monitorTimer.Interval.TotalSeconds,
+            _runtime.MonitoringInterval.TotalSeconds,
             _families.Sum(family => family.Processes.Count),
             _families.Count,
             _settings.AutoOptimization,
@@ -10546,20 +10482,38 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         Close();
     }
 
+    private void DrainRuntimeRefresh()
+    {
+        var drain = _runtime.DrainRefreshAsync();
+        if (!drain.IsCompleted)
+        {
+            var frame = new DispatcherFrame();
+            _ = FinishDrainAsync();
+            Dispatcher.PushFrame(frame);
+
+            async Task FinishDrainAsync()
+            {
+                try { await drain; }
+                finally { frame.Continue = false; }
+            }
+        }
+        drain.GetAwaiter().GetResult();
+    }
+
     private void PrepareForExit()
     {
-        ShutdownFreeze();
+        if (_preparedForExit) return;
+        _preparedForExit = true;
+        DrainRuntimeRefresh();
+        _runtime.BeginShutdown();
         ShutdownMemoryCaps();
-        SynchronizeReboundRunHistory(DateTimeOffset.Now);
-        SaveReboundHistoryIfDue(DateTimeOffset.Now, force: true);
-        SaveRuntimeProgressIfDue(force: true);
-        FlushHealth();
+        _runtime.SaveShutdownState();
         _exitRequested = true;
-        _monitorTimer.Stop();
+        _runtime.StopMonitoring();
         _memoryTimer.Stop();
         _actionCountdownTimer.Stop();
         StopResponsivenessMonitoring();
-        FlushCalibrationWrites();
+        _runtime.CompleteShutdown();
         SystemEvents.UserPreferenceChanged -= SystemEvents_OnUserPreferenceChanged;
         _trayMenu.IsOpen = false;
         _trayFlyout?.Close();

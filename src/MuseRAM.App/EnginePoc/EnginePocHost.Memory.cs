@@ -22,7 +22,7 @@ internal sealed partial class EnginePocHost
             var values = new[]
             {
                 DateTimeOffset.Now.ToString("O", CultureInfo.InvariantCulture),
-                Stopwatch.GetElapsedTime(_sessionStartedTimestamp).TotalMinutes.ToString("0.000", CultureInfo.InvariantCulture),
+                _runtime.CurrentProcessUptime.TotalMinutes.ToString("0.000", CultureInfo.InvariantCulture),
                 _engine.ProcessSampler.LastSelfPrivateWorkingSetBytes.ToString(CultureInfo.InvariantCulture),
                 process.WorkingSet64.ToString(CultureInfo.InvariantCulture),
                 process.PrivateMemorySize64.ToString(CultureInfo.InvariantCulture),

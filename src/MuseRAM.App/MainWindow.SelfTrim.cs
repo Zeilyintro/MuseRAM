@@ -47,16 +47,4 @@ public partial class MainWindow
         SelfMemoryTrim.Run(_diagnosticLog);
     }
 
-    /// <summary>
-    /// While hidden, collect gen0 right after each process sample. Each sample leaves ~1-2 MB of
-    /// garbage; left to the default budget the GC walks through ~15 MB of fresh pages before
-    /// collecting. Measured over 6 minutes hidden: private working set ~42 -> ~34 MB,
-    /// GC pause +1.5 ms per minute, managed heap stable.
-    /// </summary>
-    private void CollectAfterHiddenSample()
-    {
-        if (IsVisible || _exitRequested) return;
-        GC.Collect(0, GCCollectionMode.Forced, blocking: true);
-    }
-
 }

@@ -12,11 +12,7 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
 {
     private static readonly string CurrentAppVersion = typeof(EnginePocHost).Assembly.GetName().Version?.ToString() ?? "unknown";
     private readonly EngineHost _engine;
-    private readonly long _sessionStartedTimestamp = Stopwatch.GetTimestamp();
-    private readonly DateTimeOffset _museRamStartedAt = DateTimeOffset.UtcNow;
-    private TimeSpan _restoredSessionUptime;
-    private readonly SemaphoreSlim _refreshGate = new(1, 1);
-    private readonly Forms.Timer _monitorTimer = new() { Interval = (int)MonitoringIntervalPolicy.IdleInterval.TotalMilliseconds };
+    private readonly EngineRuntime _runtime;
     private readonly Forms.Timer _memoryTimer = new() { Interval = 3000 };
     private readonly Forms.Timer _selfTrimTimer = new() { Interval = 20_000 };
     private readonly Forms.Timer _recordTimer = new() { Interval = 60_000 };
@@ -27,10 +23,9 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
     private readonly Forms.Control _messageWindow = new();
     private WinEventDelegate? _foregroundHookProc;
     private IntPtr _foregroundHook;
-    private bool _busy;
+    private bool _busy => _runtime.IsBusy;
     private bool _exitRequested;
     private bool _preparedForExit;
-    private Task _activeRefresh = Task.CompletedTask;
     private DiagnosticLog Log => _engine.DiagnosticLog;
 
     public static int Run(string[] args)
@@ -72,32 +67,19 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
     internal EnginePocHost(EngineHost engine)
     {
         _engine = engine;
+        _runtime = new EngineRuntime(engine, SynchronizationContext.Current!, this, this);
     }
 
     private async Task InitializeAsync()
     {
         _engine.SettingsWriteAvailable = _engine.SettingsLoad.ErrorMessage is null;
-        if (_engine.Settings.RuntimeProgressPersistenceEnabled)
-        {
-            var loaded = _engine.RuntimeProgressStore.LoadWithStatus(DateTimeOffset.UtcNow);
-            if (loaded.Progress is { } progress)
-            {
-                _engine.LoadRuntimeProgress(progress, DateTimeOffset.UtcNow, ref _restoredSessionUptime);
-            }
-            if (!string.IsNullOrWhiteSpace(loaded.ErrorMessage))
-                Log.Warning($"Runtime progress was ignored: {loaded.ErrorMessage}");
-        }
-        var rebound = _engine.ReboundHistoryStore.LoadWithStatus(DateTimeOffset.UtcNow);
-        if (rebound.History is { } history) _engine.LoadReboundHistory(history);
-        if (!string.IsNullOrWhiteSpace(rebound.ErrorMessage))
-            Log.Warning($"Rebound history was ignored: {rebound.ErrorMessage}");
-        _engine.LastRuntimeProgressSaveAt = DateTimeOffset.UtcNow;
+        _runtime.LoadProgressAndReboundHistory();
         if (_engine.SettingsLoad.Migrated) Log.Info("Migrated settings.json to schema version 1.");
         if (_engine.BenefitLearningLoad.Migrated)
             Log.Info($"Migrated benefit-learning.json to schema version {BenefitLearningStore.CurrentSchemaVersion}.");
         if (_engine.SettingsLoad.ErrorMessage is { } settingsError) Log.Warning(Text("SettingsLoadFailureFormat", settingsError));
         else if (_engine.BenefitLearningLoad.ErrorMessage is { } learningError) Log.Warning(Text("BenefitLearningLoadFailureFormat", learningError));
-        _engine.ActivityHistory.AddRange(_engine.HistoryStore.Load());
+        _runtime.LoadActivityHistory();
 
         _icon = !string.IsNullOrWhiteSpace(Environment.ProcessPath) && Icon.ExtractAssociatedIcon(Environment.ProcessPath) is { } icon
             ? icon : (Icon)SystemIcons.Application.Clone();
@@ -110,11 +92,6 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
             if (e.Button == Forms.MouseButtons.Right) _menu.Show(Forms.Cursor.Position);
         };
         UpdateTray();
-        _monitorTimer.Tick += async (_, _) =>
-        {
-            if (!_busy && !_exitRequested) await RefreshSnapshotAsync();
-            if (!_exitRequested) GC.Collect(0, GCCollectionMode.Forced, blocking: true);
-        };
         _memoryTimer.Tick += (_, _) =>
         {
             if (!_engine.MemoryStatus.TryGetSnapshot(out var memory)) return;
@@ -135,59 +112,22 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
         _recordTimer.Start();
         _assembliesTimer.Start();
         _engine.AttachSubsystemHooks(this);
-        _engine.LiftCapsLeftByPreviousRun();
+        _runtime.LiftCapsLeftByPreviousRun();
         _foregroundHookProc = OnForegroundChanged;
         _foregroundHook = SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, _foregroundHookProc, 0, 0, 0);
         if (_foregroundHook == IntPtr.Zero) throw new InvalidOperationException("Engine PoC foreground hook could not be installed.");
-        _engine.ResumeFreezesLeftByPreviousRun();
-        _ = Task.Run(() => _engine.RunHealthStore(store => store.Prune(DateTimeOffset.Now), "prune"));
+        _runtime.ResumeFreezesLeftByPreviousRun();
+        _runtime.PruneHealth();
         _ = _messageWindow.Handle;
         Microsoft.Win32.SystemEvents.SessionEnding += OnSessionEnding;
-        _engine.InitializeGlobalReclaimStartupDelayEligibility(_museRamStartedAt);
-        await RefreshSnapshotAsync();
-        await Task.Delay(300);
+        _engine.InitializeGlobalReclaimStartupDelayEligibility(_runtime.MuseRamStartedAt);
+        await _runtime.StartAsync();
         if (_exitRequested) return;
-        await RefreshSnapshotAsync();
-        if (_exitRequested) return;
-        _monitorTimer.Start();
         _memoryTimer.Start();
     }
 
-    internal Task<bool> RefreshSnapshotAsync(bool waitForCurrentRefresh = false)
-    {
-        var task = RefreshCoreAsync(waitForCurrentRefresh);
-        if (!task.IsCompleted) _activeRefresh = task;
-        return task;
-    }
-
-    private async Task<bool> RefreshCoreAsync(bool waitForCurrentRefresh)
-    {
-        if (_exitRequested) return false;
-        if (waitForCurrentRefresh) await _refreshGate.WaitAsync();
-        else if (!await _refreshGate.WaitAsync(0)) return false;
-        try { return await ObserveAndRunAsync(); }
-        finally
-        {
-            _refreshGate.Release();
-            UpdateMonitoringInterval();
-        }
-    }
-
-    private async Task<bool> ObserveAndRunAsync()
-    {
-        try
-        {
-            var observation = await _engine.ObserveAsync(this);
-            if (!observation.MemorySnapshotAvailable || _exitRequested) return false;
-            await _engine.RunDueWorkAsync(observation.ApplicationRules, this);
-            return true;
-        }
-        catch (Exception exception)
-        {
-            Log.Warning("Monitoring refresh was skipped.", exception);
-            return false;
-        }
-    }
+    internal Task<bool> RefreshSnapshotAsync(bool waitForCurrentRefresh = false) =>
+        _runtime.RefreshSnapshotAsync(waitForCurrentRefresh);
 
     private void UpdateTray()
     {
@@ -196,24 +136,14 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
         _tray?.UpdateTrayMemoryIcon(_engine.Settings.ShowMemoryUsageInTrayIcon, percent, tooltip[..Math.Min(63, tooltip.Length)]);
     }
 
-    public void UpdateMonitoringInterval()
-    {
-        var desired = MonitoringIntervalPolicy.Resolve(_engine.Settings.AutoOptimization,
-            _engine.ReboundTracker.IsTracking(DateTimeOffset.Now) ||
-            _engine.ApplicationReboundDetailTracker.IsTracking(DateTimeOffset.Now) ||
-            _engine.MemoryCaps.CappedProcesses.Count > 0);
-        if (_monitorTimer.Interval != (int)desired.TotalMilliseconds)
-            _monitorTimer.Interval = (int)desired.TotalMilliseconds;
-    }
+    public void UpdateMonitoringInterval() => _runtime.UpdateMonitoringInterval();
 
     private void OnForegroundChanged(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId, uint threadId, uint time)
     {
         if (window == IntPtr.Zero) return;
-        if (_engine.MemoryCaps.CappedProcesses.Count == 0 && _engine.Freezes.FrozenApplications.Count == 0) return;
+        if (!_runtime.HasForegroundWork) return;
         if (GetWindowThreadProcessId(window, out var processId) == 0 || processId > int.MaxValue) return;
-        _engine.ThawOnForeground((int)processId);
-        var action = _engine.MemoryCaps.LiftProcess((int)processId, MemoryCapLiftReason.Foreground);
-        if (action is not null) _engine.ReportMemoryCapActions(new[] { action });
+        _runtime.OnForegroundProcess((int)processId);
     }
 
     private void OnSessionEnding(object? sender, Microsoft.Win32.SessionEndingEventArgs e)
@@ -223,7 +153,7 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
             _messageWindow.Invoke(() =>
             {
                 _exitRequested = true;
-                _engine.ReportThaw(_engine.Freezes.ThawAll(ThawReason.SessionEnding));
+                _runtime.OnSessionEnding();
                 PrepareForExit();
                 ExitThread();
             });
@@ -235,28 +165,33 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
         _exitRequested = true;
         // Drain asynchronous sampling/optimization while the pump is still alive, so nothing
         // can acquire a new cap or enqueue a write after shutdown has persisted the final state.
-        await _activeRefresh;
+        await _runtime.DrainRefreshAsync();
         PrepareForExit();
         ExitThread();
+    }
+
+    private void DrainRuntimeRefresh()
+    {
+        var drain = _runtime.DrainRefreshAsync();
+        // Session ending and Dispose are synchronous; keep the owner pump alive while draining.
+        while (!drain.IsCompleted) Forms.Application.DoEvents();
+        drain.GetAwaiter().GetResult();
     }
 
     private void PrepareForExit()
     {
         if (_preparedForExit) return;
         _preparedForExit = true;
-        _engine.ShutdownFreeze();
+        DrainRuntimeRefresh();
+        _runtime.BeginShutdown();
         if (_foregroundHook != IntPtr.Zero) { UnhookWinEvent(_foregroundHook); _foregroundHook = IntPtr.Zero; }
-        _engine.ReportMemoryCapActions(_engine.MemoryCaps.LiftAll(MemoryCapLiftReason.Exit));
-        _engine.SynchronizeReboundRunHistory(DateTimeOffset.Now);
-        _engine.SaveReboundHistoryIfDue(DateTimeOffset.Now, force: true);
-        _engine.SaveRuntimeProgressIfDue(this, force: true);
-        _engine.FlushHealth();
-        _monitorTimer.Stop();
+        _runtime.SaveShutdownState();
+        _runtime.StopMonitoring();
         _memoryTimer.Stop();
         _selfTrimTimer.Stop();
         _recordTimer.Stop();
         _assembliesTimer.Stop();
-        _engine.FlushCalibrationWrites();
+        _runtime.CompleteShutdown();
         Microsoft.Win32.SystemEvents.SessionEnding -= OnSessionEnding;
         _tray?.Dispose();
         _tray = null;
@@ -269,14 +204,13 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
         if (disposing)
         {
             PrepareForExit();
-            _monitorTimer.Dispose();
+            _runtime.Dispose();
             _memoryTimer.Dispose();
             _selfTrimTimer.Dispose();
             _recordTimer.Dispose();
             _assembliesTimer.Dispose();
             _menu.Dispose();
             _messageWindow.Dispose();
-            _refreshGate.Dispose();
         }
         base.Dispose(disposing);
     }

@@ -22,7 +22,7 @@ public partial class MainWindow
     {
         ResumeFreezesLeftByPreviousRun();
         if (System.Windows.Application.Current is { } application)
-            application.SessionEnding += (_, _) => ReportThaw(_freezes.ThawAll(ThawReason.SessionEnding));
+            application.SessionEnding += (_, _) => _runtime.OnSessionEnding();
     }
 
     private void UpdateFreezeMenuItems(ProcessRow? row)
@@ -144,7 +144,7 @@ public partial class MainWindow
     private void PersistFrozenProcesses(IEnumerable<FrozenProcessIdentity>? pending = null) => _engine.PersistFrozenProcesses(pending);
 
     /// <summary>A crash or kill must not leave a program frozen: resume whatever the last run recorded.</summary>
-    private void ResumeFreezesLeftByPreviousRun() => _engine.ResumeFreezesLeftByPreviousRun();
+    private void ResumeFreezesLeftByPreviousRun() => _runtime.ResumeFreezesLeftByPreviousRun();
 
     private bool ShowFreezePrompt(string applicationName)
     {

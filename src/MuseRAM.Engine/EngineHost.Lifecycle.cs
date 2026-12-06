@@ -4,6 +4,15 @@ namespace MuseRAM.Engine;
 
 public sealed partial class EngineHost
 {
+    internal EngineHost(string currentAppVersion, string dataDirectory,
+        Func<IReadOnlyList<ProcessSnapshot>> captureProcesses,
+        ProcessFreezeController freezes, BackgroundMemoryCapController memoryCaps)
+        : this(currentAppVersion, dataDirectory, captureProcesses)
+    {
+        _freezes = freezes;
+        _memoryCaps = memoryCaps;
+    }
+
     internal void LoadRuntimeProgress(RuntimeProgressDocument progress, DateTimeOffset now,
         ref TimeSpan restoredSessionUptime, Action<string, long>? reportMetric = null)
     {

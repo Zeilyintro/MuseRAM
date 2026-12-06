@@ -5,7 +5,7 @@ namespace MuseRAM.App;
 internal sealed partial class EnginePocHost
 {
     public bool IsBusy => _busy;
-    public void SetBusy(bool busy) => _busy = busy;
+    public void SetBusy(bool busy) => _runtime.SetBusy(busy);
     public long LongIdleEpisodeId => _engine.AwayEpisode.EpisodeId;
     public string CurrentBuildId => typeof(EnginePocHost).Assembly.ManifestModule.ModuleVersionId.ToString("N");
     public string? TargetDisplayName => null;
@@ -18,12 +18,7 @@ internal sealed partial class EnginePocHost
         return new UiYield(continuation => context.Post(_ => continuation(), null));
     }
 
-    Task<bool> IEngineRunHooks.RefreshSnapshotAsync() =>
-        // RunDueWork owns the gate already. Busy is set before a global reclaim asks for
-        // its fresh sample; running that sample under the existing gate avoids self-waiting.
-        _busy && _refreshGate.CurrentCount == 0
-            ? ObserveAndRunAsync()
-            : RefreshSnapshotAsync(waitForCurrentRefresh: true);
+    Task<bool> IEngineRunHooks.RefreshSnapshotAsync() => _runtime.RefreshSnapshotAsync(waitForCurrentRefresh: true);
 
     public ProcessFamilySnapshot[] ResolveTargetFamilies() => Array.Empty<ProcessFamilySnapshot>();
     public bool ConfirmForegroundOptimization(string? targetDisplayName)
@@ -61,15 +56,8 @@ internal sealed partial class EnginePocHost
         ? $"应用优化规则找到 {candidateCount} 个目标。"
         : "应用优化规则当前没有可处理目标。";
 
-    public TimeSpan CurrentSessionUptime()
-    {
-        var currentProcessUptime = StopwatchElapsed();
-        return _restoredSessionUptime > TimeSpan.MaxValue - currentProcessUptime
-            ? TimeSpan.MaxValue : _restoredSessionUptime + currentProcessUptime;
-    }
-
-    private TimeSpan StopwatchElapsed() => System.Diagnostics.Stopwatch.GetElapsedTime(_sessionStartedTimestamp);
-    public DateTimeOffset ApplicationRuleMuseRamStartedAt() => _museRamStartedAt - _restoredSessionUptime;
+    public TimeSpan CurrentSessionUptime() => _runtime.CurrentSessionUptime();
+    public DateTimeOffset ApplicationRuleMuseRamStartedAt() => _runtime.ApplicationRuleMuseRamStartedAt();
     public void RecordLongIdleOptimization(long episodeId, int succeeded)
     {
         _engine.ObserveLongIdlePresence();

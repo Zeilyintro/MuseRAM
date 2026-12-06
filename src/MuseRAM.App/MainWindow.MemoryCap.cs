@@ -45,11 +45,9 @@ public partial class MainWindow
         uint threadId, uint time)
     {
         if (window == IntPtr.Zero) return;
-        if (_memoryCaps.CappedProcesses.Count == 0 && _freezes.FrozenApplications.Count == 0) return;
+        if (!_runtime.HasForegroundWork) return;
         if (GetWindowThreadProcessId(window, out var processId) == 0 || processId > int.MaxValue) return;
-        ThawOnForeground((int)processId);
-        var action = _memoryCaps.LiftProcess((int)processId, MemoryCapLiftReason.Foreground);
-        if (action is not null) Report(new[] { action });
+        _runtime.OnForegroundProcess((int)processId);
     }
 
     private void BackgroundMemoryCapCheckBox_OnChanged(object sender, RoutedEventArgs e)
@@ -74,7 +72,6 @@ public partial class MainWindow
             UnhookWinEvent(_foregroundHook);
             _foregroundHook = IntPtr.Zero;
         }
-        Report(_memoryCaps.LiftAll(MemoryCapLiftReason.Exit));
     }
 
     private long? MemoryCapBytes(IReadOnlySet<string> componentKeys) => _engine.MemoryCapBytes(componentKeys);
@@ -84,7 +81,7 @@ public partial class MainWindow
     private void PersistMemoryCaps() => _engine.PersistMemoryCaps();
 
     /// <summary>A crash or kill must not leave a cap behind: lift whatever the last run recorded.</summary>
-    private void LiftCapsLeftByPreviousRun() => _engine.LiftCapsLeftByPreviousRun();
+    private void LiftCapsLeftByPreviousRun() => _runtime.LiftCapsLeftByPreviousRun();
 
     private delegate void WinEventDelegate(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId,
         uint threadId, uint time);
