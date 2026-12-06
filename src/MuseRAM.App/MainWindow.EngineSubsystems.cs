@@ -1,24 +1,24 @@
 using System.Windows;
 using MuseRAM.Core;
+using MuseRAM.Engine.Protocol;
 
 namespace MuseRAM.App;
 
 public partial class MainWindow : IEngineSubsystemHooks
 {
-    void IEngineSubsystemHooks.AfterThaw(IReadOnlyList<ThawResult> results, bool announce)
+    private void ApplyThawed(EngineThawed notification)
     {
-        var shown = results.Where(result => result.Reason != ThawReason.ProcessGone).ToArray();
-        if (shown.Length > 0 && (announce || shown.Any(result => result.Reason is ThawReason.Foreground or ThawReason.NewProcess)))
+        var shown = notification.Results.Where(result => result.Reason != ThawReason.ProcessGone).ToArray();
+        if (shown.Length > 0 && notification.NeedsPrompt)
         {
             var failures = shown.Sum(result => result.ResumeFailures);
-            var names = string.Join(", ", shown.Select(result => result.Application.DisplayName).Distinct());
+            var names = string.Join(", ", shown.Select(result => result.DisplayName).Distinct());
             _state.Status = failures > 0
                 ? TF("ThawPartialFormat", names, failures)
                 : TF("ThawDoneFormat", names);
         }
         if (!_exitRequested)
         {
-            UpdateProcessRows();
             RequestProcessRefresh();
         }
     }

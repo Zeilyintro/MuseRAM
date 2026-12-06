@@ -38,7 +38,6 @@ internal sealed partial class EnginePocHost
     }
 
     public bool IsHealthWindowVisible => false;
-    public void AfterThaw(IReadOnlyList<ThawResult> results, bool announce) { }
     public void KeepHealthSelfReading() { }
     public void AfterHealthStored() { }
     public void AfterRuleStatesObserved() { }

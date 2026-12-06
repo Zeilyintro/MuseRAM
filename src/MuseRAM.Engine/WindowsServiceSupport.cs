@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using MuseRAM.Core;
 
-namespace MuseRAM.App;
+namespace MuseRAM.Engine;
 
 public sealed record WindowsServiceDescriptor(
     string Name,

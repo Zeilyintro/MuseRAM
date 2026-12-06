@@ -51,8 +51,8 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
     // The original SetBusyState updated controls even when the value was unchanged.
     public void SetBusy(bool busy)
     {
-        IsBusy = busy;
-        BusyChanged?.Invoke(busy);
+        IsBusy = busy || _busyLease is not null;
+        BusyChanged?.Invoke(IsBusy);
         _engine.NotifyCoreSnapshot(Protocol.EngineSnapshotReason.StateChanged);
     }
 

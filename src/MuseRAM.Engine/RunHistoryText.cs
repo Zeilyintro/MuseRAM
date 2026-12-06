@@ -5,6 +5,7 @@ internal static class RunHistoryText
 {
     private static string Text(string key, UiLanguage language) => key switch
     {
+        "DeepReleaseHistoryFormat" => language == UiLanguage.English ? "Deep release: reviewed {0} apps and stopped {1} related services." : "深度释放：检查了 {0} 个应用，停止了 {1} 个关联服务。",
         "HistoryScheduledOptimizationFormat" => language == UiLanguage.English ? "Scheduled optimization: {0}" : "定时优化：{0}",
         "HistoryApplicationRuleOptimizationFormat" => language == UiLanguage.English ? "Application optimization rule: {0}" : "应用优化规则：{0}",
         "HistoryLongIdleOptimizationFormat" => language == UiLanguage.English ? "Long-idle optimization: {0}" : "长期闲置优化：{0}",

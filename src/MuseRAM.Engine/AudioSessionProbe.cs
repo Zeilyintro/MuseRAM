@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace MuseRAM.App;
+namespace MuseRAM.Engine;
 
 /// <summary>
 /// Processes with an active audio session on any active playback or recording device (WASAPI

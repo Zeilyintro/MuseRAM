@@ -1,4 +1,5 @@
 using MuseRAM.Core;
+using MuseRAM.Engine.Protocol;
 
 namespace MuseRAM.Engine;
 
@@ -34,7 +35,12 @@ public sealed partial class EngineHost
                 $"resume failures {result.ResumeFailures}.");
         }
         PersistFrozenProcesses();
-        _subsystemHooks?.AfterThaw(results, announce);
+        FreezeEvent?.Invoke(() => new(EngineEventKind.Thawed, Thawed: new(
+            results.Select(result => new EngineThawResult(result.Application.FamilyKey,
+                result.Application.DisplayName, result.Reason, result.ResumeFailures)).ToArray(),
+            announce || results.Any(result => result.Reason == ThawReason.User),
+            announce || results.Any(result => result.Reason is ThawReason.Foreground or ThawReason.NewProcess))));
+        NotifyCoreSnapshot(EngineSnapshotReason.StateChanged);
     }
 
     internal void PersistFrozenProcesses(IEnumerable<FrozenProcessIdentity>? pending = null)

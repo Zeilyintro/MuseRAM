@@ -48,7 +48,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private Dictionary<ApplicationRuleOutcomeAttributionKey, HashSet<ApplicationRuleTargetReference>> _applicationRuleOutcomeAttributions => _engine.ApplicationRuleOutcomeAttributions;
     private WorkingSetTrimmer _trimmer => _engine.Trimmer;
     private BackgroundActivityTracker _activityTracker => _engine.ActivityTracker;
-    private BackgroundActivityTracker _strictActivityTracker => _engine.StrictActivityTracker;
     private CandidateIdleTracker _candidateIdleTracker => _engine.CandidateIdleTracker;
     private readonly AppOverheadSampler _overheadSampler = new();
     private LocalSettingsStore _settingsStore => _engine.SettingsStore;
@@ -63,7 +62,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private ProcessCpuCalibrationTracker _processCpuCalibrationTracker => _engine.ProcessCpuCalibrationTracker;
     private ActivityThresholdShadowTracker _activityThresholdShadowTracker => _engine.ActivityThresholdShadowTracker;
     private DiagnosticLog _diagnosticLog => _engine.DiagnosticLog;
-    private readonly WindowsServiceManager _serviceManager = new();
     private readonly EngineRuntime _runtime;
     private readonly DispatcherTimer _memoryTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _actionCountdownTimer = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -91,7 +89,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private bool _automaticUpdateRetryScheduled;
     private bool _protectionSuggestionShimmerActive;
     private IReadOnlyDictionary<string, BackgroundActivity> _activity => _processSnapshot.Activity;
-    private IReadOnlyDictionary<string, BackgroundActivity> _strictActivity => _processSnapshot.StrictActivity;
     private IReadOnlyDictionary<int, CandidateIdleReadiness> _candidateIdleReadiness => _processSnapshot.CandidateIdleReadiness;
     private IReadOnlyList<ActivityThresholdShadowState> _activityThresholdShadowStates { get => _engine.ActivityThresholdShadowStates; set => _engine.ActivityThresholdShadowStates = value; }
     private MemorySnapshot _currentMemory => _engineClient?.LatestSnapshot is { } snapshot ? SnapshotMemory(snapshot) : _processSnapshot.Memory;
@@ -4097,59 +4094,36 @@ public partial class MainWindow : Window, IEngineObservationHooks
 
     private async void DeepRelease_OnClick(object sender, RoutedEventArgs e)
     {
-        if (_state.IsBusy) return;
-        var enhancedSafety = _settings.EnhancedSafety;
-        SetBusyState(true);
+        if (_state.IsBusy || _engineClient is null) return;
+        var response = await _engineClient.PrepareDeepReleaseAsync();
+        if (response.DeepRelease is not { } prepared) return;
+        if (prepared.Code == DeepReleaseCode.NoCandidates)
+            ShowThemedMessage(T("DeepRelease"), T("DeepReleaseNoCandidates"));
+        if (prepared.Code != DeepReleaseCode.Prepared || prepared.LeaseId is not { } leaseId) return;
         try
         {
-            if (!await RefreshSnapshotAsync(waitForCurrentRefresh: true)) return;
-            var candidates = BackgroundActivityTracker.CreateDeepReleaseCandidates(
-                _families,
-                _strictActivity,
-                CurrentProtectionRules());
-            var runningServices = await Task.Run(_serviceManager.CaptureRunningServices);
-            var serviceSuggestions = RelatedServiceAdvisor.Find(
-                candidates.Select(candidate => candidate.Family).ToArray(),
-                runningServices);
-            candidates = DeepReleaseCandidateDeduplicator.RemoveServiceDuplicates(candidates, serviceSuggestions);
-            if (candidates.Count == 0 && serviceSuggestions.Count == 0)
-            {
-                ShowThemedMessage(T("DeepRelease"), T("DeepReleaseNoCandidates"));
-                return;
-            }
-
-            var selected = candidates.Count == 0
-                ? Array.Empty<DeepReleaseCandidate>()
-                : ShowDeepReleaseDialog(candidates);
-            if (!DeepReleaseDialogFlow.ShouldContinueToServices(candidates.Count > 0, selected is not null) || selected is null) return;
-            var selectedServices = ShowServiceSuggestionsDialog(serviceSuggestions);
+            var candidates = prepared.Candidates ?? [];
+            var selected = candidates.Length == 0
+                ? Array.Empty<DeepReleaseCandidateDto>() : ShowDeepReleaseDialog(candidates);
+            if (!DeepReleaseDialogFlow.ShouldContinueToServices(candidates.Length > 0, selected is not null) || selected is null) return;
+            var selectedServices = ShowServiceSuggestionsDialog(prepared.Services ?? []);
             if (selected.Count == 0 && selectedServices.Count == 0) return;
-
-            if (!await RefreshSnapshotAsync(waitForCurrentRefresh: true)) return;
-            var safeCandidates = DeepReleaseExecutionSafetyPolicy.FilterSafeCandidates(
-                selected,
-                _families,
-                CurrentProtectionRules());
-            if (safeCandidates.Count != selected.Count)
-            {
-                _diagnosticLog.Info($"Deep release skipped {selected.Count - safeCandidates.Count} application(s) after the execution safety recheck.");
-            }
-            if (safeCandidates.Count == 0 && selectedServices.Count == 0)
-            {
+            response = await _engineClient.ExecuteDeepReleaseAsync(new(leaseId,
+                selected.Select(item => item.Identity).ToArray(), selectedServices.Select(item => item.Service.Name).ToArray()));
+            if (response.DeepRelease is { Code: DeepReleaseCode.NoCandidates })
                 ShowThemedMessage(T("DeepRelease"), T("DeepReleaseNoCandidates"));
-                return;
+            if (response.DeepRelease is { Code: DeepReleaseCode.NeedsForceTermination } remaining)
+            {
+                var force = ShowThemedMessage(T("ForceTerminateTitle"),
+                    TF("ForceTerminatePromptFormat", remaining.RemainingCount), MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning, affirmativeText: T("DialogForceTerminate"), negativeText: T("Cancel"),
+                    destructiveAffirmative: true) == MessageBoxResult.Yes;
+                await _engineClient.CompleteDeepReleaseAsync(leaseId, force);
             }
-
-            await CloseApplicationsAsync(
-                safeCandidates,
-                _families,
-                selectedServices,
-                enhancedSafety);
         }
         finally
         {
-            SetBusyState(false);
-            UpdateMonitoringInterval();
+            await _engineClient.ReleaseBusyLeaseAsync(leaseId);
         }
     }
 
@@ -4245,20 +4219,20 @@ public partial class MainWindow : Window, IEngineObservationHooks
             ShowThemedMessage(T("GlobalReclaim"), T("GlobalReclaimNoTargets"));
     }
 
-    private IReadOnlyList<DeepReleaseCandidate>? ShowDeepReleaseDialog(IReadOnlyList<DeepReleaseCandidate> candidates)
+    private IReadOnlyList<DeepReleaseCandidateDto>? ShowDeepReleaseDialog(IReadOnlyList<DeepReleaseCandidateDto> candidates)
     {
-        var selected = new List<DeepReleaseCandidate>();
+        var selected = new List<DeepReleaseCandidateDto>();
         var boxes = new List<System.Windows.Controls.CheckBox>();
         var panel = new StackPanel();
         foreach (var candidate in candidates)
         {
             var box = new System.Windows.Controls.CheckBox
             {
-                Content = DeepReleasePresentation.FormatCandidate(candidate, _uiLanguage),
-                IsChecked = DeepReleaseSelectionPolicy.IsCheckedByDefault(candidate),
+                Content = FormatDeepReleaseCandidate(candidate),
+                IsChecked = candidate.IsSuggested,
                 Margin = new Thickness(0, 0, 0, 10),
                 Tag = candidate,
-                Foreground = (MediaBrush)FindResource(candidate.Activity.State == BackgroundActivityState.Idle ? "SuccessBrush" : "TextBrush")
+                Foreground = (MediaBrush)FindResource(candidate.ActivityState == BackgroundActivityState.Idle ? "SuccessBrush" : "TextBrush")
             };
             ApplyProgrammaticCheckBoxTheme(box);
             boxes.Add(box);
@@ -4270,9 +4244,8 @@ public partial class MainWindow : Window, IEngineObservationHooks
             Style = (Style)FindResource("CaptionStyle"),
             Margin = new Thickness(0, 0, 0, 12)
         };
-        void UpdateSummary() => summary.Text = DeepReleasePresentation.FormatSelection(
-            boxes.Where(box => box.IsChecked == true).Select(box => (DeepReleaseCandidate)box.Tag).ToArray(),
-            _uiLanguage);
+        void UpdateSummary() => summary.Text = FormatDeepReleaseSelection(
+            boxes.Where(box => box.IsChecked == true).Select(box => (DeepReleaseCandidateDto)box.Tag).ToArray());
         foreach (var box in boxes)
         {
             box.Checked += (_, _) => UpdateSummary();
@@ -4291,7 +4264,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         root.Children.Add(new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         var dialog = new Window { Owner = this, Title = T("DeepRelease"), Width = 680, Height = 520, MinWidth = 560, MinHeight = 400, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = (MediaBrush)FindResource("WindowBrush"), Foreground = (MediaBrush)FindResource("TextBrush"), Content = root, ShowInTaskbar = false };
         ApplyDialogTheme(dialog);
-        confirm.Click += (_, _) => { selected.AddRange(boxes.Where(box => box.IsChecked == true).Select(box => (DeepReleaseCandidate)box.Tag)); dialog.DialogResult = true; };
+        confirm.Click += (_, _) => { selected.AddRange(boxes.Where(box => box.IsChecked == true).Select(box => (DeepReleaseCandidateDto)box.Tag)); dialog.DialogResult = true; };
         return dialog.ShowDialog() == true ? selected : null;
     }
 
@@ -4527,127 +4500,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
         ApplyDialogTheme(dialog);
         _ = dialog.ShowDialog();
         return result;
-    }
-
-    private async Task CloseApplicationsAsync(
-        IReadOnlyList<DeepReleaseCandidate> candidates,
-        IReadOnlyList<ProcessFamilySnapshot> currentFamilies,
-        IReadOnlyList<ServiceSuggestion> services,
-        bool enhancedSafety)
-    {
-        var currentByKey = currentFamilies
-            .GroupBy(family => family.Key, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
-        var targets = candidates
-            .SelectMany(candidate =>
-            {
-                var relatedProcessIds = currentByKey.TryGetValue(candidate.Family.Key, out var currentFamily)
-                    ? currentFamily.Processes.Select(process => process.ProcessId).ToHashSet()
-                    : candidate.Family.Processes.Select(process => process.ProcessId).ToHashSet();
-                return candidate.Family.Processes.Select(process =>
-                    new DeepReleaseTarget(process, relatedProcessIds));
-            })
-            .GroupBy(target => target.Process.ProcessId)
-            .Select(group => group.First())
-            .ToArray();
-        var remaining = new List<DeepReleaseTarget>();
-        foreach (var target in targets)
-        {
-            try
-            {
-                using var process = TryOpenSafeDeepReleaseProcess(target);
-                if (process is null) continue;
-                if (process.MainWindowHandle != IntPtr.Zero) process.CloseMainWindow();
-                else remaining.Add(target);
-            }
-            catch { }
-        }
-        await Task.Delay(EnhancedSafetyBehavior.DeepReleaseGracePeriod(enhancedSafety));
-        foreach (var target in targets)
-        {
-            try
-            {
-                using var process = TryOpenSafeDeepReleaseProcess(target);
-                if (process is not null && !process.HasExited) remaining.Add(target);
-            }
-            catch { }
-        }
-        remaining = remaining
-            .GroupBy(target => target.Process.ProcessId)
-            .Select(group => group.First())
-            .ToList();
-        var shouldTerminate = remaining.Count > 0 && (!EnhancedSafetyBehavior.RequiresForceTerminationConfirmation(enhancedSafety) || ShowThemedMessage(
-            T("ForceTerminateTitle"),
-            TF("ForceTerminatePromptFormat", remaining.Count),
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning,
-            affirmativeText: T("DialogForceTerminate"),
-            negativeText: T("Cancel"),
-            destructiveAffirmative: true) == MessageBoxResult.Yes);
-        if (shouldTerminate)
-        {
-            foreach (var target in remaining)
-            {
-                await Task.Run(() =>
-                {
-                    try
-                    {
-                        using var process = TryOpenSafeDeepReleaseProcess(target);
-                        if (process is null) return;
-                        process.Kill(entireProcessTree: false);
-                        process.WaitForExit(800);
-                    }
-                    catch { }
-                });
-            }
-        }
-        var stoppedServices = 0;
-        foreach (var suggestion in services)
-        {
-            var result = await Task.Run(() => _serviceManager.Stop(suggestion.Service.Name));
-            if (result.Success)
-            {
-                stoppedServices++;
-            }
-            else
-            {
-                _diagnosticLog.Warning($"Unable to stop service {result.ServiceName}: {result.Error}");
-            }
-        }
-        AddHistory("DeepReleaseHistoryFormat", candidates.Count, stoppedServices);
-        await RefreshSnapshotAsync();
-    }
-
-    private static Process? TryOpenSafeDeepReleaseProcess(DeepReleaseTarget target)
-    {
-        Process? process = null;
-        try
-        {
-            process = Process.GetProcessById(target.Process.ProcessId);
-            if (process.HasExited)
-            {
-                process.Dispose();
-                return null;
-            }
-
-            long? actualStartTime;
-            try { actualStartTime = process.StartTime.ToUniversalTime().ToFileTimeUtc(); }
-            catch { actualStartTime = null; }
-            var safety = DeepReleaseProcessSafetyPolicy.Evaluate(
-                target.Process.StartTimeFileTimeUtc,
-                actualStartTime,
-                target.RelatedProcessIds,
-                ForegroundProcessProbe.GetProcessId());
-            if (safety.CanTrim) return process;
-
-            process.Dispose();
-            return null;
-        }
-        catch
-        {
-            process?.Dispose();
-            return null;
-        }
     }
 
     private void RefreshCustomProfileCatalog(
@@ -9050,7 +8902,9 @@ public partial class MainWindow : Window, IEngineObservationHooks
             return;
         }
 
-        SetBusyState(true);
+        if (_engineClient is null) return;
+        var lease = (await _engineClient.AcquireBusyLeaseAsync("UpdateDownload", TimeSpan.FromMinutes(30))).BusyLease;
+        if (lease is not { Code: BusyLeaseCode.Acquired, LeaseId: { } leaseId }) return;
         using var downloadCancellation = new CancellationTokenSource();
         var progressDialog = ShowUpdateDownloadProgressDialog(downloadCancellation);
         try
@@ -9075,7 +8929,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         finally
         {
             progressDialog.Close();
-            if (!_exitRequested) SetBusyState(false);
+            await _engineClient.ReleaseBusyLeaseAsync(leaseId);
         }
     }
 
@@ -9565,12 +9419,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
         bool applicationRule = false,
         string? runId = null) => _engine.CreateOptimizationRunContext(settings, manual, scheduled, longIdle, applicationRule, runId);
 
-    private void SetBusyState(bool isBusy)
-    {
-        _runtime.SetBusy(isBusy);
-        ApplyBusyState(isBusy);
-    }
-
     private void ApplyBusyState(bool isBusy)
     {
         _state.IsBusy = isBusy;
@@ -9926,7 +9774,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
 
     private void TrayMenu_OnOpened(object sender, RoutedEventArgs e)
     {
-        _trayThawAllMenuItem.Visibility = _freezes.FrozenApplications.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _trayThawAllMenuItem.Visibility = _engineClient?.LatestSnapshot?.FrozenCount > 0 ? Visibility.Visible : Visibility.Collapsed;
         _ = Dispatcher.BeginInvoke(() =>
         {
             if (!_trayMenu.IsOpen || PresentationSource.FromVisual(_trayMenu) is not HwndSource source) return;
@@ -10302,10 +10150,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
         double MaxActiveCpuPercent,
         double MinActiveIoMiBPerSecond,
         double MaxActiveIoMiBPerSecond);
-
-    private sealed record DeepReleaseTarget(
-        ProcessSnapshot Process,
-        IReadOnlySet<int> RelatedProcessIds);
 
     private sealed record ApplicationRuleDisplay(
         bool HasRule,

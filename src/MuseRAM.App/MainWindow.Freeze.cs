@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using MuseRAM.Core;
+using MuseRAM.Engine.Protocol;
 using Button = System.Windows.Controls.Button;
 using MediaBrush = System.Windows.Media.Brush;
 
@@ -14,10 +15,6 @@ namespace MuseRAM.App;
 // before they are suspended and resumed on the next start.
 public partial class MainWindow
 {
-    private ProcessFreezeController _freezes => _engine.Freezes;
-
-    private FrozenProcessStore _frozenProcessStore => _engine.FrozenProcessStore;
-
     private void InitializeFreeze()
     {
         ResumeFreezesLeftByPreviousRun();
@@ -36,60 +33,32 @@ public partial class MainWindow
         ThawSelectedApplicationMenuItem.Visibility = frozen ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void FreezeSelectedApplication_OnClick(object sender, RoutedEventArgs e)
+    private async void FreezeSelectedApplication_OnClick(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is not ProcessRow row) return;
+        if ((sender as FrameworkElement)?.Tag is not ProcessRow row || _engineClient is null) return;
         var name = row.Name;
-        // Check before asking, so a refused program does not get a confirmation first.
-        if (!TryResolveFreezeTarget(row, out var family, out var isProtected, out var audio)) return;
-        var refusal = _freezes.Check(family, isProtected, audio, out _);
-        if (refusal != FreezeRefusal.None)
-        {
-            ShowFreezeRefusal(name, refusal);
-            return;
-        }
+        var identity = new EngineApplicationIdentity(row.Family.Key, name, row.Path);
+        var check = (await _engineClient.CheckFreezeAsync(identity)).Freeze;
+        if (check is null || check.Busy) return;
+        if (check.Refusal != FreezeRefusal.None) { ShowFreezeRefusal(name, check.Refusal); return; }
         if (!_settings.ManualFreezePromptSuppressed && !ShowFreezePrompt(name)) return;
-        // The dialog may have been open for a while: take a fresh look.
-        if (!TryResolveFreezeTarget(row, out family, out isProtected, out audio)) return;
-
-        // Record before suspending: a crash between the two must still lead to a resume.
-        PersistFrozenProcesses(family.Processes
-            .Where(process => process.StartTimeFileTimeUtc is not null)
-            .Select(process => new FrozenProcessIdentity(process.ProcessId, process.StartTimeFileTimeUtc!.Value)));
-        var result = _freezes.Freeze(family, isProtected, audio, DateTimeOffset.UtcNow);
-        PersistFrozenProcesses();
-        if (!result.Succeeded)
-        {
-            _diagnosticLog.Info($"Freeze refused: {family.DisplayName} ({family.Key}), {result.Refusal}, pid {result.FailedProcessId}.");
-            ShowFreezeRefusal(name, result.Refusal);
-            return;
-        }
-        var frozen = result.Application!;
-        _diagnosticLog.Info(
-            $"Froze {frozen.DisplayName} ({frozen.FamilyKey}): {frozen.Processes.Count} processes " +
-            $"[{string.Join(", ", frozen.Processes.Select(process => process.ProcessId))}], " +
-            $"working set before {frozen.WorkingSetBeforeBytes / 1048576d:0} MB.");
-        _state.Status = TF("FreezeDoneFormat", name, DisplayFormat.Bytes(frozen.WorkingSetBeforeBytes));
-        UpdateProcessRows();
+        var result = (await _engineClient.FreezeAsync(identity)).Freeze;
+        if (result is null || result.Busy) return;
+        if (result.Refusal != FreezeRefusal.None) { ShowFreezeRefusal(name, result.Refusal); return; }
+        _state.Status = TF("FreezeDoneFormat", name, DisplayFormat.Bytes(result.WorkingSetBeforeBytes));
         RequestProcessRefresh();
     }
 
-    private void ThawSelectedApplication_OnClick(object sender, RoutedEventArgs e)
+    private async void ThawSelectedApplication_OnClick(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is not ProcessRow row) return;
-        var family = _engine.ResolveCurrentTargetFamily(row.Family.Key, row.Path) ?? row.Family;
-        if (_freezes.FindFrozen(family) is not { } application) return;
-        ReportThaw(new[] { _freezes.Thaw(application, ThawReason.User) }.OfType<ThawResult>().ToArray(), announce: true);
+        if ((sender as FrameworkElement)?.Tag is not ProcessRow row || _engineClient is null) return;
+        await _engineClient.ThawAsync(new(row.Family.Key, row.Name, row.Path));
     }
 
-    private void ThawAllFromUser() => _engine.ThawAllFromUser();
-
-    private void ThawOnForeground(int processId) => _engine.ThawOnForeground(processId);
-
-    /// <summary>Each sampling round: thaw families with a new process, forget exited ones.</summary>
-    private void ReconcileFreezes() => _engine.ReconcileFreezes();
-
-    private void ShutdownFreeze() => _engine.ShutdownFreeze();
+    private async void ThawAllFromUser()
+    {
+        if (_engineClient is not null) await _engineClient.ThawAllAsync();
+    }
 
     private string FrozenStatusHelp(ProcessFamilySnapshot family) =>
         DisplayState(family).Frozen is { } application
@@ -97,30 +66,6 @@ public partial class MainWindow
                 application.FrozenAt.ToLocalTime().ToString("HH:mm"),
                 DisplayFormat.Bytes(application.WorkingSetBeforeBytes))
             : T("ProcessStatusFrozen");
-
-    private bool TryResolveFreezeTarget(
-        ProcessRow row,
-        out ProcessFamilySnapshot family,
-        out bool isProtected,
-        out IReadOnlySet<int> audio)
-    {
-        family = _engine.ResolveCurrentTargetFamily(row.Family.Key, row.Path)!;
-        isProtected = false;
-        audio = new HashSet<int>();
-        if (family is null)
-        {
-            _state.Status = TF("FreezeRefusedFormat", row.Name, T("FreezeRefusalIdentity"));
-            return false;
-        }
-        var protection = _engine.CurrentProtectionRules();
-        var context = protection.CreateContext(_engine.Families.SelectMany(item => item.Processes).ToArray());
-        var unprotected = protection.FilterUnprotectedProcesses(family, context);
-        isProtected = unprotected is null || unprotected.Processes.Count < family.Processes.Count;
-        var active = AudioSessionProbe.ActiveProcessIds();
-        if (active is null) _diagnosticLog.Info("Freeze: audio sessions could not be queried; audio check skipped.");
-        audio = active ?? new HashSet<int>();
-        return true;
-    }
 
     private void ShowFreezeRefusal(string name, FreezeRefusal refusal)
     {
@@ -138,10 +83,6 @@ public partial class MainWindow
         };
         _state.Status = TF("FreezeRefusedFormat", name, reason);
     }
-
-    private void ReportThaw(IReadOnlyList<ThawResult> results, bool announce = false) => _engine.ReportThaw(results, announce);
-
-    private void PersistFrozenProcesses(IEnumerable<FrozenProcessIdentity>? pending = null) => _engine.PersistFrozenProcesses(pending);
 
     /// <summary>A crash or kill must not leave a program frozen: resume whatever the last run recorded.</summary>
     private void ResumeFreezesLeftByPreviousRun() => _runtime.ResumeFreezesLeftByPreviousRun();

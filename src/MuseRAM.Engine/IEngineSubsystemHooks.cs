@@ -6,7 +6,6 @@ namespace MuseRAM.Engine;
 // Callbacks keep their original thread; the host owns any UI dispatch.
 public interface IEngineSubsystemHooks
 {
-    void AfterThaw(IReadOnlyList<ThawResult> results, bool announce);
     void KeepHealthSelfReading();
     MemoryComposition? ReadComposition();
     bool IsHealthWindowVisible { get; }

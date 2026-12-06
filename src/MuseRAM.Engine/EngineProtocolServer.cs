@@ -25,6 +25,7 @@ public sealed class EngineProtocolServer : IDisposable
         channel.HostClosed += OnClosed;
         engine.CoreSnapshotChanged += Publish;
         runtime.RunEvent += PublishEvent;
+        engine.FreezeEvent += PublishEvent;
     }
 
     private async void Receive(EngineDecodeResult decoded)
@@ -51,7 +52,20 @@ public sealed class EngineProtocolServer : IDisposable
                     Response = new(EngineResponseStatus.InvalidMessage) });
                 return;
             }
-            if (message.Request?.Command is EngineRequestKind.Optimize or EngineRequestKind.GlobalReclaim)
+            if (message.Request is { Command: EngineRequestKind.AcquireBusyLease or EngineRequestKind.ReleaseBusyLease or
+                EngineRequestKind.PrepareDeepRelease or EngineRequestKind.ExecuteDeepRelease or EngineRequestKind.CompleteDeepRelease or
+                EngineRequestKind.CheckFreeze or EngineRequestKind.Freeze or EngineRequestKind.Thaw or EngineRequestKind.ThawAll } interaction)
+            {
+                EngineResponse response;
+                try { response = await ExecuteInteractionAsync(interaction); }
+                catch (Exception exception)
+                {
+                    _engine.DiagnosticLog.Warning("Engine interaction failed.", exception);
+                    response = new(EngineResponseStatus.InvalidMessage);
+                }
+                _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId, Response = response });
+            }
+            else if (message.Request?.Command is EngineRequestKind.Optimize or EngineRequestKind.GlobalReclaim)
             {
                 var result = message.Request.Command == EngineRequestKind.Optimize
                     ? await _runtime.OptimizeAsync(message.Request.Optimize ?? new())
@@ -78,6 +92,33 @@ public sealed class EngineProtocolServer : IDisposable
     }
 
     public long EventsBuilt { get; private set; }
+    private async Task<EngineResponse> ExecuteInteractionAsync(EngineRequest request)
+    {
+        switch (request.Command)
+        {
+            case EngineRequestKind.AcquireBusyLease when request.BusyLease is { } lease:
+                return new(EngineResponseStatus.Success, BusyLease: _runtime.AcquireBusyLease(lease.Reason, lease.MaxDuration));
+            case EngineRequestKind.ReleaseBusyLease when request.LeaseId is { } releaseId:
+                await _runtime.ReleaseBusyLeaseAsync(releaseId);
+                return new(EngineResponseStatus.Success, BusyLease: new(BusyLeaseCode.Released, releaseId));
+            case EngineRequestKind.PrepareDeepRelease:
+                return new(EngineResponseStatus.Success, DeepRelease: await _runtime.PrepareDeepReleaseAsync());
+            case EngineRequestKind.ExecuteDeepRelease when request.DeepRelease is { } execute:
+                return new(EngineResponseStatus.Success, DeepRelease: await _runtime.ExecuteDeepReleaseAsync(execute));
+            case EngineRequestKind.CompleteDeepRelease when request.LeaseId is { } completeId:
+                return new(EngineResponseStatus.Success, DeepRelease: await _runtime.CompleteDeepReleaseAsync(completeId, request.Force));
+            case EngineRequestKind.CheckFreeze when request.Identity is { } check:
+                return new(EngineResponseStatus.Success, Freeze: _runtime.CheckFreeze(check));
+            case EngineRequestKind.Freeze when request.Identity is { } freeze:
+                return new(EngineResponseStatus.Success, Freeze: _runtime.Freeze(freeze));
+            case EngineRequestKind.Thaw when request.Identity is { } thaw:
+                return new(EngineResponseStatus.Success, Run: _runtime.Thaw(thaw));
+            case EngineRequestKind.ThawAll:
+                return new(EngineResponseStatus.Success, Run: _runtime.ThawAll());
+            default: return new(EngineResponseStatus.InvalidMessage);
+        }
+    }
+
     private void PublishEvent(Func<EngineEvent> create)
     {
         if (!_subscribed || _channel.IsClosed) return;
@@ -89,6 +130,7 @@ public sealed class EngineProtocolServer : IDisposable
     {
         _subscribed = false;
         _processSubscription = new();
+        _ = _runtime.ClientDisconnectedAsync();
     }
 
     private EngineProcessSnapshot? BuildProcesses(bool recordTransitions)
@@ -158,6 +200,8 @@ public sealed class EngineProtocolServer : IDisposable
         _subscribed = false;
         _engine.CoreSnapshotChanged -= Publish;
         _runtime.RunEvent -= PublishEvent;
+        _engine.FreezeEvent -= PublishEvent;
+        _ = _runtime.ClientDisconnectedAsync();
         _channel.HostReceived -= Receive;
         _channel.HostClosed -= OnClosed;
         _channel.Dispose();

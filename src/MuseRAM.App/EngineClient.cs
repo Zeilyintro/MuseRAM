@@ -101,6 +101,25 @@ public sealed class EngineClient : IDisposable
         return await pending.Task;
     }
 
+    public Task<EngineResponse> AcquireBusyLeaseAsync(string reason, TimeSpan maxDuration) =>
+        SendAsync(new(EngineRequestKind.AcquireBusyLease, BusyLease: new(reason, maxDuration)), Timeout.InfiniteTimeSpan);
+    public Task<EngineResponse> ReleaseBusyLeaseAsync(string id) =>
+        SendAsync(new(EngineRequestKind.ReleaseBusyLease, LeaseId: id), Timeout.InfiniteTimeSpan);
+    public Task<EngineResponse> PrepareDeepReleaseAsync() =>
+        SendAsync(new(EngineRequestKind.PrepareDeepRelease), Timeout.InfiniteTimeSpan);
+    public Task<EngineResponse> ExecuteDeepReleaseAsync(ExecuteDeepReleaseCommand command) =>
+        SendAsync(new(EngineRequestKind.ExecuteDeepRelease, DeepRelease: command), Timeout.InfiniteTimeSpan);
+    public Task<EngineResponse> CompleteDeepReleaseAsync(string id, bool force) =>
+        SendAsync(new(EngineRequestKind.CompleteDeepRelease, LeaseId: id, Force: force), Timeout.InfiniteTimeSpan);
+    public Task<EngineResponse> CheckFreezeAsync(EngineApplicationIdentity identity) =>
+        SendAsync(new(EngineRequestKind.CheckFreeze, Identity: identity), Timeout.InfiniteTimeSpan);
+    public Task<EngineResponse> FreezeAsync(EngineApplicationIdentity identity) =>
+        SendAsync(new(EngineRequestKind.Freeze, Identity: identity), Timeout.InfiniteTimeSpan);
+    public Task<EngineResponse> ThawAsync(EngineApplicationIdentity identity) =>
+        SendAsync(new(EngineRequestKind.Thaw, Identity: identity), Timeout.InfiniteTimeSpan);
+    public Task<EngineResponse> ThawAllAsync() =>
+        SendAsync(new(EngineRequestKind.ThawAll), Timeout.InfiniteTimeSpan);
+
     private void FailPending(EngineResponseStatus status)
     {
         ConnectionStatus = status;

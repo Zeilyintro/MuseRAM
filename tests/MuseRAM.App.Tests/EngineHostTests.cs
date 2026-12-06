@@ -278,16 +278,14 @@ public sealed class EngineHostTests
             ? new[] { new ThawResult(new FrozenApplication("test", "Test", Array.Empty<FrozenProcessIdentity>(),
                 new HashSet<string>(), DateTimeOffset.UtcNow, 0), ThawReason.User, 0) }
             : Array.Empty<ThawResult>();
-        host.AttachSubsystemHooks(new RecordingSubsystemHooks
+        host.FreezeEvent += create =>
         {
-            Thawed = (actual, announce) =>
-            {
-                Assert.Same(results, actual);
-                Assert.True(announce);
-                Assert.False(File.Exists(path));
-                callbacks++;
-            }
-        });
+            var notice = create().Thawed!;
+            Assert.Equal(results.Select(result => result.Application.FamilyKey), notice.Results.Select(result => result.FamilyKey));
+            Assert.True(notice.UserRequested);
+            Assert.False(File.Exists(path));
+            callbacks++;
+        };
 
         try
         {

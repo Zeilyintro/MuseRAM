@@ -590,32 +590,25 @@ public sealed class MainWindowLayoutContractTests
     public void DeepReleaseRevalidatesInsideTheSharedBusyWindow()
     {
         var code = CodeText();
-        var deepRelease = code.IndexOf("private async void DeepRelease_OnClick", StringComparison.Ordinal);
-        var setBusy = code.IndexOf("SetBusyState(true);", deepRelease, StringComparison.Ordinal);
-        var waitForFreshSnapshot = code.IndexOf(
-            "if (!await RefreshSnapshotAsync(waitForCurrentRefresh: true)) return;",
-            setBusy,
-            StringComparison.Ordinal);
-        var executionRecheck = code.IndexOf(
-            "DeepReleaseExecutionSafetyPolicy.FilterSafeCandidates",
-            waitForFreshSnapshot,
-            StringComparison.Ordinal);
-        var closeApplications = code.IndexOf("await CloseApplicationsAsync(", executionRecheck, StringComparison.Ordinal);
-        var finallyBlock = code.IndexOf("finally", closeApplications, StringComparison.Ordinal);
-        var clearBusy = code.IndexOf("SetBusyState(false);", finallyBlock, StringComparison.Ordinal);
-
-        Assert.True(deepRelease >= 0);
-        Assert.True(setBusy > deepRelease);
-        Assert.True(waitForFreshSnapshot > setBusy);
+        // Deep release holds one engine busy lease for the whole flow (dialogs included), so the monitor
+        // tick and unattended work stay skipped exactly as with the old window busy state.
+        var prepare = MethodBody(code, "public async Task<DeepReleaseResult> PrepareDeepReleaseAsync", "public async Task<DeepReleaseResult> ExecuteDeepReleaseAsync");
+        var execute = MethodBody(code, "public async Task<DeepReleaseResult> ExecuteDeepReleaseAsync", "public async Task<DeepReleaseResult> CompleteDeepReleaseAsync");
+        var acquire = prepare.IndexOf("AcquireBusyLease(\"DeepRelease\", DeepReleaseLeaseDuration)", StringComparison.Ordinal);
+        var prepareRefresh = prepare.IndexOf("if (!await RefreshSnapshotAsync(waitForCurrentRefresh: true))", StringComparison.Ordinal);
+        Assert.True(acquire >= 0);
+        Assert.True(prepareRefresh > acquire);
+        var waitForFreshSnapshot = execute.IndexOf("if (!await RefreshSnapshotAsync(waitForCurrentRefresh: true))", StringComparison.Ordinal);
+        var executionRecheck = execute.IndexOf("DeepReleaseExecutionSafetyPolicy.FilterSafeCandidates", StringComparison.Ordinal);
+        var closeApplications = execute.IndexOf("DeepReleaseProcesses.Close(target)", StringComparison.Ordinal);
+        Assert.True(waitForFreshSnapshot >= 0);
         Assert.True(executionRecheck > waitForFreshSnapshot);
         Assert.True(closeApplications > executionRecheck);
-        Assert.True(finallyBlock > closeApplications);
-        Assert.True(clearBusy > finallyBlock);
-        // The monitor tick lives in the engine runtime; deep release sets busy through the same runtime.
+        Assert.Contains("if (result.Code != DeepReleaseCode.NeedsForceTermination) await ReleaseBusyLeaseAsync(lease.Id);", execute);
+        var handler = MethodBody(code, "private async void DeepRelease_OnClick", "private async void GlobalReclaim_OnClick");
+        Assert.True(handler.IndexOf("await _engineClient.ReleaseBusyLeaseAsync(leaseId);", StringComparison.Ordinal) > handler.IndexOf("finally", StringComparison.Ordinal));
         Assert.Contains("if (!IsBusy) await RefreshSnapshotAsync();", code);
-        var setBusyState = MethodBody(code, "private void SetBusyState(bool isBusy)", "private void ApplyBusyState(bool isBusy)");
-        Assert.Contains("_runtime.SetBusy(isBusy);", setBusyState);
-        Assert.Contains("ApplyBusyState(isBusy);", setBusyState);
+        Assert.DoesNotContain("SetBusyState(", code);
         Assert.Contains("ApplyBusyState(snapshot.IsBusy);", code);
         Assert.Contains("new EngineRuntime(_engine, new DispatcherSynchronizationContext(Dispatcher, DispatcherPriority.Background), this, yieldForRender:", code);
         // The visible-collection refresh now runs in the engine's last observation hook, which
@@ -637,23 +630,26 @@ public sealed class MainWindowLayoutContractTests
         Assert.True(unattendedBusyGuard >= 0);
         Assert.True(scheduledDue > unattendedBusyGuard);
         Assert.True(CountOccurrences(code, "TryOpenSafeDeepReleaseProcess(target)") >= 3);
-        Assert.Contains("await Task.Run(() =>", code[closeApplications..]);
+        // Force termination and service stops stay off the host thread; normal close stays on it.
+        Assert.Contains("await Task.Run(() => DeepReleaseProcesses.Terminate(target));", code);
+        Assert.Contains("await Task.Run(() => (StopServiceOverride ?? _serviceManager.Stop)(name));", code);
     }
 
     [Fact]
     public void DeepReleaseUsesOneEnhancedSafetySnapshot()
     {
         var code = CodeText();
-        var handler = MethodBody(code, "private async void DeepRelease_OnClick", "private IReadOnlyList<DeepReleaseCandidate>? ShowDeepReleaseDialog");
-        var execution = MethodBody(code, "private async Task CloseApplicationsAsync", "private static Process? TryOpenSafeDeepReleaseProcess");
+        var handler = MethodBody(code, "private async void DeepRelease_OnClick", "private IReadOnlyList<DeepReleaseCandidateDto>? ShowDeepReleaseDialog");
+        var prepare = MethodBody(code, "public async Task<DeepReleaseResult> PrepareDeepReleaseAsync", "public async Task<DeepReleaseResult> ExecuteDeepReleaseAsync");
+        var execution = MethodBody(code, "public async Task<DeepReleaseResult> ExecuteDeepReleaseAsync", "public async Task<DeepReleaseResult> CompleteDeepReleaseAsync");
 
-        Assert.Contains("var enhancedSafety = _settings.EnhancedSafety;", handler);
-        Assert.Contains("selectedServices,", handler);
-        Assert.Contains("enhancedSafety);", handler);
-        Assert.Contains("bool enhancedSafety", execution);
-        Assert.Contains("DeepReleaseGracePeriod(enhancedSafety)", execution);
-        Assert.Contains("RequiresForceTerminationConfirmation(enhancedSafety)", execution);
-        Assert.DoesNotContain("_settings.EnhancedSafety", execution);
+        // The value is read once when the flow starts and travels in the session; the window does not read it.
+        Assert.Equal(1, CountOccurrences(prepare, "_engine.Settings.EnhancedSafety"));
+        Assert.Contains("new DeepReleaseSession(_engine.Settings.EnhancedSafety)", prepare);
+        Assert.DoesNotContain("EnhancedSafety", handler);
+        Assert.Contains("DeepReleaseGracePeriod(session.EnhancedSafety)", execution);
+        Assert.Contains("RequiresForceTerminationConfirmation(session.EnhancedSafety)", execution);
+        Assert.DoesNotContain("Settings.EnhancedSafety", execution);
     }
 
     [Fact]
@@ -1176,7 +1172,7 @@ public sealed class MainWindowLayoutContractTests
         var message = MethodBody(
             code,
             "private MessageBoxResult ShowThemedMessage",
-            "private async Task CloseApplicationsAsync");
+            "private void RefreshCustomProfileCatalog");
 
         Assert.DoesNotContain("var close = new Button", message);
         Assert.DoesNotContain("var titleBar = new Grid", message);
@@ -1900,7 +1896,7 @@ public sealed class MainWindowLayoutContractTests
         var layout = LayoutText();
         var code = CodeText();
         var optimization = MethodBody(code, "internal async Task RunOptimizationAsync", "private Task<TrimResult> TrimProcessAsync");
-        var busyState = MethodBody(code, "private void SetBusyState", "private void StartResponsivenessMonitoring");
+        var busyState = MethodBody(code, "private void ApplyBusyState", "private void StartResponsivenessMonitoring");
 
         Assert.Contains("x:Name=\"OptimizeNowButton\"", layout);
         Assert.Contains("x:Name=\"CompactOptimizeNowButton\"", layout);
@@ -3214,9 +3210,10 @@ public sealed class MainWindowLayoutContractTests
         Assert.DoesNotContain("_settings.IntelligentCandidateSelection", optimization);
         Assert.DoesNotContain("PostTrimSamplingDelay(_settings.EnhancedSafety)", optimization);
         Assert.Contains("if (_state.IsBusy) return;", code);
-        // Run busy transitions go through hooks.SetBusy to the runtime; SetBusyState remains only for the
-        // window's own deep-release and update paths (definition plus four calls).
-        Assert.Equal(5, CountOccurrences(code, "SetBusyState("));
+        // Run busy transitions go through hooks.SetBusy to the runtime; the window's own paths
+        // (deep release, update download) hold engine busy leases instead of a window busy state.
+        Assert.Equal(0, CountOccurrences(code, "SetBusyState("));
+        Assert.Contains("AcquireBusyLeaseAsync(\"UpdateDownload\", TimeSpan.FromMinutes(30))", code);
         Assert.Equal(3, CountOccurrences(optimization, "hooks.SetBusy("));
         var globalReclaim = MethodBody(code, "internal async Task RunGlobalReclaimAsync", "hooks.EndRun();\n        }\n    }\n}");
         Assert.Equal(2, CountOccurrences(globalReclaim, "hooks.SetBusy("));
@@ -3239,8 +3236,10 @@ public sealed class MainWindowLayoutContractTests
         var clearBusy = update.IndexOf("CheckUpdateButton.IsEnabled = true;", StringComparison.Ordinal);
         Assert.DoesNotContain("SetBusyState(", update);
         Assert.Contains("if (_state.IsBusy || _exitRequested) return;", install);
-        Assert.Contains("SetBusyState(true);", install);
-        Assert.Contains("if (!_exitRequested) SetBusyState(false);", install);
+        Assert.DoesNotContain("AcquireBusyLease", update);
+        var acquireLease = install.IndexOf("AcquireBusyLeaseAsync(\"UpdateDownload\"", StringComparison.Ordinal);
+        Assert.True(acquireLease > install.IndexOf("if (choice.Action != UpdateDialogAction.Install)", StringComparison.Ordinal));
+        Assert.True(install.IndexOf("await _engineClient.ReleaseBusyLeaseAsync(leaseId);", StringComparison.Ordinal) > install.LastIndexOf("finally", StringComparison.Ordinal));
         Assert.True(guard >= 0);
         Assert.True(setBusy > guard);
         Assert.Contains("UpdateLauncher.LaunchReplacement(package);", install);
@@ -3807,6 +3806,7 @@ public sealed class MainWindowLayoutContractTests
             .Concat(Directory.GetFiles(directory, "EngineHost*.cs").OrderBy(path => path, StringComparer.Ordinal))
             .Concat(Directory.GetFiles(directory, "EngineRuntime*.cs").OrderBy(path => path, StringComparer.Ordinal))
             .Concat(Directory.GetFiles(directory, "EngineProtocolServer*.cs").OrderBy(path => path, StringComparer.Ordinal))
+            .Concat(Directory.GetFiles(directory, "DeepRelease*.cs").OrderBy(path => path, StringComparer.Ordinal))
             .Concat(new[] { Path.Combine(directory, "TrayIconHost.cs") })
             .Concat(new[] { "IEngineObservationHooks.cs", "EngineObservationOutcome.cs", "IEngineRunHooks.cs", "IEngineScheduleHooks.cs", "IEngineSubsystemHooks.cs" }.Select(name => Path.Combine(directory, name)))
             .Concat(new[] { "DialogChrome.cs", "TrayFlyout.cs" }.Select(name => Path.Combine(directory, name)));

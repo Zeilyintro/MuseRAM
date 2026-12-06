@@ -10,6 +10,9 @@ public partial class MainWindow
         if (_exitRequested) return;
         switch (notification.Code)
         {
+            case EngineEventKind.Thawed:
+                ApplyThawed(notification.Thawed!);
+                break;
             case EngineEventKind.Status:
                 _state.Status = EngineEventText(notification);
                 break;
