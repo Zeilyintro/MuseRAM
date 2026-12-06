@@ -539,11 +539,6 @@ public sealed record ProtectedProcessEntry(int ProcessId, long WorkingSetBytes, 
     public string Memory => DisplayFormat.Bytes(WorkingSetBytes);
 }
 
-public sealed record ProtectedOptimizationTarget(
-    string FamilyKey,
-    string DisplayName,
-    IReadOnlyList<string> ExecutablePaths);
-
 internal static class DisplayFormat
 {
     public static string Bytes(long bytes)

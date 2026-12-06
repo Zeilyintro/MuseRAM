@@ -34,6 +34,87 @@ public sealed class EngineHostTests
         Assert.False(Directory.Exists(directory));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OptimizationWithoutWorkPreservesHookOrderAndDoesNotTrim(bool manual)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "museram-optimization-" + Guid.NewGuid().ToString("N"));
+        var host = new EngineHost("test", directory, () => Array.Empty<ProcessSnapshot>());
+        host.Settings.IntelligentCandidateSelection = false;
+        host.Settings.DiagnosticDataCollectionEnabled = false;
+        // Give automatic planning a deterministic low-pressure memory snapshot.
+        var total = 64UL * 1024 * 1024 * 1024;
+        host.CurrentMemory = new MemorySnapshot(total, total, 0);
+        var trimCalls = 0;
+        host.TrimProcessOverride = (_, _, _, _) =>
+        {
+            trimCalls++;
+            throw new InvalidOperationException("A plan without work must not call the trimmer.");
+        };
+        var hooks = new RecordingRunHooks(host);
+
+        await host.RunOptimizationAsync(
+            manual, scheduled: false, snapshotAlreadyRefreshed: false, hasExplicitTarget: false,
+            longIdle: false, protectedTarget: null, applicationRule: null, hooks: hooks);
+
+        Assert.Equal(manual
+            ? new[] { "busy:True", "status:OptimizationPreparing", "yield", "refresh", "targets",
+                "plan:NoCandidates", "result:NoAction", "history:PlanNoCandidates", "no-candidates",
+                "busy:False", "interval" }
+            : new[] { "refresh", "targets", "plan:LowMemoryPressure", "result:NoAction", "interval" }, hooks.Calls);
+        Assert.Equal(0, trimCalls);
+        Assert.False(hooks.IsBusy);
+        Assert.False(Directory.Exists(directory));
+    }
+
+    private sealed class RecordingRunHooks(EngineHost host) : IEngineRunHooks
+    {
+        public List<string> Calls { get; } = new();
+        public bool IsBusy { get; private set; }
+        public long LongIdleEpisodeId => throw new InvalidOperationException("Not a long-idle run.");
+        public string CurrentBuildId => throw new InvalidOperationException("Telemetry is disabled.");
+        public string? TargetDisplayName => null;
+        public IReadOnlySet<string> CappedComponentKeys { get; } = new HashSet<string>();
+        public IReadOnlySet<string> FrozenComponentKeys { get; } = new HashSet<string>();
+        public void SetBusy(bool busy) { IsBusy = busy; Calls.Add($"busy:{busy}"); }
+        public UiYield YieldForRender() { Calls.Add("yield"); return default; }
+        public async Task<bool> RefreshSnapshotAsync()
+        {
+            Calls.Add("refresh");
+            // Exercise the fake capture through the real observation pipeline, then restore the
+            // deterministic memory input so this test does not depend on machine pressure.
+            var memory = host.CurrentMemory;
+            var outcome = await host.ObserveAsync(new RecordingHooks(host));
+            host.CurrentMemory = memory;
+            return outcome.MemorySnapshotAvailable;
+        }
+        public ProcessFamilySnapshot[] ResolveTargetFamilies() { Calls.Add("targets"); return []; }
+        public void ReportStatus(string key, params object?[] args) => Calls.Add("status:" + key);
+        public void ReportPlan(OptimizationPlan plan) => Calls.Add("plan:" + plan.Outcome);
+        public void ReportResultFallback(string key) => Calls.Add("result:" + key);
+        public void ShowNoCandidatesDialog(OptimizationPlan plan, ProcessFamilySnapshot[] targetFamilies, string? targetDisplayName)
+        {
+            Assert.Empty(targetFamilies);
+            Assert.Null(targetDisplayName);
+            Calls.Add("no-candidates");
+        }
+        public void AddHistory(string key, params object?[] args) => Calls.Add("history:" + key);
+        public void UpdateMonitoringInterval() => Calls.Add("interval");
+        public bool ConfirmForegroundOptimization(string? name) => throw new InvalidOperationException("No targets.");
+        public void ReportMetric(string metric, long? bytes) => throw new InvalidOperationException("No trim.");
+        public void ReportResult(EngineHost.OptimizationResultDisplay result) => throw new InvalidOperationException("No trim.");
+        public string? SummarizeSkipReasons(IReadOnlyList<string> reasons) => throw new InvalidOperationException("No trim.");
+        public string Text(string key, params object?[] args) => throw new InvalidOperationException("No rule.");
+        public string FormatApplicationRulePlanReason(int candidateCount) => throw new InvalidOperationException("No rule.");
+        public DateTimeOffset ApplicationRuleMuseRamStartedAt() => throw new InvalidOperationException("No rule.");
+        public void RecordLongIdleOptimization(long episodeId, int succeeded) => throw new InvalidOperationException("No trim.");
+        public void AddHistoryNested(string key, string nestedKey, IReadOnlyList<object?> args) => throw new InvalidOperationException("No trim.");
+        public void AddOptimizationResultHistory(string key, long reduction, long gain) => throw new InvalidOperationException("No trim.");
+        public void UpdateApplicationReboundSummary() => throw new InvalidOperationException("No trim.");
+        public void UpdateMetrics(MemorySnapshot memory) => throw new InvalidOperationException("No trim.");
+    }
+
     private sealed class RecordingHooks(EngineHost host) : IEngineObservationHooks
     {
         public List<string> Calls { get; } = new();

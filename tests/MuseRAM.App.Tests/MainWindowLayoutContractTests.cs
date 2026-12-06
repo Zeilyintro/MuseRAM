@@ -673,8 +673,8 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var method = MethodBody(
             code,
-            "private async Task RunOptimizationAsync(",
-            "private string FormatSelectedApplicationExclusion(");
+            "internal async Task RunOptimizationAsync(",
+            "private Task<TrimResult> TrimProcessAsync(");
         var unattendedMode = method.IndexOf("var unattended = !manual || scheduled;", StringComparison.Ordinal);
         Assert.True(unattendedMode >= 0);
         var manualBusy = method.IndexOf("if (!unattended)", unattendedMode, StringComparison.Ordinal);
@@ -686,7 +686,8 @@ public sealed class MainWindowLayoutContractTests
         var execution = method.IndexOf("executionStarted = Stopwatch.GetTimestamp();", deferredBusy, StringComparison.Ordinal);
 
         Assert.True(execution > deferredBusy);
-        Assert.Contains("if (busyStateEntered) SetBusyState(false);", method);
+        Assert.Contains("if (busyStateEntered) hooks.SetBusy(false);", method);
+        Assert.Contains("public void SetBusy(bool busy) => window.SetBusyState(busy);", CodeText());
     }
 
     [Fact]
@@ -1440,10 +1441,11 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("{Binding CumulativeTrim}", trendText);
         Assert.Contains("{Binding CumulativeNetGain}", trendText);
         var code = CodeText();
-        var attributionGuard = code.IndexOf(
+        var run = MethodBody(code, "internal async Task RunOptimizationAsync", "private Task<TrimResult> TrimProcessAsync");
+        var attributionGuard = run.IndexOf(
             "if (!OptimizationResultAttributionPolicy.CanAttributeSystemMemoryChange(succeeded))",
             StringComparison.Ordinal);
-        var cumulativeUpdate = code.IndexOf(
+        var cumulativeUpdate = run.IndexOf(
             "_cumulativeNetGainBytes = checked(_cumulativeNetGainBytes + netAvailable)",
             StringComparison.Ordinal);
         Assert.True(attributionGuard >= 0);
@@ -1876,14 +1878,16 @@ public sealed class MainWindowLayoutContractTests
     {
         var layout = LayoutText();
         var code = CodeText();
-        var optimization = MethodBody(code, "private async Task RunOptimizationAsync", "private void ShowNoCandidatesDialog");
+        var optimization = MethodBody(code, "internal async Task RunOptimizationAsync", "private Task<TrimResult> TrimProcessAsync");
         var busyState = MethodBody(code, "private void SetBusyState", "private void StartResponsivenessMonitoring");
 
         Assert.Contains("x:Name=\"OptimizeNowButton\"", layout);
         Assert.Contains("x:Name=\"CompactOptimizeNowButton\"", layout);
         Assert.Contains("OptimizationPreparing", optimization);
         Assert.Contains("OptimizationProgressFormat", optimization);
-        Assert.Contains("Dispatcher.Yield(DispatcherPriority.Render)", optimization);
+        Assert.Equal(3, CountOccurrences(optimization, "await hooks.YieldForRender();"));
+        // The engine's continuation goes straight to the Render-priority awaiter (no wrapping Task).
+        Assert.Contains("Dispatcher.Yield(DispatcherPriority.Render).GetAwaiter().OnCompleted(continuation)", MethodBody(code, "private sealed class EngineRunHooks", "public void UpdateMonitoringInterval() => window.UpdateMonitoringInterval();"));
         Assert.DoesNotContain("ProtectionPage.IsEnabled", busyState);
         Assert.Contains("OptimizeNowButton.IsEnabled = !isBusy", busyState);
         Assert.Contains("CompactOptimizeNowButton.IsEnabled = !isBusy", busyState);
@@ -2478,7 +2482,7 @@ public sealed class MainWindowLayoutContractTests
     {
         var layout = LayoutText();
         var code = CodeText();
-        var optimization = MethodBody(code, "private async Task RunOptimizationAsync", "private void ShowNoCandidatesDialog");
+        var optimization = MethodBody(code, "internal async Task RunOptimizationAsync", "private Task<TrimResult> TrimProcessAsync");
 
         Assert.Contains("x:Name=\"ProcessesContextMenu\"", layout);
         Assert.Contains("Header=\"{DynamicResource OptimizeThisApplication}\"", layout);
@@ -2488,13 +2492,17 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("SelectedOptimizationPromptFormat", code);
         Assert.Contains("SelectedOptimizationDoNotRemind", code);
         Assert.Contains("settings.SelectedApplicationOptimizationPromptSuppressed = true", code);
-        Assert.Contains("ResolveCurrentTargetFamily(target)", optimization);
+        var runHooks = MethodBody(code, "private sealed class EngineRunHooks", "public void UpdateMonitoringInterval() => window.UpdateMonitoringInterval();");
+        Assert.Contains("var targetFamilies = hooks.ResolveTargetFamilies();", optimization);
+        Assert.Contains("window.ResolveCurrentTargetFamily(target)", runHooks);
         Assert.Contains("ForegroundOptimizationEnhancedSafetyBlocked", optimization);
-        Assert.Contains("ForegroundOptimizationConfirmTitle", optimization);
+        Assert.Contains("hooks.ConfirmForegroundOptimization(targetDisplayName)", optimization);
+        Assert.Contains("ForegroundOptimizationConfirmTitle", runHooks);
         Assert.Contains("settings = settings with { AllowForegroundProcessTrim = true };", optimization);
         Assert.Contains("SelectedApplicationOptimizationPolicy.Apply(settings)", optimization);
-        Assert.Contains("FormatSelectedApplicationExclusion(", optimization);
-        Assert.Contains("targetDisplayName ?? targetFamilies[0].DisplayName", optimization);
+        Assert.Contains("hooks.ShowNoCandidatesDialog(plan, targetFamilies, targetDisplayName);", optimization);
+        Assert.Contains("FormatSelectedApplicationExclusion(", runHooks);
+        Assert.Contains("targetDisplayName ?? targetFamilies[0].DisplayName", runHooks);
         Assert.Contains("Candidates = targetCandidates", optimization);
     }
 
@@ -2513,7 +2521,7 @@ public sealed class MainWindowLayoutContractTests
         var recordAnchor = code.IndexOf(
             "_automaticOptimizationSafetyAnchor = DateTimeOffset.Now;",
             StringComparison.Ordinal);
-        var clearBusy = code.IndexOf("SetBusyState(false);", recordAnchor, StringComparison.Ordinal);
+        var clearBusy = code.IndexOf("hooks.SetBusy(false);", recordAnchor, StringComparison.Ordinal);
 
         Assert.True(noRunGuard >= 0);
         Assert.True(startWindow > noRunGuard);
@@ -2527,7 +2535,7 @@ public sealed class MainWindowLayoutContractTests
     public void ManualNoCandidatePromptUsesMuseBorderlessDialog()
     {
         var code = CodeText();
-        var optimization = MethodBody(code, "private async Task RunOptimizationAsync", "private void ShowNoCandidatesDialog");
+        var optimization = MethodBody(code, "internal async Task RunOptimizationAsync", "private Task<TrimResult> TrimProcessAsync");
         var noRunStart = optimization.IndexOf("if (!plan.ShouldRun)", StringComparison.Ordinal);
         var noRunEnd = optimization.IndexOf("startAutomaticSafetyWindow", noRunStart, StringComparison.Ordinal);
         var noRun = optimization[noRunStart..noRunEnd];
@@ -2753,8 +2761,8 @@ public sealed class MainWindowLayoutContractTests
             "internal void PruneLastTrimHistory");
         var optimization = MethodBody(
             code,
-            "private async Task RunOptimizationAsync",
-            "private void ShowNoCandidatesDialog");
+            "internal async Task RunOptimizationAsync",
+            "private Task<TrimResult> TrimProcessAsync");
         var ioTelemetry = MethodBody(
             code,
             "internal void RecordProcessActivitySamples",
@@ -2803,8 +2811,8 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var optimization = MethodBody(
             code,
-            "private async Task RunOptimizationAsync",
-            "private void ShowNoCandidatesDialog");
+            "internal async Task RunOptimizationAsync",
+            "private Task<TrimResult> TrimProcessAsync");
 
         Assert.Contains("Click=\"OptimizeProtectedGroup_OnClick\"", layout);
         Assert.Contains("Click=\"OptimizeProtectedExecutable_OnClick\"", layout);
@@ -2812,7 +2820,7 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("ProtectedOptimizationTarget", code);
         Assert.Contains("new ProtectionRules(Array.Empty<ApplicationProtectionRule>())", optimization);
         Assert.Contains("protectedTarget?.ExecutablePaths", optimization);
-        Assert.Contains("ResolveProtectedTargetFamilies(protectedTarget)", optimization);
+        Assert.Contains("window.ResolveProtectedTargetFamilies(protectedTarget)", MethodBody(code, "private sealed class EngineRunHooks", "public void UpdateMonitoringInterval() => window.UpdateMonitoringInterval();"));
         Assert.Contains("TargetProcesses = targetProcesses", optimization);
     }
 
@@ -3115,8 +3123,8 @@ public sealed class MainWindowLayoutContractTests
             "internal void FlushCalibrationWrites");
         var optimization = MethodBody(
             code,
-            "private async Task RunOptimizationAsync",
-            "private string FormatSelectedApplicationExclusion");
+            "internal async Task RunOptimizationAsync",
+            "private Task<TrimResult> TrimProcessAsync");
 
         Assert.Contains("if (_settings.DiagnosticDataCollectionEnabled)", refresh);
         Assert.Contains("_activityThresholdShadowTracker.Observe(", refresh);
@@ -3157,9 +3165,10 @@ public sealed class MainWindowLayoutContractTests
     public void OptimizationUsesOneSettingsSnapshotAndGuardsProtectionChangesWithoutFreezingThePage()
     {
         var code = CodeText();
-        var optimization = MethodBody(code, "private async Task RunOptimizationAsync", "private void ShowNoCandidatesDialog");
+        var optimization = MethodBody(code, "internal async Task RunOptimizationAsync", "private Task<TrimResult> TrimProcessAsync");
 
-        Assert.Contains("!await RefreshSnapshotAsync(waitForCurrentRefresh: true)", optimization);
+        Assert.Contains("!await hooks.RefreshSnapshotAsync()", optimization);
+        Assert.Contains("window.RefreshSnapshotAsync(waitForCurrentRefresh: true)", MethodBody(code, "private sealed class EngineRunHooks", "public void UpdateMonitoringInterval() => window.UpdateMonitoringInterval();"));
         Assert.Contains("snapshotAlreadyRefreshed", optimization);
         Assert.Contains("var runSettings = _settings;", optimization);
         Assert.Contains("runSettings.ResolveOptimizationSettings(manual)", optimization);
@@ -3170,7 +3179,9 @@ public sealed class MainWindowLayoutContractTests
         Assert.DoesNotContain("_settings.IntelligentCandidateSelection", optimization);
         Assert.DoesNotContain("PostTrimSamplingDelay(_settings.EnhancedSafety)", optimization);
         Assert.Contains("if (_state.IsBusy) return;", code);
-        Assert.Equal(10, CountOccurrences(code, "SetBusyState("));
+        // The run's three busy transitions go through hooks.SetBusy, which forwards to SetBusyState.
+        Assert.Equal(8, CountOccurrences(code, "SetBusyState("));
+        Assert.Equal(3, CountOccurrences(optimization, "hooks.SetBusy("));
     }
 
     [Fact]
@@ -3493,13 +3504,13 @@ public sealed class MainWindowLayoutContractTests
     public void LargeMemoryOpportunityPlanningIsLoggingOnly()
     {
         var code = CodeText();
-        var run = MethodBody(code, "private async Task RunOptimizationAsync", "private void ShowNoCandidatesDialog");
+        var run = MethodBody(code, "internal async Task RunOptimizationAsync", "private Task<TrimResult> TrimProcessAsync");
         var shadow = MethodBody(
             code,
             "private void RecordLargeMemoryOpportunityIfDue",
-            "private bool TryUpdateSettings");
+            "private sealed record ApplicationRuleExclusionExplanation");
 
-        Assert.Contains("RecordLargeMemoryOpportunityIfDue(plan, settings, runContext, before, planNow)", run);
+        Assert.Contains("RecordLargeMemoryOpportunityIfDue(hooks, plan, settings, runContext, before, planNow)", run);
         Assert.Contains("IgnoreMemoryPressureThreshold = true", shadow);
         Assert.Contains("MaxApplications = 0", shadow);
         Assert.Contains("_planner.CreatePlan(", shadow);
@@ -3709,9 +3720,10 @@ public sealed class MainWindowLayoutContractTests
         // Every sampling round feeds the controller; capped programs are kept out of planning and
         // out of stable sampling (the anchor must not learn the cap).
         Assert.Contains("UpdateMemoryCaps(processes);", code);
-        // Five planning call sites; the one moved into the engine reads the same keys through its hook.
-        Assert.Equal(4, CountOccurrences(code, "cappedComponents: _memoryCaps.CappedComponentKeys"));
-        Assert.Equal(1, CountOccurrences(code, "cappedComponents: hooks.CappedComponentKeys"));
+        // Five planning call sites; the four moved into the engine read the same keys through hooks.
+        Assert.Equal(1, CountOccurrences(code, "cappedComponents: _memoryCaps.CappedComponentKeys"));
+        Assert.Equal(4, CountOccurrences(code, "cappedComponents: hooks.CappedComponentKeys"));
+        Assert.Contains("public IReadOnlySet<string> CappedComponentKeys => window._memoryCaps.CappedComponentKeys;", code);
         Assert.Contains("IReadOnlySet<string> IEngineObservationHooks.CappedComponentKeys => _memoryCaps.CappedComponentKeys;", code);
         Assert.Contains("? ExcludeMemoryCapped(hooks, ApplyFirstBootStableReviewGate(hooks,", code);
         // No cap outlives MuseRAM.
@@ -3747,7 +3759,7 @@ public sealed class MainWindowLayoutContractTests
         var parts = new[] { CodeFixturePath() }
             .Concat(Directory.GetFiles(directory, "MainWindow.*.cs").Where(path => !path.EndsWith("MainWindow.xaml.cs", StringComparison.OrdinalIgnoreCase)).OrderBy(path => path, StringComparer.Ordinal))
             .Concat(Directory.GetFiles(directory, "EngineHost*.cs").OrderBy(path => path, StringComparer.Ordinal))
-            .Concat(new[] { "IEngineObservationHooks.cs", "EngineObservationOutcome.cs" }.Select(name => Path.Combine(directory, name)))
+            .Concat(new[] { "IEngineObservationHooks.cs", "EngineObservationOutcome.cs", "IEngineRunHooks.cs" }.Select(name => Path.Combine(directory, name)))
             .Concat(new[] { "DialogChrome.cs", "TrayFlyout.cs" }.Select(name => Path.Combine(directory, name)));
         return string.Join(Environment.NewLine, parts.Select(File.ReadAllText));
     }
