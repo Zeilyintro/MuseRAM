@@ -59,9 +59,7 @@ public sealed record HealthTopRow(
 public partial class MainWindow
 {
     private static readonly TimeSpan HealthBadgeStartupDelay = TimeSpan.FromSeconds(30);
-    private readonly HealthAccumulator _healthAccumulator = new();
-    private readonly HealthDataStore _healthStore = new(AppDataPaths.HealthDirectory);
-    private readonly object _healthStoreGate = new();
+    private HealthAccumulator _healthAccumulator => _engine.HealthAccumulator;
     private int _healthRangeHours = 168;
     private int _healthRefreshVersion;
     private string _healthReportText = string.Empty;
@@ -119,76 +117,15 @@ public partial class MainWindow
     }
 
     /// <summary>Called after each process capture, with the families it produced.</summary>
-    private void ObserveHealth()
-    {
-        if (_currentMemory.TotalPhysicalBytes == 0) return;
-        KeepHealthSelfReading();
-        HealthHour? finished;
-        try
-        {
-            finished = _healthAccumulator.Observe(
-                DateTimeOffset.Now,
-                _currentMemory,
-                _families,
-                ReadComposition(),
-                _processSampler.LastSelfPrivateWorkingSetBytes,
-                IsVisible && WindowState != WindowState.Minimized);
-        }
-        catch (Exception exception)
-        {
-            _diagnosticLog.Warning("Health sample was skipped.", exception);
-            return;
-        }
-        if (finished is null) return;
-        _ = Task.Run(() =>
-        {
-            RunHealthStore(store =>
-            {
-                store.Append(finished);
-                store.Prune(DateTimeOffset.Now);
-            }, "append");
-            Dispatcher.BeginInvoke(() =>
-            {
-                RefreshHealthBadge();
-                if (HealthPage.IsVisible) RefreshHealthReport();
-            });
-        });
-    }
+    private void ObserveHealth() => _engine.ObserveHealth();
 
     /// <summary>Writes the hour so far on exit; a later start in the same hour is merged on read.</summary>
-    private void FlushHealth()
-    {
-        if (_healthAccumulator.Snapshot() is not { } partial) return;
-        RunHealthStore(store => store.Append(partial), "flush");
-        _healthAccumulator.Reset();
-    }
+    private void FlushHealth() => _engine.FlushHealth();
 
-    private void RunHealthStore(Action<HealthDataStore> action, string operation)
-    {
-        try
-        {
-            lock (_healthStoreGate) action(_healthStore);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            _diagnosticLog.Warning($"Health data {operation} failed.", exception);
-        }
-    }
+    private void RunHealthStore(Action<HealthDataStore> action, string operation) => _engine.RunHealthStore(action, operation);
 
     /// <summary>Stored hours plus the hour in progress, so a fresh install shows something at once.</summary>
-    private IReadOnlyList<HealthHour> LoadHealthHours(DateTimeOffset now, HealthHour? live)
-    {
-        IReadOnlyList<HealthHour> stored = Array.Empty<HealthHour>();
-        try
-        {
-            lock (_healthStoreGate) stored = _healthStore.Load(now);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            _diagnosticLog.Warning("Health data could not be read.", exception);
-        }
-        return live is null ? stored : HealthDataStore.Merge(stored.Append(live));
-    }
+    private IReadOnlyList<HealthHour> LoadHealthHours(DateTimeOffset now, HealthHour? live) => _engine.LoadHealthHours(now, live);
 
     private async void RefreshHealthBadge()
     {

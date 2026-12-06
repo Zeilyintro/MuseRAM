@@ -614,7 +614,7 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("if (!_state.IsBusy) await RefreshSnapshotAsync();", code);
         // The visible-collection refresh now runs in the engine's last observation hook, which
         // RefreshSnapshotAsync awaits before the unattended busy guard.
-        var observationHook = MethodBody(code, "void IEngineObservationHooks.AfterLongTermRetryPermissionsUpdated", "IReadOnlySet<string> IEngineObservationHooks.CappedComponentKeys");
+        var observationHook = MethodBody(code, "void IEngineObservationHooks.AfterLongTermRetryPermissionsUpdated", "bool IEngineObservationHooks.TryUpdateSettings");
         Assert.Contains("UpdateVisibleProcessCollections();", observationHook);
         var observe = MethodBody(code, "public async Task<EngineObservationOutcome> ObserveAsync", "internal void PruneLastTrimHistory");
         Assert.EndsWith("hooks.AfterLongTermRetryPermissionsUpdated(_currentMemory);\n        return new EngineObservationOutcome(true, applicationRules);", observe[..(observe.LastIndexOf(';') + 1)]);
@@ -3726,11 +3726,14 @@ public sealed class MainWindowLayoutContractTests
         // Every sampling round feeds the controller; capped programs are kept out of planning and
         // out of stable sampling (the anchor must not learn the cap).
         Assert.Contains("UpdateMemoryCaps(processes);", code);
-        // Five planning call sites; the four moved into the engine read the same keys through hooks.
-        Assert.Equal(1, CountOccurrences(code, "cappedComponents: _memoryCaps.CappedComponentKeys"));
-        Assert.Equal(4, CountOccurrences(code, "cappedComponents: hooks.CappedComponentKeys"));
-        Assert.Contains("public IReadOnlySet<string> CappedComponentKeys => window._memoryCaps.CappedComponentKeys;", code);
-        Assert.Contains("IReadOnlySet<string> IEngineObservationHooks.CappedComponentKeys => _memoryCaps.CappedComponentKeys;", code);
+        // Five planning call sites, one in the window and four in the engine, all read the engine-owned controller.
+        Assert.Equal(5, CountOccurrences(code, "cappedComponents: _memoryCaps.CappedComponentKeys"));
+        Assert.Equal(5, CountOccurrences(code, "frozenComponents: _freezes.FrozenComponentKeys"));
+        Assert.Equal(0, CountOccurrences(code, "cappedComponents: hooks.CappedComponentKeys"));
+        Assert.Contains("private BackgroundMemoryCapController _memoryCaps => _engine.MemoryCaps;", code);
+        Assert.Contains("private readonly BackgroundMemoryCapController _memoryCaps = new(new WindowsWorkingSetLimiter());", code);
+        Assert.Contains("var capped = _memoryCaps.CappedComponentKeys.Concat(_freezes.FrozenComponentKeys)",
+            MethodBody(code, "internal IReadOnlyList<NaturalStableStateSnapshot> ExcludeMemoryCapped", "return snapshots"));
         Assert.Contains("? ExcludeMemoryCapped(hooks, ApplyFirstBootStableReviewGate(hooks,", code);
         // No cap outlives MuseRAM.
         var exit = code.IndexOf("private void PrepareForExit()", StringComparison.Ordinal);
@@ -3765,7 +3768,7 @@ public sealed class MainWindowLayoutContractTests
         var parts = new[] { CodeFixturePath() }
             .Concat(Directory.GetFiles(directory, "MainWindow.*.cs").Where(path => !path.EndsWith("MainWindow.xaml.cs", StringComparison.OrdinalIgnoreCase)).OrderBy(path => path, StringComparer.Ordinal))
             .Concat(Directory.GetFiles(directory, "EngineHost*.cs").OrderBy(path => path, StringComparer.Ordinal))
-            .Concat(new[] { "IEngineObservationHooks.cs", "EngineObservationOutcome.cs", "IEngineRunHooks.cs", "IEngineScheduleHooks.cs" }.Select(name => Path.Combine(directory, name)))
+            .Concat(new[] { "IEngineObservationHooks.cs", "EngineObservationOutcome.cs", "IEngineRunHooks.cs", "IEngineScheduleHooks.cs", "IEngineSubsystemHooks.cs" }.Select(name => Path.Combine(directory, name)))
             .Concat(new[] { "DialogChrome.cs", "TrayFlyout.cs" }.Select(name => Path.Combine(directory, name)));
         return string.Join(Environment.NewLine, parts.Select(File.ReadAllText));
     }

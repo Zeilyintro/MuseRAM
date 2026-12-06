@@ -28,7 +28,9 @@ public sealed partial class EngineHost
         _lastProcessCaptureDiagnostics = capture.Diagnostics;
         PruneLastTrimHistory(processes, DateTimeOffset.UtcNow);
         _families = ApplicationFamilyGrouper.Group(processes);
-        hooks.AfterFamiliesCaptured(processes);
+        ObserveHealth();
+        UpdateMemoryCaps(processes);
+        ReconcileFreezes();
         var applicationRules = ApplicationOptimizationRuleSettings.Resolve(_settings);
         SynchronizeApplicationRuleStates(applicationRules);
         if (_pendingApplicationRuleProgress.Count > 0)
@@ -519,11 +521,11 @@ public sealed partial class EngineHost
             automaticBackoffComponents: learningFilters.BlockedComponents,
             pendingReboundObservationComponents: learningFilters.PendingComponents,
             stableSuppressedComponents: learningFilters.StableComponents,
-            cappedComponents: hooks.CappedComponentKeys,
+            cappedComponents: _memoryCaps.CappedComponentKeys,
             releasePacingFamilies: _releasePacingPolicy.BlockedFamilyKeys(now, _sustainedReleaseTracker),
             enforceWindowlessQuietPeriod: true,
             workingTaskProcessIds: _taskActivityTracker.WorkingTaskProcessIds(_families, now),
-            frozenComponents: hooks.FrozenComponentKeys);
+            frozenComponents: _freezes.FrozenComponentKeys);
         var runContext = CreateOptimizationRunContext(
             _settings,
             manual: false,
@@ -608,7 +610,7 @@ public sealed partial class EngineHost
     internal IReadOnlyList<NaturalStableStateSnapshot> ExcludeMemoryCapped(IEngineObservationHooks hooks,
         IReadOnlyList<NaturalStableStateSnapshot> snapshots)
     {
-        var capped = hooks.CappedComponentKeys.Concat(hooks.FrozenComponentKeys)
+        var capped = _memoryCaps.CappedComponentKeys.Concat(_freezes.FrozenComponentKeys)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (capped.Count == 0) return snapshots;
         return snapshots

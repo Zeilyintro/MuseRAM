@@ -14,8 +14,6 @@ public interface IEngineRunHooks
     long LongIdleEpisodeId { get; }
     string CurrentBuildId { get; }
     string? TargetDisplayName { get; }
-    IReadOnlySet<string> CappedComponentKeys { get; }
-    IReadOnlySet<string> FrozenComponentKeys { get; }
     void SetBusy(bool busy);
     UiYield YieldForRender();
     Task<bool> RefreshSnapshotAsync();

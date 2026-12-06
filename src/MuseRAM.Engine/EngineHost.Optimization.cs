@@ -162,11 +162,11 @@ public sealed partial class EngineHost
                     automaticBackoffComponents: learningFilters.BlockedComponents,
                     pendingReboundObservationComponents: learningFilters.PendingComponents,
                     stableSuppressedComponents: learningFilters.StableComponents,
-            cappedComponents: hooks.CappedComponentKeys,
+            cappedComponents: _memoryCaps.CappedComponentKeys,
             releasePacingFamilies: _releasePacingPolicy.BlockedFamilyKeys(planNow, _sustainedReleaseTracker),
             enforceWindowlessQuietPeriod: true,
             workingTaskProcessIds: _taskActivityTracker.WorkingTaskProcessIds(_families, planNow),
-            frozenComponents: hooks.FrozenComponentKeys,
+            frozenComponents: _freezes.FrozenComponentKeys,
                     automaticThresholdOverrides: followAutomaticRuleOverrides);
             if (longIdle)
             {
@@ -1058,11 +1058,11 @@ public sealed partial class EngineHost
                 automaticBackoffComponents: learningFilters.BlockedComponents,
                 pendingReboundObservationComponents: learningFilters.PendingComponents,
                 stableSuppressedComponents: learningFilters.StableComponents,
-            cappedComponents: hooks.CappedComponentKeys,
+            cappedComponents: _memoryCaps.CappedComponentKeys,
             releasePacingFamilies: _releasePacingPolicy.BlockedFamilyKeys(recordedAt, _sustainedReleaseTracker),
             enforceWindowlessQuietPeriod: true,
             workingTaskProcessIds: _taskActivityTracker.WorkingTaskProcessIds(_families, recordedAt),
-            frozenComponents: hooks.FrozenComponentKeys);
+            frozenComponents: _freezes.FrozenComponentKeys);
             if (runContext.Trigger != OptimizationTriggerKind.LongIdle) return readOnlyPlan;
             var minimumIdle = TimeSpan.FromMinutes(
                 LongIdleOptimizationPolicy.NormalizeMinutes(_settings.LongIdleOptimizationMinutes));
@@ -1273,11 +1273,11 @@ public sealed partial class EngineHost
             automaticBackoffComponents: learningFilters.BlockedComponents,
             pendingReboundObservationComponents: learningFilters.PendingComponents,
             stableSuppressedComponents: learningFilters.StableComponents,
-            cappedComponents: hooks.CappedComponentKeys,
+            cappedComponents: _memoryCaps.CappedComponentKeys,
             releasePacingFamilies: _releasePacingPolicy.BlockedFamilyKeys(now, _sustainedReleaseTracker),
             enforceWindowlessQuietPeriod: true,
             workingTaskProcessIds: _taskActivityTracker.WorkingTaskProcessIds(_families, now),
-            frozenComponents: hooks.FrozenComponentKeys);
+            frozenComponents: _freezes.FrozenComponentKeys);
         var metric = LargeMemoryOpportunityPolicy.CreateMetric(
             runContext,
             DateTimeOffset.UtcNow,

@@ -28,7 +28,7 @@ public sealed class EngineHostTests
 
         Assert.True(outcome.MemorySnapshotAvailable);
         Assert.Empty(outcome.ApplicationRules);
-        Assert.Equal(new[] { "families", "rules", "rebound", "learning", "retry" }, hooks.Calls);
+        Assert.Equal(new[] { "rules", "rebound", "learning", "retry" }, hooks.Calls);
         Assert.Empty(host.Families);
         Assert.True(host.CurrentMemory.TotalPhysicalBytes > 0);
         Assert.False(Directory.Exists(directory));
@@ -142,8 +142,6 @@ public sealed class EngineHostTests
         public long LongIdleEpisodeId => throw new InvalidOperationException("Not a long-idle run.");
         public string CurrentBuildId => throw new InvalidOperationException("Telemetry is disabled.");
         public string? TargetDisplayName => null;
-        public IReadOnlySet<string> CappedComponentKeys { get; } = new HashSet<string>();
-        public IReadOnlySet<string> FrozenComponentKeys { get; } = new HashSet<string>();
         public void SetBusy(bool busy) { IsBusy = busy; Calls.Add($"busy:{busy}"); }
         public UiYield YieldForRender() { Calls.Add("yield"); return default; }
         public async Task<bool> RefreshSnapshotAsync()
@@ -186,12 +184,6 @@ public sealed class EngineHostTests
     private sealed class RecordingHooks(EngineHost host) : IEngineObservationHooks
     {
         public List<string> Calls { get; } = new();
-        public void AfterFamiliesCaptured(IReadOnlyList<ProcessSnapshot> processes)
-        {
-            Assert.Empty(processes);
-            Assert.Empty(host.Families);
-            Calls.Add("families");
-        }
         public void AfterRuleStatesObserved() => Calls.Add("rules");
         public void AfterReboundHistoryObserved() => Calls.Add("rebound");
         public void AfterBenefitLearningObserved() => Calls.Add("learning");
@@ -200,9 +192,187 @@ public sealed class EngineHostTests
             Assert.Equal(host.CurrentMemory, memory);
             Calls.Add("retry");
         }
-        public IReadOnlySet<string> CappedComponentKeys => throw new InvalidOperationException("Stable sampling is disabled.");
-        public IReadOnlySet<string> FrozenComponentKeys => throw new InvalidOperationException("Stable sampling is disabled.");
         public bool TryUpdateSettings(Action<LocalSettings> mutate) => throw new InvalidOperationException("Stable sampling is disabled.");
         public TimeSpan CurrentSessionUptime() => throw new InvalidOperationException("Progress is not saved during observation.");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReportThawPersistsBeforeUiCallbackAndSkipsEmptyResults(bool hasResults)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "museram-thaw-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var host = new EngineHost("test", directory);
+        host.Settings.DiagnosticDataCollectionEnabled = false;
+        var path = Path.Combine(directory, "frozen-processes.json");
+        // A stale identity must be removed by Save(empty), before the UI gets notified.
+        host.FrozenProcessStore.Save(new[] { new FrozenProcessIdentity(123, 456) });
+        var callbacks = 0;
+        var results = hasResults
+            ? new[] { new ThawResult(new FrozenApplication("test", "Test", Array.Empty<FrozenProcessIdentity>(),
+                new HashSet<string>(), DateTimeOffset.UtcNow, 0), ThawReason.User, 0) }
+            : Array.Empty<ThawResult>();
+        host.AttachSubsystemHooks(new RecordingSubsystemHooks
+        {
+            Thawed = (actual, announce) =>
+            {
+                Assert.Same(results, actual);
+                Assert.True(announce);
+                Assert.False(File.Exists(path));
+                callbacks++;
+            }
+        });
+
+        try
+        {
+            host.ReportThaw(results, announce: true);
+
+            Assert.Equal(hasResults ? 1 : 0, callbacks);
+            Assert.Equal(!hasResults, File.Exists(path));
+            if (!hasResults) Assert.Equal(new[] { new FrozenProcessIdentity(123, 456) }, host.FrozenProcessStore.Load());
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+            Directory.Delete(directory);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ReportMemoryCapActionsPersistsOnlyNonemptyResults(bool hasActions)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "museram-caps-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var host = new EngineHost("test", directory);
+        host.Settings.DiagnosticDataCollectionEnabled = false;
+        var path = Path.Combine(directory, "memory-caps.json");
+        host.MemoryCapStore.Save(new[] { new PersistedMemoryCap(123, 456) });
+        // Report consumes structured actions, so it needs no native or fake limiter.
+        var actions = hasActions
+            ? new[] { new MemoryCapAction(MemoryCapActionKind.Lifted, "test", "Test", 123, 0, 0, MemoryCapLiftReason.Exit) }
+            : Array.Empty<MemoryCapAction>();
+
+        try
+        {
+            host.ReportMemoryCapActions(actions);
+
+            Assert.Equal(!hasActions, File.Exists(path));
+            if (!hasActions) Assert.Equal(new[] { new PersistedMemoryCap(123, 456) }, host.MemoryCapStore.Load());
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+            Directory.Delete(directory);
+        }
+    }
+
+    [Fact]
+    public void FlushHealthWithoutLiveHourDoesNotWrite()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "museram-health-" + Guid.NewGuid().ToString("N"));
+        var host = new EngineHost("test", directory);
+        host.Settings.DiagnosticDataCollectionEnabled = false;
+        host.AttachSubsystemHooks(new RecordingSubsystemHooks());
+
+        host.FlushHealth();
+
+        Assert.Null(host.HealthAccumulator.Snapshot());
+        Assert.False(Directory.Exists(directory));
+    }
+
+    [Fact]
+    public async Task FinishedHealthHourIsStoredBeforeWorkerCallback()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "museram-health-worker-" + Guid.NewGuid().ToString("N"));
+        var host = new EngineHost("test", directory);
+        host.Settings.DiagnosticDataCollectionEnabled = false;
+        host.CurrentMemory = new MemorySnapshot(1024UL * 1024 * 1024, 1024UL * 1024 * 1024, 0);
+        var previous = DateTimeOffset.Now.AddHours(-1);
+        host.HealthAccumulator.Observe(previous, host.CurrentMemory, Array.Empty<ProcessFamilySnapshot>());
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.AttachSubsystemHooks(new RecordingSubsystemHooks
+        {
+            HealthCalls = new List<string>(),
+            Stored = () =>
+            {
+                try
+                {
+                    Assert.True(Thread.CurrentThread.IsThreadPoolThread);
+                    var hours = host.LoadHealthHours(DateTimeOffset.Now, live: null);
+                    Assert.Contains(hours, hour => hour.Start == HealthRecordingPolicy.HourStart(previous));
+                    completed.SetResult();
+                }
+                catch (Exception exception)
+                {
+                    completed.SetException(exception);
+                }
+            }
+        });
+
+        try
+        {
+            host.ObserveHealth();
+            await completed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            var healthDirectory = Path.Combine(directory, "health");
+            var path = new HealthDataStore(healthDirectory).FileFor(previous);
+            if (File.Exists(path)) File.Delete(path);
+            if (Directory.Exists(healthDirectory)) Directory.Delete(healthDirectory);
+            if (Directory.Exists(directory)) Directory.Delete(directory);
+        }
+    }
+
+    [Fact]
+    public async Task ConstructionAndObservationBeforeSubsystemAttachmentDoNotRequireCallbacks()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "museram-attach-" + Guid.NewGuid().ToString("N"));
+        var host = new EngineHost("test", directory, () => Array.Empty<ProcessSnapshot>());
+        host.Settings.IntelligentCandidateSelection = false;
+        host.Settings.DiagnosticDataCollectionEnabled = false;
+        // Seed memory so even the first observation enters ObserveHealth.
+        host.CurrentMemory = new MemorySnapshot(1024UL * 1024 * 1024, 1024UL * 1024 * 1024, 0);
+
+        var outcome = await host.ObserveAsync(new RecordingHooks(host));
+
+        Assert.True(outcome.MemorySnapshotAvailable);
+        Assert.NotNull(host.HealthAccumulator.Snapshot());
+        Assert.False(Directory.Exists(directory));
+        // After attachment the same observation invokes UI reads synchronously in order.
+        var calls = new List<string>();
+        host.AttachSubsystemHooks(new RecordingSubsystemHooks { HealthCalls = calls });
+        await host.ObserveAsync(new RecordingHooks(host));
+        Assert.Equal(new[] { "keep", "composition", "visible" }, calls);
+        Assert.False(Directory.Exists(directory));
+    }
+
+    private sealed class RecordingSubsystemHooks : IEngineSubsystemHooks
+    {
+        public Action<IReadOnlyList<ThawResult>, bool>? Thawed { get; init; }
+        public Action? Stored { get; init; }
+        public List<string>? HealthCalls { get; init; }
+        public void AfterThaw(IReadOnlyList<ThawResult> results, bool announce) =>
+            (Thawed ?? throw new InvalidOperationException("Unexpected thaw callback."))(results, announce);
+        public void KeepHealthSelfReading() =>
+            (HealthCalls ?? throw new InvalidOperationException("Unexpected self reading.")).Add("keep");
+        public MemoryComposition? ReadComposition()
+        {
+            (HealthCalls ?? throw new InvalidOperationException("Unexpected composition read.")).Add("composition");
+            return null;
+        }
+        public bool IsHealthWindowVisible
+        {
+            get
+            {
+                (HealthCalls ?? throw new InvalidOperationException("Unexpected visibility read.")).Add("visible");
+                return false;
+            }
+        }
+        public void AfterHealthStored() =>
+            (Stored ?? throw new InvalidOperationException("No hour should finish."))();
     }
 }

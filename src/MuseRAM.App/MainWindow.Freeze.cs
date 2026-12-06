@@ -14,7 +14,7 @@ namespace MuseRAM.App;
 // before they are suspended and resumed on the next start.
 public partial class MainWindow
 {
-    private readonly ProcessFreezeController _freezes = new(new WindowsProcessSuspender());
+    private ProcessFreezeController _freezes => _engine.Freezes;
 
     private FrozenProcessStore _frozenProcessStore => _engine.FrozenProcessStore;
 
@@ -82,22 +82,14 @@ public partial class MainWindow
         ReportThaw(new[] { _freezes.Thaw(application, ThawReason.User) }.OfType<ThawResult>().ToArray(), announce: true);
     }
 
-    private void ThawAllFromUser() => ReportThaw(_freezes.ThawAll(ThawReason.User), announce: true);
+    private void ThawAllFromUser() => _engine.ThawAllFromUser();
 
-    private void ThawOnForeground(int processId)
-    {
-        if (_freezes.FrozenApplications.Count == 0) return;
-        if (_freezes.ThawProcess(processId, ThawReason.Foreground) is { } result) ReportThaw(new[] { result });
-    }
+    private void ThawOnForeground(int processId) => _engine.ThawOnForeground(processId);
 
     /// <summary>Each sampling round: thaw families with a new process, forget exited ones.</summary>
-    private void ReconcileFreezes()
-    {
-        if (_freezes.FrozenApplications.Count == 0) return;
-        ReportThaw(_freezes.Reconcile(_families));
-    }
+    private void ReconcileFreezes() => _engine.ReconcileFreezes();
 
-    private void ShutdownFreeze() => ReportThaw(_freezes.ThawAll(ThawReason.Exit));
+    private void ShutdownFreeze() => _engine.ShutdownFreeze();
 
     private string FrozenStatusHelp(ProcessFamilySnapshot family) =>
         _freezes.FindFrozen(family) is { } application
@@ -147,71 +139,12 @@ public partial class MainWindow
         _state.Status = TF("FreezeRefusedFormat", name, reason);
     }
 
-    private void ReportThaw(IReadOnlyList<ThawResult> results, bool announce = false)
-    {
-        if (results.Count == 0) return;
-        foreach (var result in results)
-        {
-            _diagnosticLog.Info(
-                $"Thawed {result.Application.DisplayName} ({result.Application.FamilyKey}), reason {result.Reason}, " +
-                $"frozen {(DateTimeOffset.UtcNow - result.Application.FrozenAt).TotalMinutes:0.#} min, " +
-                $"resume failures {result.ResumeFailures}.");
-        }
-        PersistFrozenProcesses();
-        var shown = results.Where(result => result.Reason != ThawReason.ProcessGone).ToArray();
-        if (shown.Length > 0 && (announce || shown.Any(result => result.Reason is ThawReason.Foreground or ThawReason.NewProcess)))
-        {
-            var failures = shown.Sum(result => result.ResumeFailures);
-            var names = string.Join(", ", shown.Select(result => result.Application.DisplayName).Distinct());
-            _state.Status = failures > 0
-                ? TF("ThawPartialFormat", names, failures)
-                : TF("ThawDoneFormat", names);
-        }
-        if (!_exitRequested)
-        {
-            UpdateProcessRows();
-            UpdatePreviewRows();
-        }
-    }
+    private void ReportThaw(IReadOnlyList<ThawResult> results, bool announce = false) => _engine.ReportThaw(results, announce);
 
-    private void PersistFrozenProcesses(IEnumerable<FrozenProcessIdentity>? pending = null)
-    {
-        try
-        {
-            var identities = _freezes.FrozenApplications
-                .SelectMany(application => application.Processes)
-                .Concat(pending ?? Array.Empty<FrozenProcessIdentity>())
-                .Distinct()
-                .ToArray();
-            _frozenProcessStore.Save(identities);
-        }
-        catch (Exception exception)
-        {
-            _diagnosticLog.Warning("Unable to record frozen processes.", exception);
-        }
-    }
+    private void PersistFrozenProcesses(IEnumerable<FrozenProcessIdentity>? pending = null) => _engine.PersistFrozenProcesses(pending);
 
     /// <summary>A crash or kill must not leave a program frozen: resume whatever the last run recorded.</summary>
-    private void ResumeFreezesLeftByPreviousRun()
-    {
-        try
-        {
-            if (!_frozenProcessStore.Exists) return;
-            var left = _frozenProcessStore.Load();
-            var suspender = new WindowsProcessSuspender();
-            foreach (var process in left)
-            {
-                // False when the process has exited or the PID now belongs to another process.
-                var resumed = suspender.TryResume(process.ProcessId, process.StartTimeFileTimeUtc);
-                _diagnosticLog.Info($"Frozen process left by the previous run: pid {process.ProcessId}, resumed={resumed}.");
-            }
-            _frozenProcessStore.Delete();
-        }
-        catch (Exception exception)
-        {
-            _diagnosticLog.Warning("Unable to resume processes left frozen by the previous run.", exception);
-        }
-    }
+    private void ResumeFreezesLeftByPreviousRun() => _engine.ResumeFreezesLeftByPreviousRun();
 
     private bool ShowFreezePrompt(string applicationName)
     {

@@ -77,6 +77,10 @@ public sealed partial class EngineHost
     private long? _recentNetGainBytes;
     private readonly FrozenProcessStore _frozenProcessStore = new();
     private readonly MemoryCapStore _memoryCapStore = new();
+    private IEngineSubsystemHooks? _subsystemHooks;
+
+    public void AttachSubsystemHooks(IEngineSubsystemHooks hooks) => _subsystemHooks = hooks;
+
     private readonly string _currentAppVersion;
     private readonly Func<IReadOnlyList<ProcessSnapshot>>? _captureProcesses;
 
@@ -94,6 +98,7 @@ public sealed partial class EngineHost
         _currentAppVersion = currentAppVersion;
         if (dataDirectory is not null)
         {
+            _healthStore = new HealthDataStore(System.IO.Path.Combine(dataDirectory, "health"));
             _frozenProcessStore = new FrozenProcessStore(dataDirectory);
             _memoryCapStore = new MemoryCapStore(dataDirectory);
             _settingsStore = new LocalSettingsStore(System.IO.Path.Combine(dataDirectory, "settings.json"));

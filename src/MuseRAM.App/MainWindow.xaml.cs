@@ -250,6 +250,7 @@ public partial class MainWindow : Window, IEngineObservationHooks, IEngineSchedu
         InitializeTrayFlyout();
         InitializeCustomTitleBar();
         InitializeSelfTrim();
+        _engine.AttachSubsystemHooks(this);
         InitializeMemoryCaps();
         InitializeFreeze();
         InitializeHealth();

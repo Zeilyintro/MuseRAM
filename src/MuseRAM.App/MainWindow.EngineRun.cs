@@ -14,8 +14,6 @@ public partial class MainWindow
         public long LongIdleEpisodeId => window._awayEpisode.EpisodeId;
         public string CurrentBuildId => MainWindow.CurrentBuildId;
         public string? TargetDisplayName => target?.Name ?? protectedTarget?.DisplayName;
-        public IReadOnlySet<string> CappedComponentKeys => window._memoryCaps.CappedComponentKeys;
-        public IReadOnlySet<string> FrozenComponentKeys => window._freezes.FrozenComponentKeys;
         public void SetBusy(bool busy) => window.SetBusyState(busy);
         public UiYield YieldForRender() =>
             new(continuation => Dispatcher.Yield(DispatcherPriority.Render).GetAwaiter().OnCompleted(continuation));

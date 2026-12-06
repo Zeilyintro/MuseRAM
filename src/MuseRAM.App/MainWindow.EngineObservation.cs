@@ -4,13 +4,6 @@ namespace MuseRAM.App;
 
 public partial class MainWindow
 {
-    void IEngineObservationHooks.AfterFamiliesCaptured(IReadOnlyList<ProcessSnapshot> processes)
-    {
-        ObserveHealth();
-        UpdateMemoryCaps(processes);
-        ReconcileFreezes();
-    }
-
     void IEngineObservationHooks.AfterRuleStatesObserved()
     {
         RefreshProtectedList();
@@ -33,8 +26,6 @@ public partial class MainWindow
         else UpdateVisibleProcessCollections();
     }
 
-    IReadOnlySet<string> IEngineObservationHooks.CappedComponentKeys => _memoryCaps.CappedComponentKeys;
-    IReadOnlySet<string> IEngineObservationHooks.FrozenComponentKeys => _freezes.FrozenComponentKeys;
     bool IEngineObservationHooks.TryUpdateSettings(Action<LocalSettings> mutate) => TryUpdateSettings(mutate);
     TimeSpan IEngineObservationHooks.CurrentSessionUptime() => CurrentSessionUptime();
 }
