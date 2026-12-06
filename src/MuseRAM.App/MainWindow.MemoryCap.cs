@@ -1,3 +1,4 @@
+using MuseRAM.Engine.Protocol;
 using System.Runtime.InteropServices;
 using System.Windows;
 using MuseRAM.Core;
@@ -50,18 +51,17 @@ public partial class MainWindow
         _runtime.OnForegroundProcess((int)processId);
     }
 
-    private void BackgroundMemoryCapCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void BackgroundMemoryCapCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
         var requested = BackgroundMemoryCapCheckBox.IsChecked == true;
-        if (!TryUpdateSettings(settings => settings.BackgroundMemoryCapEnabled = requested))
+        if (!await TryUpdateSettingsAsync(settings => settings.BackgroundMemoryCapEnabled = requested, [.. (!requested ? new SettingsEffect[] { new(SettingsEffectKind.LiftBackgroundMemoryCaps) } : [])]))
         {
             _syncingControls = true;
             BackgroundMemoryCapCheckBox.IsChecked = _settings.BackgroundMemoryCapEnabled;
             _syncingControls = false;
             return;
         }
-        if (!requested) Report(_memoryCaps.LiftAll(MemoryCapLiftReason.Disabled));
         RequestProcessRefresh();
     }
 

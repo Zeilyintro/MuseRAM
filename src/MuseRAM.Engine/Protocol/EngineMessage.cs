@@ -3,7 +3,7 @@ using System.Reflection;
 namespace MuseRAM.Engine.Protocol;
 
 public enum EngineMessageKind { Hello, Snapshot, Event, Request, Response, ProcessSnapshot }
-public enum EngineRequestKind { GetCoreSnapshot, Optimize, GlobalReclaim, SetProcessSubscription, RefreshPreview, AcquireBusyLease, ReleaseBusyLease, PrepareDeepRelease, ExecuteDeepRelease, CompleteDeepRelease, CheckFreeze, Freeze, Thaw, ThawAll }
+public enum EngineRequestKind { GetCoreSnapshot, Optimize, GlobalReclaim, SetProcessSubscription, RefreshPreview, AcquireBusyLease, ReleaseBusyLease, PrepareDeepRelease, ExecuteDeepRelease, CompleteDeepRelease, CheckFreeze, Freeze, Thaw, ThawAll, UpdateSettings, SetStartWithWindows, ReplaceSettings, GetLongIdleStatus, SynchronizeStartupRegistration }
 public enum EngineResponseStatus { Success, Timeout, ChannelClosed, ProtocolMismatch, InvalidMessage }
 public enum EngineSnapshotReason { Connected, Observation, MemorySample, Optimization, OptimizationCompleted, StateChanged }
 public enum EngineEventKind { ConnectionClosing, RunStarted, RunCompleted, Status, Plan, ResultFallback, Metric, Result, ApplicationReboundSummary, HistoryAdded, Thawed }
@@ -32,9 +32,10 @@ public sealed record EngineEvent(EngineEventKind Code, string? Detail = null,
     long? Bytes = null, EngineOptimizationResult? Result = null,
     string? RunId = null, EngineRunResultCode? RunResult = null, EngineThawed? Thawed = null);
 public sealed record EngineRequest(EngineRequestKind Command, OptimizeCommand? Optimize = null, ProcessSubscription? ProcessSubscription = null, bool RecordPreviewTransitions = true, BusyLeaseRequest? BusyLease = null, string? LeaseId = null,
-    ExecuteDeepReleaseCommand? DeepRelease = null, bool Force = false, EngineApplicationIdentity? Identity = null);
+    ExecuteDeepReleaseCommand? DeepRelease = null, bool Force = false, EngineApplicationIdentity? Identity = null,
+    UpdateSettingsCommand? SettingsUpdate = null, bool? StartWithWindows = null, ReplaceSettingsCommand? SettingsReplacement = null);
 public sealed record EngineResponse(EngineResponseStatus Status, EngineCoreSnapshot? Snapshot = null, EngineRunResult? Run = null, EngineProcessSnapshot? ProcessSnapshot = null, BusyLeaseResult? BusyLease = null,
-    DeepReleaseResult? DeepRelease = null, EngineFreezeResult? Freeze = null);
+    DeepReleaseResult? DeepRelease = null, EngineFreezeResult? Freeze = null, SettingsCommandResult? SettingsResult = null, LongIdleStatusResult? LongIdleStatus = null);
 public sealed record EngineOptimizationResult(long WorkingSetReductionBytes, long NetAvailableBytes);
 
 public sealed class EngineCoreSnapshot
@@ -61,6 +62,16 @@ public sealed class EngineCoreSnapshot
     public long CumulativeNetGainBytes { get; init; }
     public LocalSettings Settings { get; init; } = new();
     public long SettingsRevision { get; init; }
+    public string? SettingsLoadError { get; init; }
+    public bool SettingsMigrated { get; init; }
+    public bool SettingsWriteAvailable { get; init; }
+    public bool ScheduledOptimizationUnavailable { get; init; }
+    public bool CanRunUnattendedOptimization { get; init; }
+    public DateTimeOffset ScheduledOptimizationAnchor { get; init; }
+    public DateTimeOffset GlobalReclaimIntervalAnchor { get; init; }
+    public bool GlobalReclaimStartupDelayCompleted { get; init; }
+    public DateTimeOffset LastSuccessfulOptimizationAt { get; init; }
+    public DateTimeOffset? LastLongIdleEvaluationAt { get; init; }
     public int MemoryCapCount { get; init; }
     public int FrozenCount { get; init; }
 }

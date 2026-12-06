@@ -50,7 +50,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private BackgroundActivityTracker _activityTracker => _engine.ActivityTracker;
     private CandidateIdleTracker _candidateIdleTracker => _engine.CandidateIdleTracker;
     private readonly AppOverheadSampler _overheadSampler = new();
-    private LocalSettingsStore _settingsStore => _engine.SettingsStore;
     private ActivityHistoryStore _historyStore => _engine.HistoryStore;
     private List<ActivityHistoryEntry> _activityHistory => _engine.ActivityHistory;
     private BenefitLearningStore _benefitLearningStore => _engine.BenefitLearningStore;
@@ -78,7 +77,8 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private MenuItem _trayOptimizeMenuItem = null!;
     private MenuItem _trayThawAllMenuItem = null!;
     private MenuItem _trayExitMenuItem = null!;
-    private LocalSettings _settings { get => _engine.Settings; set => _engine.Settings = value; }
+    private readonly SettingsView _settingsView = new();
+    private LocalSettings _settings => _settingsView.Settings;
     private IReadOnlyList<ProcessFamilySnapshot> _families => _processSnapshot.Families;
     private IReadOnlyList<ProtectionSuggestion> _currentProtectionSuggestions =
         Array.Empty<ProtectionSuggestion>();
@@ -96,17 +96,16 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private Dictionary<OptimizationTriggerKind, (DateTimeOffset RecordedAt, string Signature)> _lastCandidateCalibrations => _engine.LastCandidateCalibrations;
     private DateTimeOffset? _lastMonitoringCalibrationAt;
     private DateTimeOffset? _lastLargeMemoryOpportunityAt { get => _engine.LastLargeMemoryOpportunityAt; set => _engine.LastLargeMemoryOpportunityAt = value; }
-    private DateTimeOffset? _lastLongIdleEvaluationAt { get => _engine.LastLongIdleEvaluationAt; set => _engine.LastLongIdleEvaluationAt = value; }
+    private DateTimeOffset? _lastLongIdleEvaluationAt => _engineClient?.LatestSnapshot?.LastLongIdleEvaluationAt ?? null;
     private IUserPresence _userPresence => _engine.UserPresence;
     private AwayEpisodeTracker _awayEpisode => _engine.AwayEpisode;
     private DateTimeOffset? _lastRuntimeProgressSaveAt { get => _engine.LastRuntimeProgressSaveAt; set => _engine.LastRuntimeProgressSaveAt = value; }
     private TimeSpan _lastProcessCaptureDuration { get => _engine.LastProcessCaptureDuration; set => _engine.LastProcessCaptureDuration = value; }
     private ProcessCaptureDiagnostics _lastProcessCaptureDiagnostics { get => _engine.LastProcessCaptureDiagnostics; set => _engine.LastProcessCaptureDiagnostics = value; }
-    private DateTimeOffset _scheduledOptimizationAnchor { get => _engine.ScheduledOptimizationAnchor; set => _engine.ScheduledOptimizationAnchor = value; }
-    private DateTimeOffset _globalReclaimIntervalAnchor { get => _engine.GlobalReclaimIntervalAnchor; set => _engine.GlobalReclaimIntervalAnchor = value; }
-    private bool _globalReclaimStartupDelayCompleted { get => _engine.GlobalReclaimStartupDelayCompleted; set => _engine.GlobalReclaimStartupDelayCompleted = value; }
-    private bool _globalReclaimStartupDelayEligibilityInitialized { get => _engine.GlobalReclaimStartupDelayEligibilityInitialized; set => _engine.GlobalReclaimStartupDelayEligibilityInitialized = value; }
-    private DateTimeOffset _lastSuccessfulOptimizationAt { get => _engine.LastSuccessfulOptimizationAt; set => _engine.LastSuccessfulOptimizationAt = value; }
+    private DateTimeOffset _scheduledOptimizationAnchor => _engineClient?.LatestSnapshot?.ScheduledOptimizationAnchor ?? DateTimeOffset.UtcNow;
+    private DateTimeOffset _globalReclaimIntervalAnchor => _engineClient?.LatestSnapshot?.GlobalReclaimIntervalAnchor ?? DateTimeOffset.UtcNow;
+    private bool _globalReclaimStartupDelayCompleted => _engineClient?.LatestSnapshot?.GlobalReclaimStartupDelayCompleted ?? false;
+    private DateTimeOffset _lastSuccessfulOptimizationAt => _engineClient?.LatestSnapshot?.LastSuccessfulOptimizationAt ?? DateTimeOffset.UtcNow;
     private bool _syncingControls;
     private readonly HashSet<Popup> _openApplicationRulePopups = new();
     private readonly HashSet<Button> _suppressedPopupTriggerClicks = new();
@@ -147,7 +146,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private string? _builtInDraftName;
     private readonly string? _startupDataWarning;
     private readonly bool _settingsLoadedSafely;
-    private bool _settingsWriteAvailable { get => _engine.SettingsWriteAvailable; set => _engine.SettingsWriteAvailable = value; }
+    private bool _settingsWriteAvailable => _engineClient?.LatestSnapshot?.SettingsWriteAvailable ?? _settingsLoadedSafely;
     private Task _calibrationWriteQueue { get => _engine.CalibrationWriteQueue; set => _engine.CalibrationWriteQueue = value; }
     private Task? _initializationTask;
     private int _calibrationWriteGeneration { get => _engine.CalibrationWriteGeneration; set => _engine.CalibrationWriteGeneration = value; }
@@ -177,13 +176,19 @@ public partial class MainWindow : Window, IEngineObservationHooks
         _runtime = new EngineRuntime(_engine, new DispatcherSynchronizationContext(Dispatcher, DispatcherPriority.Background), this, yieldForRender: () =>
             new UiYield(continuation => Dispatcher.Yield(DispatcherPriority.Render).GetAwaiter().OnCompleted(continuation)),
             currentBuildId: CurrentBuildId);
+        InitializeEngineClient();
+        var initial = EngineMessageCodec.Decode(EngineMessageCodec.Encode(new EngineMessage
+        {
+            Kind = EngineMessageKind.Snapshot, Revision = 1,
+            Snapshot = _protocolServer!.BuildSnapshot(EngineSnapshotReason.Connected)
+        }), out _).Message!.Snapshot!;
+        ApplyInitialSettings(initial);
         InitializeComponent();
         InputModality.Attach(this);
         DataContext = _state;
-        var settingsLoad = _engine.SettingsLoad;
+        var settingsLoad = new LocalSettingsLoadResult(initial.Settings, initial.SettingsMigrated, initial.SettingsLoadError);
         var benefitLearningLoad = _engine.BenefitLearningLoad;
         _settingsLoadedSafely = settingsLoad.ErrorMessage is null;
-        _settingsWriteAvailable = _settingsLoadedSafely;
         _runtime.LoadProgressAndReboundHistory(ReportRestoredMetric);
         var commandLineArguments = Environment.GetCommandLineArgs();
         _startHidden = StartupLaunchPolicy.ShouldStartHidden(commandLineArguments);
@@ -239,7 +244,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         BenefitLearningList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(BenefitLearningList_OnScrollChanged));
         SelectCandidateFilter("All");
         RefreshSpinnerActivity();
-        InitializeEngineClient();
+        UpdateProcessSubscription();
     }
 
     internal bool StartsHidden => _startHidden;
@@ -252,28 +257,12 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private async Task InitializeCoreAsync()
     {
         LoadSettingsIntoControls();
-        if (_settingsLoadedSafely)
+        if (_settingsLoadedSafely && _engineClient is not null)
         {
-            try
+            var startup = (await _engineClient.SynchronizeStartupRegistrationAsync()).SettingsResult;
+            if (startup is not { Code: SettingsResultCode.Success })
             {
-                if (_settings.StartWithWindows)
-                {
-                    if (StartupRegistration.RepairEnabledPath())
-                        _diagnosticLog.Info("Updated Windows startup registration to the current executable path.");
-                    if (!StartupRegistration.IsEnabled())
-                        throw new InvalidOperationException("Windows did not retain the MuseRAM logon task.");
-                }
-                else
-                {
-                    StartupRegistration.SetEnabled(false);
-                    if (StartupRegistration.IsEnabled())
-                        throw new InvalidOperationException("Windows did not remove the MuseRAM logon task.");
-                }
-            }
-            catch (Exception exception)
-            {
-                _diagnosticLog.Warning("Unable to synchronize Windows startup registration.", exception);
-                _state.Status = TF("StartupFailureFormat", exception.Message);
+                _state.Status = TF("StartupFailureFormat", startup?.Error ?? "ChannelClosed");
                 _syncingControls = true;
                 StartupCheckBox.IsThreeState = true;
                 StartupCheckBox.IsChecked = null;
@@ -313,7 +302,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
             CompactAutoToggle.IsChecked = _settings.AutoOptimization;
             SynchronizeScheduledOptimizationControls();
             SynchronizeGlobalReclaimScheduleControls();
-            InitializeGlobalReclaimStartupDelayEligibility();
             SynchronizeLongIdleOptimizationControls();
             SynchronizeCandidateModeControls();
             SynchronizeCandidateDisplayLimitControls();
@@ -349,7 +337,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
             LanguageBox.SelectedItem = UiLanguageCatalog.Options.First(option => option.Language == _uiLanguage);
             _state.AutoStatus = _settings.AutoOptimization ? T("Enabled") : T("Disabled");
             ApplyTheme(IsLightThemeActive());
-            UpdateMonitoringInterval();
         }
         finally
         {
@@ -365,7 +352,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         return refreshed;
     }
 
-    private bool CanRunUnattendedOptimization() => _engine.CanRunUnattendedOptimization();
+    private bool CanRunUnattendedOptimization() => _engineClient?.LatestSnapshot?.CanRunUnattendedOptimization ?? false;
 
     private void UpdateMetrics(EngineCoreSnapshot snapshot)
     {
@@ -1421,23 +1408,23 @@ public partial class MainWindow : Window, IEngineObservationHooks
         return !string.IsNullOrWhiteSpace(path) && System.IO.File.Exists(path) ? path : null;
     }
 
-    private void ProtectSelectedApplication_OnClick(object sender, RoutedEventArgs e)
+    private async void ProtectSelectedApplication_OnClick(object sender, RoutedEventArgs e)
     {
         if (_state.IsBusy || (sender as FrameworkElement)?.Tag is not ProcessRow row) return;
-        ProtectApplication(row);
+        await ProtectApplicationAsync(row);
     }
 
-    private void ProtectCandidate_OnClick(object sender, RoutedEventArgs e)
+    private async void ProtectCandidate_OnClick(object sender, RoutedEventArgs e)
     {
         if (_state.IsBusy || (sender as FrameworkElement)?.Tag is not ProcessRow row) return;
-        ProtectApplication(row);
+        await ProtectApplicationAsync(row);
     }
 
-    private void ProtectApplication(ProcessRow row)
+    private async Task ProtectApplicationAsync(ProcessRow row)
     {
         var candidate = CreateProtectionCandidate(row);
         if (candidate is null || candidate.ProtectionState == ApplicationProtectionState.EntireFamily) return;
-        if (!TryUpdateSettings(settings => ApplicationProtectionSettings.ProtectEntireFamily(
+        if (!await TryUpdateSettingsAsync(settings => ApplicationProtectionSettings.ProtectEntireFamily(
                 settings,
                 candidate.ApplicationExecutablePath))) return;
 
@@ -1566,7 +1553,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         var selections = ShowRunningProtectionDialog(new[] { candidate });
         if (selections is null || _state.IsBusy) return;
         var mergedRules = RunningProtectionCandidateCatalog.MergeSelections(currentRules, selections);
-        if (!TryUpdateSettings(settings => ApplicationProtectionSettings.Replace(settings, mergedRules))) return;
+        if (!await TryUpdateSettingsAsync(settings => ApplicationProtectionSettings.Replace(settings, mergedRules))) return;
         RefreshProtectedList();
         UpdateProcessRows();
         RequestProcessRefresh();
@@ -1666,7 +1653,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             ? 1
             : Math.Max(1, existing.ConfigurationRevision + 1);
 
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 var updated = ApplicationOptimizationRuleSettings.Resolve(settings)
                     .Where(candidate => !string.Equals(candidate.Id, rule.Id, StringComparison.OrdinalIgnoreCase))
@@ -1790,7 +1777,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
 
         rule.BypassProtection = false;
         rule.ConfigurationRevision = 1;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 var updated = ApplicationOptimizationRuleSettings.Resolve(settings).ToList();
                 updated.Add(rule);
@@ -2041,7 +2028,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             : null;
     }
 
-    private void EditApplicationRule_OnClick(object sender, RoutedEventArgs e)
+    private async void EditApplicationRule_OnClick(object sender, RoutedEventArgs e)
     {
         if (_state.IsBusy || (sender as FrameworkElement)?.Tag is not string ruleId) return;
         var rule = ApplicationOptimizationRuleSettings.Resolve(_settings)
@@ -2094,30 +2081,20 @@ public partial class MainWindow : Window, IEngineObservationHooks
             .ToArray();
         edited.ConfigurationRevision = Math.Max(1, rule.ConfigurationRevision + 1);
         edited.BypassProtection = false;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 var updated = ApplicationOptimizationRuleSettings.Resolve(settings)
                     .Where(candidate => !string.Equals(candidate.Id, edited.Id, StringComparison.OrdinalIgnoreCase))
                     .ToList();
                 updated.Add(edited);
                  ApplicationOptimizationRuleSettings.Replace(settings, updated);
-             })) return;
-        foreach (var targetIdentity in affectedTargetIdentities)
-        {
-            var affectedTarget = previousTargets.FirstOrDefault(targetCandidate =>
-                string.Equals(
-                    ApplicationOptimizationRulePolicy.TargetIdentity(targetCandidate),
-                    targetIdentity,
-                    StringComparison.OrdinalIgnoreCase));
-            if (affectedTarget is not null)
-                _applicationRuleRuntime.ResetExecutionForTarget(rule, affectedTarget);
-        }
+             }, [.. previousTargets.Where(candidate => affectedTargetIdentities.Contains(ApplicationOptimizationRulePolicy.TargetIdentity(candidate), StringComparer.OrdinalIgnoreCase)).Select(candidate => new SettingsEffect(SettingsEffectKind.ResetRuleTargetExecution, Rule: rule, Target: candidate)).ToArray()])) return;
         _state.Status = T("ApplicationRuleSavedFormat").Replace("{0}", target.Path, StringComparison.Ordinal);
         RefreshProtectedList();
         RefreshApplicationRuleList();
     }
 
-    private void ToggleApplicationRule_OnClick(object sender, RoutedEventArgs e)
+    private async void ToggleApplicationRule_OnClick(object sender, RoutedEventArgs e)
     {
         // The pill flips itself on click; put it back when the change is not applied.
         var toggle = sender as System.Windows.Controls.CheckBox;
@@ -2135,27 +2112,22 @@ public partial class MainWindow : Window, IEngineObservationHooks
             Revert();
             return;
         }
-        rule.Enabled = !rule.Enabled;
+        rule.Enabled = toggle?.IsChecked ?? !rule.Enabled;
         rule.ConfigurationRevision = Math.Max(1, rule.ConfigurationRevision + 1);
-        if (!TryUpdateSettings(settings => ApplicationOptimizationRuleSettings.Replace(
+        if (!await TryUpdateSettingsAsync(settings => ApplicationOptimizationRuleSettings.Replace(
                 settings,
                 ApplicationOptimizationRuleSettings.Resolve(settings)
                     .Where(candidate => !string.Equals(candidate.Id, rule.Id, StringComparison.OrdinalIgnoreCase))
-                    .Append(rule))))
+                    .Append(rule)), [.. (!rule.Enabled ? new SettingsEffect[] { new SettingsEffect(SettingsEffectKind.ResetRuleExecution, rule.Id) } : [])]))
         {
             Revert();
             return;
-        }
-        if (!rule.Enabled)
-        {
-            _applicationRuleRuntime.ResetExecutionForRule(rule.Id);
-            _applicationRuleStates.Remove(rule.Id);
         }
         RefreshProtectedList();
         RefreshApplicationRuleList();
     }
 
-    private void DeleteApplicationRule_OnClick(object sender, RoutedEventArgs e)
+    private async void DeleteApplicationRule_OnClick(object sender, RoutedEventArgs e)
     {
         if (_state.IsBusy || (sender as FrameworkElement)?.Tag is not string ruleId) return;
         var rule = ApplicationOptimizationRuleSettings.Resolve(_settings)
@@ -2167,9 +2139,8 @@ public partial class MainWindow : Window, IEngineObservationHooks
                 TF("ApplicationRuleDeleteConfirmFormat", summary),
                 T("DeleteApplicationRule"))) return;
         if (_state.IsBusy) return;
-        if (!TryUpdateSettings(settings => ApplicationOptimizationRuleSettings.Remove(settings, rule.Id))) return;
-        _applicationRuleRuntime.ResetExecutionForRule(rule.Id);
-        _applicationRuleStates.Remove(rule.Id);
+        if (!await TryUpdateSettingsAsync(settings => ApplicationOptimizationRuleSettings.Remove(settings, rule.Id), new SettingsEffect(SettingsEffectKind.ResetRuleExecution, rule.Id))) return;
+
         RefreshProtectedList();
         RefreshApplicationRuleList();
     }
@@ -2695,7 +2666,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             Content = content
         };
         ApplicationOptimizationRule? result = null;
-        delete.Click += (_, _) =>
+        delete.Click += async (_, _) =>
         {
             if (existing is null) return;
             var summary = string.Join(" + ", existing.Targets.Select(target => target.Path));
@@ -2704,12 +2675,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
                     TF("ApplicationRuleDeleteConfirmFormat", summary),
                     T("DeleteApplicationRule"),
                     dialog)) return;
-            if (!TryUpdateSettings(settings => ApplicationOptimizationRuleSettings.Remove(settings, existing.Id))) return;
-            _applicationRuleRuntime.ResetExecutionForRule(existing.Id);
-            _applicationRuleStates.Remove(existing.Id);
+            if (!await TryUpdateSettingsAsync(settings => ApplicationOptimizationRuleSettings.Remove(settings, existing.Id), new SettingsEffect(SettingsEffectKind.ResetRuleExecution, existing.Id))) return;
+
             RefreshProtectedList();
             RefreshApplicationRuleList();
-            dialog.DialogResult = false;
+            if (dialog.IsVisible) dialog.DialogResult = false;
         };
         save.Click += (_, _) =>
         {
@@ -2921,15 +2891,15 @@ public partial class MainWindow : Window, IEngineObservationHooks
             Foreground = (MediaBrush)FindResource("TextBrush"),
             Content = root
         };
-        optimize.Click += (_, _) =>
+        optimize.Click += async (_, _) =>
         {
             confirmed = true;
             if (suppress.IsChecked == true)
             {
-                _ = TryUpdateSettings(settings =>
+                _ = await TryUpdateSettingsAsync(settings =>
                     settings.SelectedApplicationOptimizationPromptSuppressed = true);
             }
-            dialog.DialogResult = true;
+            if (dialog.IsVisible) dialog.DialogResult = true;
         };
         ApplyDialogTheme(dialog);
         _ = dialog.ShowDialog();
@@ -3020,39 +2990,35 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
     }
 
-    private void GlobalReclaimScheduleCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void GlobalReclaimScheduleCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
         var intervalEnabled = GlobalReclaimIntervalCheckBox.IsChecked == true;
         var startupDelayEnabled = GlobalReclaimStartupDelayCheckBox.IsChecked == true;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 settings.GlobalReclaimIntervalEnabled = intervalEnabled;
                 settings.GlobalReclaimStartupDelayEnabled = startupDelayEnabled;
-            }))
+            }, new SettingsEffect(SettingsEffectKind.ResetGlobalReclaimIntervalAnchor), new SettingsEffect(SettingsEffectKind.RecomputeGlobalReclaimStartupDelay)))
         {
             SynchronizeGlobalReclaimScheduleControls();
             return;
         }
-        _globalReclaimIntervalAnchor = DateTimeOffset.UtcNow;
-        _globalReclaimStartupDelayCompleted = !startupDelayEnabled ||
-                                              WasStartupDelayAlreadyMissed(
-                                                  _settings.GlobalReclaimStartupDelayMinutes);
         SynchronizeGlobalReclaimScheduleControls();
         UpdateActionCountdowns();
     }
 
-    private void GlobalReclaimScheduleTextBox_OnKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    private async void GlobalReclaimScheduleTextBox_OnKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Key != System.Windows.Input.Key.Enter) return;
-        SaveGlobalReclaimScheduleValue(sender);
         e.Handled = true;
+        await SaveGlobalReclaimScheduleValueAsync(sender);
     }
 
-    private void GlobalReclaimScheduleTextBox_OnLostKeyboardFocus(object sender,
-        System.Windows.Input.KeyboardFocusChangedEventArgs e) => SaveGlobalReclaimScheduleValue(sender);
+    private async void GlobalReclaimScheduleTextBox_OnLostKeyboardFocus(object sender,
+        System.Windows.Input.KeyboardFocusChangedEventArgs e) => await SaveGlobalReclaimScheduleValueAsync(sender);
 
-    private void SaveGlobalReclaimScheduleValue(object sender)
+    private async Task SaveGlobalReclaimScheduleValueAsync(object sender)
     {
         if (sender is not System.Windows.Controls.TextBox textBox ||
             !int.TryParse(textBox.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var value))
@@ -3071,23 +3037,20 @@ public partial class MainWindow : Window, IEngineObservationHooks
         var valueChanged = isInterval
             ? value != _settings.GlobalReclaimIntervalMinutes
             : value != _settings.GlobalReclaimStartupDelayMinutes;
-        if (!valueChanged)
+        if (!valueChanged && _engineClient?.HasPendingSettingsCommands != true)
         {
             GlobalReclaimScheduleValidationText.Visibility = Visibility.Collapsed;
             return;
         }
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 if (isInterval) settings.GlobalReclaimIntervalMinutes = value;
                 else settings.GlobalReclaimStartupDelayMinutes = value;
-            }))
+            }, new SettingsEffect(isInterval ? SettingsEffectKind.ResetGlobalReclaimIntervalAnchor : SettingsEffectKind.RecomputeGlobalReclaimStartupDelay)))
         {
             SynchronizeGlobalReclaimScheduleControls();
             return;
         }
-        if (isInterval) _globalReclaimIntervalAnchor = DateTimeOffset.UtcNow;
-        else _globalReclaimStartupDelayCompleted = !_settings.GlobalReclaimStartupDelayEnabled ||
-                                                    WasStartupDelayAlreadyMissed(value);
         SynchronizeGlobalReclaimScheduleControls();
         UpdateActionCountdowns();
     }
@@ -3118,11 +3081,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
         UpdateFrequencyPopup.IsOpen = !UpdateFrequencyPopup.IsOpen;
     }
 
-    private void UpdateFrequencyOption_OnClick(object sender, RoutedEventArgs e)
+    private async void UpdateFrequencyOption_OnClick(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string value } ||
             !Enum.TryParse<UpdateCheckFrequency>(value, out var frequency)) return;
-        if (!TryUpdateSettings(settings => settings.UpdateCheckFrequency = frequency)) return;
+        if (!await TryUpdateSettingsAsync(settings => settings.UpdateCheckFrequency = frequency)) return;
         UpdateFrequencyPopup.IsOpen = false;
         SynchronizeUpdateFrequencyPresentation();
     }
@@ -3197,15 +3160,15 @@ public partial class MainWindow : Window, IEngineObservationHooks
         CandidateModePopup.IsOpen = !CandidateModePopup.IsOpen;
     }
 
-    private void StandardCandidateMode_OnClick(object sender, RoutedEventArgs e) =>
-        SetQuickCandidateSelection(false);
+    private async void StandardCandidateMode_OnClick(object sender, RoutedEventArgs e) =>
+        await SetQuickCandidateSelectionAsync(false);
 
-    private void QuickCandidateMode_OnClick(object sender, RoutedEventArgs e) =>
-        SetQuickCandidateSelection(true);
+    private async void QuickCandidateMode_OnClick(object sender, RoutedEventArgs e) =>
+        await SetQuickCandidateSelectionAsync(true);
 
-    private void SetQuickCandidateSelection(bool enabled)
+    private async Task SetQuickCandidateSelectionAsync(bool enabled)
     {
-        if (!TryUpdateSettings(settings => settings.QuickCandidateSelection = enabled))
+        if (!await TryUpdateSettingsAsync(settings => settings.QuickCandidateSelection = enabled))
         {
             SynchronizeCandidateModeControls();
             return;
@@ -3238,13 +3201,13 @@ public partial class MainWindow : Window, IEngineObservationHooks
             : "StandardCandidateModeHelp");
     }
 
-    private void OverviewStableStateSuppressionModeBox_OnSelectionChanged(
+    private async void OverviewStableStateSuppressionModeBox_OnSelectionChanged(
         object sender,
         SelectionChangedEventArgs e)
     {
         if (_syncingControls ||
             OverviewStableStateSuppressionModeBox.SelectedItem is not StableSuppressionChoice choice) return;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 settings.StableStateSuppressionMode = choice.Mode;
                 if (choice.CustomProfileId is not null)
@@ -3320,12 +3283,12 @@ public partial class MainWindow : Window, IEngineObservationHooks
         CandidateDisplayPopup.IsOpen = !CandidateDisplayPopup.IsOpen;
     }
 
-    private void CandidateDisplayLimit_OnClick(object sender, RoutedEventArgs e)
+    private async void CandidateDisplayLimit_OnClick(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string tag } ||
             !int.TryParse(tag, NumberStyles.Integer, CultureInfo.InvariantCulture, out var requested)) return;
         requested = CandidateDisplayLimitPolicy.Normalize(requested);
-        if (!TryUpdateSettings(settings => settings.CandidateDisplayLimit = requested))
+        if (!await TryUpdateSettingsAsync(settings => settings.CandidateDisplayLimit = requested))
         {
             SynchronizeCandidateDisplayLimitControls();
             return;
@@ -3383,21 +3346,21 @@ public partial class MainWindow : Window, IEngineObservationHooks
         CloseManagedPopups();
     }
 
-    private void AutoToggle_OnChanged(object sender, RoutedEventArgs e)
+    private async void AutoToggle_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
-        SetAutoOptimization(AutoToggle.IsChecked == true);
+        await SetAutoOptimizationAsync(AutoToggle.IsChecked == true);
     }
 
-    private void CompactAutoToggle_OnChanged(object sender, RoutedEventArgs e)
+    private async void CompactAutoToggle_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
-        SetAutoOptimization(CompactAutoToggle.IsChecked == true);
+        await SetAutoOptimizationAsync(CompactAutoToggle.IsChecked == true);
     }
 
-    private void SetAutoOptimization(bool enabled)
+    private async Task SetAutoOptimizationAsync(bool enabled)
     {
-        if (!TryUpdateSettings(settings => settings.AutoOptimization = enabled))
+        if (!await TryUpdateSettingsAsync(settings => settings.AutoOptimization = enabled, new SettingsEffect(SettingsEffectKind.ResetScheduledOptimizationAnchor), new SettingsEffect(SettingsEffectKind.UpdateMonitoringInterval)))
         {
             _syncingControls = true;
             AutoToggle.IsChecked = _settings.AutoOptimization;
@@ -3411,11 +3374,10 @@ public partial class MainWindow : Window, IEngineObservationHooks
         CompactAutoToggle.IsChecked = enabled;
         _syncingControls = false;
         AddHistory(enabled ? "HistoryAutoEnabled" : "HistoryAutoDisabled");
-        UpdateScheduledOptimizationAvailability(resetAnchor: true);
-        UpdateMonitoringInterval();
+        UpdateScheduledOptimizationAvailability();
     }
 
-    private void ProfileBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void ProfileBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingControls || sender is not System.Windows.Controls.ComboBox box || box.SelectedItem is not ProfileChoice choice) return;
         if (choice.CustomProfileId is null && choice.BuiltInProfile is null) return;
@@ -3432,7 +3394,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             RefreshProfileSelectors();
             return;
         }
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 if (choice.CustomProfileId is { } customId)
                 {
@@ -3443,7 +3405,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
                     settings.Profile = profile;
                     settings.ActiveCustomProfileId = null;
                 }
-            }))
+            }, new SettingsEffect(SettingsEffectKind.ResetScheduledOptimizationAnchor)))
         {
             RefreshProfileSelectors();
             return;
@@ -3452,7 +3414,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         try { SetProfileControls(choice); }
         finally { _syncingControls = false; }
         SynchronizeStableStateSuppressionControls();
-        UpdateScheduledOptimizationAvailability(resetAnchor: true);
+        UpdateScheduledOptimizationAvailability();
         RequestProcessRefresh();
         if (choice.BuiltInProfile is { } profile)
             AddHistoryNested("HistoryProfileFormat", ProfileResourceKey(profile), Array.Empty<object?>());
@@ -3507,14 +3469,14 @@ public partial class MainWindow : Window, IEngineObservationHooks
             Foreground = (MediaBrush)FindResource("TextBrush"),
             Content = root
         };
-        confirm.Click += (_, _) =>
+        confirm.Click += async (_, _) =>
         {
             accepted = true;
             if (suppress.IsChecked == true)
             {
-                _ = TryUpdateSettings(settings => settings.UltimateRiskPromptSuppressed = true);
+                _ = await TryUpdateSettingsAsync(settings => settings.UltimateRiskPromptSuppressed = true);
             }
-            dialog.DialogResult = true;
+            if (dialog.IsVisible) dialog.DialogResult = true;
         };
         dialog.KeyDown += (_, e) =>
         {
@@ -3579,12 +3541,12 @@ public partial class MainWindow : Window, IEngineObservationHooks
             Foreground = (MediaBrush)FindResource("TextBrush"),
             Content = root
         };
-        confirm.Click += (_, _) =>
+        confirm.Click += async (_, _) =>
         {
             accepted = true;
             if (suppress.IsChecked == true)
-                _ = TryUpdateSettings(settings => settings.ReboundProtectionWarningSuppressed = true);
-            dialog.DialogResult = true;
+                _ = await TryUpdateSettingsAsync(settings => settings.ReboundProtectionWarningSuppressed = true);
+            if (dialog.IsVisible) dialog.DialogResult = true;
         };
         ApplyDialogTheme(dialog);
         _ = dialog.ShowDialog();
@@ -3649,7 +3611,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         _ => "Turbo"
     };
 
-    private void AddProtected_OnClick(object sender, RoutedEventArgs e)
+    private async void AddProtected_OnClick(object sender, RoutedEventArgs e)
     {
         if (_state.IsBusy) return;
         var dialog = new OpenFileDialog
@@ -3660,7 +3622,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         };
         if (dialog.ShowDialog(this) != true) return;
         if (_state.IsBusy) return;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 foreach (var path in dialog.FileNames)
                     ApplicationProtectionSettings.ProtectSelectedExecutables(
@@ -3691,7 +3653,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         if (_state.IsBusy) return;
 
         var mergedRules = RunningProtectionCandidateCatalog.MergeSelections(currentRules, selections);
-        if (!TryUpdateSettings(settings => ApplicationProtectionSettings.Replace(settings, mergedRules))) return;
+        if (!await TryUpdateSettingsAsync(settings => ApplicationProtectionSettings.Replace(settings, mergedRules))) return;
         RefreshProtectedList();
         UpdateProcessRows();
         RequestProcessRefresh();
@@ -3985,7 +3947,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         return selected;
     }
 
-    private void RemoveProtectedGroup_OnClick(object sender, RoutedEventArgs e)
+    private async void RemoveProtectedGroup_OnClick(object sender, RoutedEventArgs e)
     {
         CloseContainingPopup(sender);
         if (_state.IsBusy) return;
@@ -3994,7 +3956,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         var message = TF("RemoveProtectedGroupConfirmFormat", group.Name, group.RuleApplicationPaths.Count);
         if (!ConfirmProtectionRemoval(message)) return;
         if (_state.IsBusy) return;
-        RemoveProtectionRules(group.RuleApplicationPaths);
+        await RemoveProtectionRulesAsync(group.RuleApplicationPaths);
     }
 
     private bool ConfirmProtectionRemoval(string message) => ShowRiskConfirmation(
@@ -4079,10 +4041,10 @@ public partial class MainWindow : Window, IEngineObservationHooks
         return confirmed;
     }
 
-    private void RemoveProtectionRules(IReadOnlyCollection<string> applicationPaths)
+    private async Task RemoveProtectionRulesAsync(IReadOnlyCollection<string> applicationPaths)
     {
         if (_state.IsBusy) return;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 foreach (var path in applicationPaths)
                     ApplicationProtectionSettings.Remove(settings, path);
@@ -4141,15 +4103,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         await RunGlobalReclaimAsync(automatic: false);
     }
 
-    private bool IsGlobalReclaimDue(DateTimeOffset now) => _engine.IsGlobalReclaimDue(now);
-
     private static DateTimeOffset WindowsBootStartedAt() => EngineHost.WindowsBootStartedAt();
-
-    private void InitializeGlobalReclaimStartupDelayEligibility() =>
-        _engine.InitializeGlobalReclaimStartupDelayEligibility(_museRamStartedAt);
-
-    private bool WasStartupDelayAlreadyMissed(int delayMinutes) =>
-        _engine.WasStartupDelayAlreadyMissed(delayMinutes, _museRamStartedAt);
 
     private void ActionButton_OnMouseEnter(object sender, System.Windows.Input.MouseEventArgs e) =>
         RestoreActionButtonLabel(sender as Button);
@@ -4597,7 +4551,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private void DiscardBuiltInDraft_OnClick(object sender, RoutedEventArgs e) =>
         CustomProfileCatalogList_OnSelectionChanged(CustomProfileCatalogList, null!);
 
-    private void SaveBuiltInDraft_OnClick(object sender, RoutedEventArgs e)
+    private async void SaveBuiltInDraft_OnClick(object sender, RoutedEventArgs e)
     {
         if (_builtInDraftBase is not { } baseProfile || _builtInDraftName is null) return;
         if (BuiltInDraftBlockReason() is { } blocked)
@@ -4609,7 +4563,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         if (!TryBuildCustomProfileDraft(template, out var draft)) return;
         var name = draft.Name;
         string? createdProfileId = null;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 createdProfileId = CustomProfileSettingsOperations.AddCopy(settings, draft, name).Id;
             })) return;
@@ -4637,7 +4591,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         CopyProfileButton.ToolTip = reason ?? T("CopyProfile");
     }
 
-    private void CopyProfile_OnClick(object sender, RoutedEventArgs e)
+    private async void CopyProfile_OnClick(object sender, RoutedEventArgs e)
     {
         if (_state.IsBusy || !_settingsWriteAvailable ||
             CustomProfileCatalogList.SelectedItem is not ProfileCatalogItem item)
@@ -4688,7 +4642,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         for (var suffix = 2; !CustomProfilePolicy.IsUniqueName(_settings.CustomProfiles, name); suffix++)
             name = TF("ProfileCopyNumberedNameFormat", baseName, suffix);
         string? createdProfileId = null;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 createdProfileId = CustomProfileSettingsOperations
                     .AddCopy(settings, source, name)
@@ -4698,23 +4652,25 @@ public partial class MainWindow : Window, IEngineObservationHooks
         RefreshProfileSelectors();
     }
 
-    private void MoveProfileUp_OnClick(object sender, RoutedEventArgs e) => MoveEditingProfile(-1);
+    private async void MoveProfileUp_OnClick(object sender, RoutedEventArgs e) => await MoveEditingProfileAsync(-1);
 
-    private void MoveProfileDown_OnClick(object sender, RoutedEventArgs e) => MoveEditingProfile(1);
+    private async void MoveProfileDown_OnClick(object sender, RoutedEventArgs e) => await MoveEditingProfileAsync(1);
 
-    private void MoveEditingProfile(int offset)
+    private async Task MoveEditingProfileAsync(int offset)
     {
+        var editingId = _editingCustomProfileId;
         var currentOrder = _settings.CustomProfiles.OrderBy(profile => profile.SortOrder).ToList();
         var currentIndex = currentOrder.FindIndex(profile =>
-            string.Equals(profile.Id, _editingCustomProfileId, StringComparison.OrdinalIgnoreCase));
+            string.Equals(profile.Id, editingId, StringComparison.OrdinalIgnoreCase));
         var currentTarget = currentIndex + offset;
         if (currentIndex < 0 || currentTarget < 0 || currentTarget >= currentOrder.Count) return;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 var ordered = settings.CustomProfiles.OrderBy(profile => profile.SortOrder).ToList();
                 var index = ordered.FindIndex(profile =>
-                    string.Equals(profile.Id, _editingCustomProfileId, StringComparison.OrdinalIgnoreCase));
+                    string.Equals(profile.Id, editingId, StringComparison.OrdinalIgnoreCase));
                 var target = index + offset;
+                if (index < 0 || target < 0 || target >= ordered.Count) return;
                 (ordered[index], ordered[target]) = (ordered[target], ordered[index]);
                 for (var itemIndex = 0; itemIndex < ordered.Count; itemIndex++)
                     ordered[itemIndex].SortOrder = itemIndex;
@@ -4724,7 +4680,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         RefreshProfileSelectors();
     }
 
-    private void DeleteProfile_OnClick(object sender, RoutedEventArgs e)
+    private async void DeleteProfile_OnClick(object sender, RoutedEventArgs e)
     {
         var orderedProfiles = _settings.CustomProfiles
             .OrderBy(candidate => candidate.SortOrder)
@@ -4738,10 +4694,10 @@ public partial class MainWindow : Window, IEngineObservationHooks
             profile.Id,
             _settings.ActiveCustomProfileId,
             StringComparison.OrdinalIgnoreCase);
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 CustomProfileSettingsOperations.Remove(settings, profile.Id);
-            })) return;
+            }, [.. (removedActiveProfile ? new SettingsEffect[] { new SettingsEffect(SettingsEffectKind.ResetScheduledOptimizationAnchor) } : [])])) return;
         if (_settings.CustomProfiles.Count == 0)
         {
             _syncingControls = true;
@@ -4753,10 +4709,10 @@ public partial class MainWindow : Window, IEngineObservationHooks
             previousProfileId,
             previousProfileId is null ? OptimizationProfile.Ultimate : null);
         RefreshProfileSelectors();
-        UpdateScheduledOptimizationAvailability(resetAnchor: removedActiveProfile);
+        UpdateScheduledOptimizationAvailability();
     }
 
-    private void ShowBuiltInProfilesCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void ShowBuiltInProfilesCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
         if (_settings.CustomProfiles.Count == 0)
@@ -4767,8 +4723,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             return;
         }
         var requested = ShowBuiltInProfilesCheckBox.IsChecked == true;
-        var previousActiveCustomProfileId = _settings.ActiveCustomProfileId;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 settings.ShowBuiltInProfiles = requested;
                 if (!settings.ShowBuiltInProfiles && settings.ActiveCustomProfile is null)
@@ -4776,7 +4731,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
                         .OrderBy(profile => profile.SortOrder)
                         .First()
                         .Id;
-            }))
+            }, [.. (!requested && _settings.ActiveCustomProfile is null ? new SettingsEffect[] { new SettingsEffect(SettingsEffectKind.ResetScheduledOptimizationAnchor) } : [])]))
         {
             _syncingControls = true;
             ShowBuiltInProfilesCheckBox.IsChecked = _settings.ShowBuiltInProfiles;
@@ -4784,10 +4739,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             return;
         }
         RefreshProfileSelectors();
-        UpdateScheduledOptimizationAvailability(resetAnchor: !string.Equals(
-            previousActiveCustomProfileId,
-            _settings.ActiveCustomProfileId,
-            StringComparison.OrdinalIgnoreCase));
+        UpdateScheduledOptimizationAvailability();
     }
 
     private void AdvancedProfileModeCheckBox_OnChanged(object sender, RoutedEventArgs e) =>
@@ -4795,9 +4747,9 @@ public partial class MainWindow : Window, IEngineObservationHooks
             ? Visibility.Visible
             : Visibility.Collapsed;
 
-    private void CustomOptimizationProfilesTab_OnClick(object sender, RoutedEventArgs e)
+    private async void CustomOptimizationProfilesTab_OnClick(object sender, RoutedEventArgs e)
     {
-        if (!ConfirmStableSuppressionDraft())
+        if (!await ConfirmStableSuppressionDraftAsync())
         {
             e.Handled = true;
             return;
@@ -4806,9 +4758,9 @@ public partial class MainWindow : Window, IEngineObservationHooks
         ShowCustomConfigurationSection(showStableSuppression: false);
     }
 
-    private void CustomStableSuppressionTab_OnClick(object sender, RoutedEventArgs e)
+    private async void CustomStableSuppressionTab_OnClick(object sender, RoutedEventArgs e)
     {
-        if (!ConfirmStableSuppressionDraft())
+        if (!await ConfirmStableSuppressionDraftAsync())
         {
             e.Handled = true;
             return;
@@ -4873,13 +4825,13 @@ public partial class MainWindow : Window, IEngineObservationHooks
         _syncingControls = previous;
     }
 
-    private void StableSuppressionCatalogList_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void StableSuppressionCatalogList_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingControls || StableSuppressionCatalogList.SelectedItem is not StableSuppressionCatalogItem item) return;
         if (_stableSuppressionDraftDirty &&
             _selectedStableSuppressionCatalogItem is not null &&
             !SameStableSuppressionCatalogItem(_selectedStableSuppressionCatalogItem, item) &&
-            !ConfirmStableSuppressionDraft())
+            !await ConfirmStableSuppressionDraftAsync())
         {
             var previous = _selectedStableSuppressionCatalogItem;
             _syncingControls = true;
@@ -5000,7 +4952,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         if (_selectedStableSuppressionCatalogItem is { } item) DisplayStableSuppressionCatalogItem(item);
     }
 
-    private void SaveStableBuiltInDraft_OnClick(object sender, RoutedEventArgs e)
+    private async void SaveStableBuiltInDraft_OnClick(object sender, RoutedEventArgs e)
     {
         if (_stableDraftBase is not { } baseProfile || _stableDraftName is null) return;
         if (StableBuiltInDraftBlockReason() is { } blocked)
@@ -5011,7 +4963,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         var template = CustomStableStateSuppressionProfilePolicy.Create(baseProfile, _stableDraftName, 0);
         if (!TryReadStableSuppressionDraft(template, out var draft)) return;
         string? createdId = null;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 createdId = CustomStableStateSuppressionProfileSettingsOperations.AddCopy(settings, draft, draft.Name).Id;
             })) return;
@@ -5115,7 +5067,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             : Visibility.Collapsed;
     }
 
-    private void CopyStableSuppressionProfile_OnClick(object sender, RoutedEventArgs e)
+    private async void CopyStableSuppressionProfile_OnClick(object sender, RoutedEventArgs e)
     {
         if (_state.IsBusy || !_settingsWriteAvailable ||
             StableSuppressionCatalogList.SelectedItem is not StableSuppressionCatalogItem item) return;
@@ -5167,7 +5119,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             name = TF("ProfileCopyNumberedNameFormat", baseName, suffix);
         }
         string? createdId = null;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 createdId = CustomStableStateSuppressionProfileSettingsOperations
                     .AddCopy(settings, source, name)
@@ -5178,29 +5130,33 @@ public partial class MainWindow : Window, IEngineObservationHooks
         SynchronizeStableStateSuppressionControls();
     }
 
-    private void MoveStableSuppressionProfileUp_OnClick(object sender, RoutedEventArgs e) =>
-        MoveEditingStableSuppressionProfile(-1);
+    private async void MoveStableSuppressionProfileUp_OnClick(object sender, RoutedEventArgs e) =>
+        await MoveEditingStableSuppressionProfileAsync(-1);
 
-    private void MoveStableSuppressionProfileDown_OnClick(object sender, RoutedEventArgs e) =>
-        MoveEditingStableSuppressionProfile(1);
+    private async void MoveStableSuppressionProfileDown_OnClick(object sender, RoutedEventArgs e) =>
+        await MoveEditingStableSuppressionProfileAsync(1);
 
-    private void MoveEditingStableSuppressionProfile(int offset)
+    private async Task MoveEditingStableSuppressionProfileAsync(int offset)
     {
+        var editingId = _editingCustomStableSuppressionProfileId;
         var ordered = _settings.CustomStableStateSuppressionProfiles
             .OrderBy(profile => profile.SortOrder)
             .ToList();
         var index = ordered.FindIndex(profile => string.Equals(
             profile.Id,
-            _editingCustomStableSuppressionProfileId,
+            editingId,
             StringComparison.OrdinalIgnoreCase));
         var target = index + offset;
         if (index < 0 || target < 0 || target >= ordered.Count) return;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 var profiles = settings.CustomStableStateSuppressionProfiles
                     .OrderBy(profile => profile.SortOrder)
                     .ToList();
-                (profiles[index], profiles[target]) = (profiles[target], profiles[index]);
+                var currentIndex = profiles.FindIndex(profile => string.Equals(profile.Id, editingId, StringComparison.OrdinalIgnoreCase));
+                var currentTarget = currentIndex + offset;
+                if (currentIndex < 0 || currentTarget < 0 || currentTarget >= profiles.Count) return;
+                (profiles[currentIndex], profiles[currentTarget]) = (profiles[currentTarget], profiles[currentIndex]);
                 for (var itemIndex = 0; itemIndex < profiles.Count; itemIndex++)
                     profiles[itemIndex].SortOrder = itemIndex;
                 settings.CustomStableStateSuppressionProfiles = profiles;
@@ -5209,7 +5165,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         SynchronizeStableStateSuppressionControls();
     }
 
-    private void DeleteStableSuppressionProfile_OnClick(object sender, RoutedEventArgs e)
+    private async void DeleteStableSuppressionProfile_OnClick(object sender, RoutedEventArgs e)
     {
         var orderedProfiles = _settings.CustomStableStateSuppressionProfiles
             .OrderBy(candidate => candidate.SortOrder)
@@ -5221,7 +5177,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         if (profileIndex < 0) return;
         var profile = orderedProfiles[profileIndex];
         var previousProfileId = profileIndex > 0 ? orderedProfiles[profileIndex - 1].Id : null;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
                 CustomStableStateSuppressionProfileSettingsOperations.Remove(settings, profile.Id))) return;
         _editingCustomStableSuppressionProfileId = previousProfileId;
         RefreshStableSuppressionCatalog(
@@ -5231,7 +5187,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         RequestProcessRefresh();
     }
 
-    private void ShowBuiltInStableSuppressionProfilesCheckBox_OnChanged(
+    private async void ShowBuiltInStableSuppressionProfilesCheckBox_OnChanged(
         object sender,
         RoutedEventArgs e)
     {
@@ -5244,7 +5200,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             return;
         }
         var requested = ShowBuiltInStableSuppressionProfilesCheckBox.IsChecked == true;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 settings.ShowBuiltInStableStateSuppressionProfiles = requested;
                 if (!requested && settings.StableStateSuppressionMode is
@@ -5322,7 +5278,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private void StableSuppressionDraftCheckBox_OnChanged(object sender, RoutedEventArgs e) =>
         MarkStableSuppressionDraftDirty();
 
-    private bool ConfirmStableSuppressionDraft()
+    private async Task<bool> ConfirmStableSuppressionDraftAsync()
     {
         if (!_stableSuppressionDraftDirty) return true;
         var current = _settings.CustomStableStateSuppressionProfiles.FirstOrDefault(profile =>
@@ -5352,7 +5308,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             return true;
         }
 
-        return TrySaveStableSuppressionDraft(current);
+        return await TrySaveStableSuppressionDraftAsync(current);
     }
 
     private void LoadCustomStableSuppressionEditor(StableStateSuppressionSettings settings)
@@ -5388,12 +5344,12 @@ public partial class MainWindow : Window, IEngineObservationHooks
                 : StableMaximumWorkingSetSlider.Value.ToString("0");
     }
 
-    private void SaveCustomStableSuppression_OnClick(object sender, RoutedEventArgs e)
+    private async void SaveCustomStableSuppression_OnClick(object sender, RoutedEventArgs e)
     {
         var current = _settings.CustomStableStateSuppressionProfiles.FirstOrDefault(profile =>
             string.Equals(profile.Id, _editingCustomStableSuppressionProfileId, StringComparison.OrdinalIgnoreCase));
         if (current is null) return;
-        TrySaveStableSuppressionDraft(current);
+        await TrySaveStableSuppressionDraftAsync(current);
     }
 
     private bool TryReadStableSuppressionDraft(
@@ -5463,10 +5419,10 @@ public partial class MainWindow : Window, IEngineObservationHooks
         return true;
     }
 
-    private bool TrySaveStableSuppressionDraft(CustomStableStateSuppressionProfile current)
+    private async Task<bool> TrySaveStableSuppressionDraftAsync(CustomStableStateSuppressionProfile current)
     {
         if (!TryReadStableSuppressionDraft(current, out var updated)) return false;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 var index = settings.CustomStableStateSuppressionProfiles.FindIndex(profile =>
                     string.Equals(profile.Id, current.Id, StringComparison.OrdinalIgnoreCase));
@@ -5713,7 +5669,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         CustomProfileValidationText.Text = T("CustomProfileDraftUnsaved");
     }
 
-    private void SaveCustomProfile_OnClick(object sender, RoutedEventArgs e)
+    private async void SaveCustomProfile_OnClick(object sender, RoutedEventArgs e)
     {
         var index = _settings.CustomProfiles.FindIndex(profile =>
             string.Equals(profile.Id, _editingCustomProfileId, StringComparison.OrdinalIgnoreCase));
@@ -5801,7 +5757,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             updated.Id,
             _settings.ActiveCustomProfileId,
             StringComparison.OrdinalIgnoreCase);
-        if (!TryUpdateSettings(settings => settings.CustomProfiles[index] = updated))
+        if (!await TryUpdateSettingsAsync(settings => settings.CustomProfiles[index] = updated, [.. (updatedActiveProfile ? new SettingsEffect[] { new SettingsEffect(SettingsEffectKind.ResetScheduledOptimizationAnchor) } : [])]))
         {
             CustomProfileValidationText.Text = _state.Status;
             return;
@@ -5809,7 +5765,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         _customProfileDraftDirty = false;
         RefreshCustomProfileCatalog(updated.Id);
         RefreshProfileSelectors();
-        UpdateScheduledOptimizationAvailability(resetAnchor: updatedActiveProfile);
+        UpdateScheduledOptimizationAvailability();
         CustomProfileValidationText.Text = T("CustomProfileSaved");
     }
 
@@ -6012,12 +5968,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
         if (OverviewPage.Visibility == Visibility.Visible) UpdatePreviewRows();
     }
 
-    private void UpdateMonitoringInterval() => _runtime.UpdateMonitoringInterval();
 
-    private void LanguageBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void LanguageBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingControls || LanguageBox.SelectedItem is not UiLanguageOption option) return;
-        if (!TryUpdateSettings(settings => settings.LanguageCode = option.Code))
+        if (!await TryUpdateSettingsAsync(settings => settings.LanguageCode = option.Code))
         {
             _syncingControls = true;
             LanguageBox.SelectedItem = UiLanguageCatalog.Options.First(candidate =>
@@ -6637,60 +6592,34 @@ public partial class MainWindow : Window, IEngineObservationHooks
             bottomRight.Y - topLeft.Y);
     }
 
-    private void StartupCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void StartupCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
-        if (_syncingControls) return;
+        if (_syncingControls || _engineClient is null) return;
         var requested = StartupCheckBox.IsChecked == true;
-        var previous = _settings.StartWithWindows;
-        var committedSettings = _settings;
-        var result = StartupPreferenceTransaction.TryCommit(
-            previous,
-            requested,
-            StartupRegistration.SetEnabled,
-            StartupRegistration.IsEnabled,
-            value =>
-            {
-                var settingsResult = LocalSettingsTransaction.TryCommit(
-                    _settings,
-                    settings => settings.StartWithWindows = value,
-                    _settingsStore.Save);
-                if (!settingsResult.Succeeded) throw settingsResult.Error!;
-                committedSettings = settingsResult.Settings;
-            });
-
-        if (result.Succeeded)
-        {
-            _settings = committedSettings;
-        }
-        else if (result.RegistrationError is not null)
-        {
-            _state.Status = TF("StartupFailureFormat", result.RegistrationError.Message);
-            _diagnosticLog.Warning("Unable to update startup registration.", result.RegistrationError);
-        }
-        else if (result.PersistenceError is not null)
-        {
-            _state.Status = TF("SettingsSaveFailureFormat", result.PersistenceError.Message);
-            _diagnosticLog.Error("Unable to save settings.", result.PersistenceError);
-        }
-        if (result.CompensationError is not null)
-        {
-            _state.Status = TF("StartupFailureFormat", result.CompensationError.Message);
-            _diagnosticLog.Error("Unable to restore the previous startup registration.", result.CompensationError);
-        }
+        var response = await _engineClient.SetStartWithWindowsAsync(requested);
+        var result = response.SettingsResult;
+        if (result is { Code: SettingsResultCode.Success, Settings: { } settings })
+            AcceptSettings(result.Revision, settings);
+        else if (result?.RegistrationError is { } registration)
+            _state.Status = TF("StartupFailureFormat", registration);
+        else if (result?.PersistenceError is { } persistence)
+            _state.Status = TF("SettingsSaveFailureFormat", persistence);
+        else if (result is null)
+            _state.Status = TF("StartupFailureFormat", response.Status.ToString());
+        if (result?.CompensationError is { } compensation)
+            _state.Status = TF("StartupFailureFormat", compensation);
         _syncingControls = true;
-        StartupCheckBox.IsThreeState = result.CompensationError is not null;
-        StartupCheckBox.IsChecked = result.CompensationError is null
-            ? _settings.StartWithWindows
-            : null;
+        StartupCheckBox.IsThreeState = result?.CompensationError is not null;
+        StartupCheckBox.IsChecked = result?.CompensationError is null ? _settings.StartWithWindows : null;
         _syncingControls = false;
     }
 
-    private void CloseBehaviorBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void CloseBehaviorBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingControls || CloseBehaviorBox.SelectedItem is not ComboBoxItem item ||
             item.Tag is not string tag || !Enum.TryParse<CloseButtonBehavior>(tag, out var behavior)) return;
 
-        if (!TryUpdateSettings(settings => settings.CloseButtonBehavior = behavior))
+        if (!await TryUpdateSettingsAsync(settings => settings.CloseButtonBehavior = behavior))
         {
             _syncingControls = true;
             CloseBehaviorBox.SelectedItem = CloseBehaviorBox.Items
@@ -6703,11 +6632,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
     }
 
-    private void EnhancedSafetyCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void EnhancedSafetyCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
         var requested = EnhancedSafetyCheckBox.IsChecked == true;
-        if (!TryUpdateSettings(settings => settings.EnhancedSafety = requested))
+        if (!await TryUpdateSettingsAsync(settings => settings.EnhancedSafety = requested))
         {
             _syncingControls = true;
             EnhancedSafetyCheckBox.IsChecked = _settings.EnhancedSafety;
@@ -6717,11 +6646,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
         RequestProcessRefresh();
     }
 
-    private void TrayMemoryUsageIconCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void TrayMemoryUsageIconCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
         var requested = TrayMemoryUsageIconCheckBox.IsChecked == true;
-        if (!TryUpdateSettings(settings => settings.ShowMemoryUsageInTrayIcon = requested))
+        if (!await TryUpdateSettingsAsync(settings => settings.ShowMemoryUsageInTrayIcon = requested))
         {
             _syncingControls = true;
             TrayMemoryUsageIconCheckBox.IsChecked = _settings.ShowMemoryUsageInTrayIcon;
@@ -6732,11 +6661,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
         UpdateTrayMemoryIcon();
     }
 
-    private void DiagnosticDataCollectionCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void DiagnosticDataCollectionCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
         var requested = DiagnosticDataCollectionCheckBox.IsChecked == true;
-        if (!TryUpdateSettings(settings => settings.DiagnosticDataCollectionEnabled = requested))
+        if (!await TryUpdateSettingsAsync(settings => settings.DiagnosticDataCollectionEnabled = requested, new SettingsEffect(SettingsEffectKind.DiagnosticCollectionChanged)))
         {
             _syncingControls = true;
             DiagnosticDataCollectionCheckBox.IsChecked = _settings.DiagnosticDataCollectionEnabled;
@@ -6744,17 +6673,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
             return;
         }
 
-        _engine.ResetPreviewTransitions();
-        _lastCandidateCalibrations.Clear();
         _lastMonitoringCalibrationAt = null;
-        _lastLargeMemoryOpportunityAt = null;
-        Interlocked.Increment(ref _engine.CalibrationWriteGenerationReference());
         if (requested) StartResponsivenessMonitoring();
         else
         {
             StopResponsivenessMonitoring();
-            _activityThresholdShadowTracker.Reset();
-            _activityThresholdShadowStates = Array.Empty<ActivityThresholdShadowState>();
         }
     }
 
@@ -6802,11 +6725,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
     }
 
-    private void RuntimeProgressPersistenceCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void RuntimeProgressPersistenceCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
         var requested = RuntimeProgressPersistenceCheckBox.IsChecked == true;
-        if (!TryUpdateSettings(settings => settings.RuntimeProgressPersistenceEnabled = requested))
+        if (!await TryUpdateSettingsAsync(settings => settings.RuntimeProgressPersistenceEnabled = requested, new SettingsEffect(SettingsEffectKind.RuntimeProgressPersistenceChanged)))
         {
             _syncingControls = true;
             RuntimeProgressPersistenceCheckBox.IsChecked = _settings.RuntimeProgressPersistenceEnabled;
@@ -6814,39 +6737,24 @@ public partial class MainWindow : Window, IEngineObservationHooks
             return;
         }
 
-        _pendingRuntimeActivities.Clear();
-        _pendingRuntimeTrimHistory.Clear();
-        if (requested)
-        {
-            _lastRuntimeProgressSaveAt = null;
-            SaveRuntimeProgressIfDue(force: true);
-            return;
-        }
-
-        _restoredSessionUptime = TimeSpan.Zero;
-        UpdateSessionUptime();
-        try { _runtimeProgressStore.Delete(); }
-        catch (Exception exception)
-        {
-            _diagnosticLog.Warning("Unable to remove runtime progress.", exception);
-        }
+        if (!requested) UpdateSessionUptime();
     }
 
-    private void IgnoreMemoryPressureThresholdCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void IgnoreMemoryPressureThresholdCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
         var requested = IgnoreMemoryPressureThresholdCheckBox.IsChecked == true;
-        if (!TryUpdateSettings(settings => settings.IgnoreMemoryPressureThreshold = requested))
+        if (!await TryUpdateSettingsAsync(settings => settings.IgnoreMemoryPressureThreshold = requested, new SettingsEffect(SettingsEffectKind.ResetScheduledOptimizationAnchor)))
         {
             RefreshProfileSelectors();
             return;
         }
         UpdateProfileSummary();
-        UpdateScheduledOptimizationAvailability(resetAnchor: true);
+        UpdateScheduledOptimizationAvailability();
         RequestProcessRefresh();
     }
 
-    private void ScheduledOptimizationCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void ScheduledOptimizationCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
         if (IsScheduledOptimizationUnavailable())
@@ -6855,32 +6763,29 @@ public partial class MainWindow : Window, IEngineObservationHooks
             return;
         }
         var requested = ScheduledOptimizationCheckBox.IsChecked == true;
-        if (!TryUpdateSettings(settings => settings.ScheduledOptimizationEnabled = requested))
+        if (!await TryUpdateSettingsAsync(settings => settings.ScheduledOptimizationEnabled = requested, new SettingsEffect(SettingsEffectKind.ResetScheduledOptimizationAnchor)))
         {
             SynchronizeScheduledOptimizationControls();
             return;
         }
         ScheduledOptimizationIntervalBox.IsEnabled = _settings.ScheduledOptimizationEnabled;
         ScheduledCustomIntervalPanel.IsEnabled = _settings.ScheduledOptimizationEnabled;
-        _scheduledOptimizationAnchor = DateTimeOffset.UtcNow;
     }
 
-    private void LongIdleOptimizationCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void LongIdleOptimizationCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
         var requested = LongIdleOptimizationCheckBox.IsChecked == true;
-        if (!TryUpdateSettings(settings => settings.LongIdleOptimizationEnabled = requested))
+        if (!await TryUpdateSettingsAsync(settings => settings.LongIdleOptimizationEnabled = requested, new SettingsEffect(SettingsEffectKind.ResetLongIdleEvaluation)))
         {
             SynchronizeLongIdleOptimizationControls();
             return;
         }
         LongIdleMinutesPanel.Visibility = requested ? Visibility.Visible : Visibility.Collapsed;
-        _lastSuccessfulOptimizationAt = DateTimeOffset.UtcNow;
-        _lastLongIdleEvaluationAt = null;
         UpdateLongIdleOptimizationStatus(DateTimeOffset.UtcNow);
     }
 
-    private void LongIdleMinutesSlider_OnValueChanged(
+    private async void LongIdleMinutesSlider_OnValueChanged(
         object sender,
         RoutedPropertyChangedEventArgs<double> e)
     {
@@ -6888,13 +6793,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
         var minutes = LongIdleOptimizationPolicy.NormalizeMinutes((int)Math.Round(e.NewValue));
         LongIdleMinutesText.Text = TF("LongIdleMinutesFormat", minutes);
         if (_syncingControls) return;
-        if (!TryUpdateSettings(settings => settings.LongIdleOptimizationMinutes = minutes))
+        if (!await TryUpdateSettingsAsync(settings => settings.LongIdleOptimizationMinutes = minutes, new SettingsEffect(SettingsEffectKind.ResetLongIdleEvaluation)))
         {
             SynchronizeLongIdleOptimizationControls();
             return;
         }
-        _lastSuccessfulOptimizationAt = DateTimeOffset.UtcNow;
-        _lastLongIdleEvaluationAt = null;
         UpdateLongIdleOptimizationStatus(DateTimeOffset.UtcNow);
     }
 
@@ -6919,49 +6822,35 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
     }
 
-    private UserPresenceSnapshot ObserveLongIdlePresence() => _engine.ObserveLongIdlePresence();
-
-    private void UpdateLongIdleOptimizationStatus(DateTimeOffset now)
+    private int _longIdleStatusVersion;
+    private async void UpdateLongIdleOptimizationStatus(DateTimeOffset now)
     {
-        if (LongIdleStatusText is null) return;
-        var presence = ObserveLongIdlePresence();
+        if (LongIdleStatusText is null || _engineClient is null) return;
+        var version = ++_longIdleStatusVersion;
         if (!_settings.LongIdleOptimizationEnabled)
         {
             LongIdleStatusText.Text = string.Empty;
             return;
         }
-
         if (_currentMemory.TotalPhysicalBytes == 0)
         {
             LongIdleStatusText.Text = T("LongIdleStatusMonitoring");
             return;
         }
-
-        var automaticSettings = _settings.ResolveOptimizationSettings(manual: false);
-        var minutes = LongIdleOptimizationPolicy.NormalizeMinutes(_settings.LongIdleOptimizationMinutes);
-        var evaluation = LongIdleOptimizationPolicy.Evaluate(
-            presence,
-            minutes,
-            OptimizationPlanner.HasMemoryPressure(_currentMemory, automaticSettings),
-            CanRunUnattendedOptimization(),
-            _awayEpisode.AlreadyOptimizedThisAway);
-        var cooldownRemaining = _automaticOptimizationSafetyAnchor is { } safetyAnchor
-            ? automaticSettings.AutoCooldown - (now - safetyAnchor)
-            : TimeSpan.Zero;
-        LongIdleStatusText.Text = evaluation switch
+        var result = (await _engineClient.GetLongIdleStatusAsync()).LongIdleStatus;
+        if (version != _longIdleStatusVersion || result is null || _exitRequested) return;
+        LongIdleStatusText.Text = result.Evaluation switch
         {
-            AwayOptimizationEvaluation.Present => TF(
-                "LongIdleStatusPresentFormat", minutes, Math.Max(0, (int)presence.InputIdle.TotalMinutes)),
+            AwayOptimizationEvaluation.Present => TF("LongIdleStatusPresentFormat", result.Minutes, Math.Max(0, (int)result.InputIdleMinutes)),
             AwayOptimizationEvaluation.Presentation => T("LongIdleStatusPresentation"),
             AwayOptimizationEvaluation.DoneThisAway => T("LongIdleStatusDoneThisAway"),
             AwayOptimizationEvaluation.MemoryPressure => T("LongIdleStatusMemoryPressure"),
-            AwayOptimizationEvaluation.Cooldown => TF(
-                "LongIdleStatusCooldownFormat", Math.Max(1, (int)Math.Ceiling(cooldownRemaining.TotalSeconds))),
+            AwayOptimizationEvaluation.Cooldown => TF("LongIdleStatusCooldownFormat", Math.Max(1, (int)Math.Ceiling(result.CooldownRemainingSeconds))),
             _ => T("LongIdleStatusEligible")
         };
     }
 
-    private void ScheduledOptimizationIntervalBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private async void ScheduledOptimizationIntervalBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingControls || ScheduledOptimizationIntervalBox.SelectedItem is not ComboBoxItem item) return;
         if (!int.TryParse(item.Tag as string, out var minutes))
@@ -6972,26 +6861,25 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
 
         var normalized = ScheduledOptimizationPolicy.NormalizeInterval(minutes);
-        if (!TryUpdateSettings(settings => settings.ScheduledOptimizationIntervalMinutes = normalized))
+        if (!await TryUpdateSettingsAsync(settings => settings.ScheduledOptimizationIntervalMinutes = normalized, new SettingsEffect(SettingsEffectKind.ResetScheduledOptimizationAnchor)))
         {
             SynchronizeScheduledOptimizationControls();
             return;
         }
-        _scheduledOptimizationAnchor = DateTimeOffset.UtcNow;
         UpdateScheduledCustomIntervalPresentation();
     }
 
-    private void ScheduledCustomIntervalTextBox_OnKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    private async void ScheduledCustomIntervalTextBox_OnKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Key != System.Windows.Input.Key.Enter) return;
-        ApplyScheduledCustomInterval();
         e.Handled = true;
+        await ApplyScheduledCustomIntervalAsync();
     }
 
-    private void ScheduledCustomIntervalApply_OnClick(object sender, RoutedEventArgs e) =>
-        ApplyScheduledCustomInterval();
+    private async void ScheduledCustomIntervalApply_OnClick(object sender, RoutedEventArgs e) =>
+        await ApplyScheduledCustomIntervalAsync();
 
-    private void ApplyScheduledCustomInterval()
+    private async Task ApplyScheduledCustomIntervalAsync()
     {
         if (!int.TryParse(ScheduledCustomIntervalTextBox.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var minutes) ||
             minutes < ScheduledOptimizationPolicy.MinimumIntervalMinutes ||
@@ -7001,12 +6889,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
             return;
         }
 
-        if (!TryUpdateSettings(settings => settings.ScheduledOptimizationIntervalMinutes = minutes))
+        if (!await TryUpdateSettingsAsync(settings => settings.ScheduledOptimizationIntervalMinutes = minutes, new SettingsEffect(SettingsEffectKind.ResetScheduledOptimizationAnchor)))
         {
             SynchronizeScheduledOptimizationControls();
             return;
         }
-        _scheduledOptimizationAnchor = DateTimeOffset.UtcNow;
         ScheduledCustomIntervalValidationText.Visibility = Visibility.Collapsed;
     }
 
@@ -7046,9 +6933,9 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
     }
 
-    private bool IsScheduledOptimizationUnavailable() => _engine.IsScheduledOptimizationUnavailable();
+    private bool IsScheduledOptimizationUnavailable() => _engineClient?.LatestSnapshot?.ScheduledOptimizationUnavailable ?? false;
 
-    private void UpdateScheduledOptimizationAvailability(bool resetAnchor = false)
+    private void UpdateScheduledOptimizationAvailability()
     {
         if (ScheduleMenuButton is null) return;
         var unavailable = IsScheduledOptimizationUnavailable();
@@ -7065,24 +6952,23 @@ public partial class MainWindow : Window, IEngineObservationHooks
         {
             SchedulePopup.IsOpen = false;
         }
-        if (resetAnchor) _scheduledOptimizationAnchor = DateTimeOffset.UtcNow;
     }
 
-    private void IntelligentCandidateSelectionCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void IntelligentCandidateSelectionCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
-        SetBenefitLearning(IntelligentCandidateSelectionCheckBox.IsChecked == true);
+        await SetBenefitLearningAsync(IntelligentCandidateSelectionCheckBox.IsChecked == true);
     }
 
-    private void OverviewBenefitLearningCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void OverviewBenefitLearningCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
-        SetBenefitLearning(OverviewBenefitLearningCheckBox.IsChecked == true);
+        await SetBenefitLearningAsync(OverviewBenefitLearningCheckBox.IsChecked == true);
     }
 
-    private void SetBenefitLearning(bool enabled)
+    private async Task SetBenefitLearningAsync(bool enabled)
     {
-        if (!TryUpdateSettings(settings => settings.IntelligentCandidateSelection = enabled))
+        if (!await TryUpdateSettingsAsync(settings => settings.IntelligentCandidateSelection = enabled))
         {
             enabled = _settings.IntelligentCandidateSelection;
             var failedSyncing = _syncingControls;
@@ -7129,7 +7015,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         RequestProcessRefresh();
     }
 
-    private void ClearBenefitLearning_OnClick(object sender, RoutedEventArgs e)
+    private async void ClearBenefitLearning_OnClick(object sender, RoutedEventArgs e)
     {
         var hasAnchors = _settings.StableAnchorSettings.Any(anchor => anchor.Mode == StableAnchorMode.Fixed);
         var confirmation = ShowThemedMessage(
@@ -7145,7 +7031,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         {
             return;
         }
-        if (hasAnchors && !TryUpdateSettings(settings =>
+        if (hasAnchors && !await TryUpdateSettingsAsync(settings =>
             {
                 if (confirmation == MessageBoxResult.Yes)
                 {
@@ -7163,7 +7049,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         RequestProcessRefresh();
     }
 
-    private void ClearApplicationBenefitLearning_OnClick(object sender, RoutedEventArgs e)
+    private async void ClearApplicationBenefitLearning_OnClick(object sender, RoutedEventArgs e)
     {
         if (_state.IsBusy || sender is not Button { Tag: BenefitLearningRow row }) return;
         var records = _applicationBackoffTracker.LearningRecords
@@ -7197,7 +7083,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         {
             return;
         }
-        if (familyAnchors.Length > 0 && !TryUpdateSettings(settings =>
+        if (familyAnchors.Length > 0 && !await TryUpdateSettingsAsync(settings =>
             {
                 if (confirmation == MessageBoxResult.Yes)
                 {
@@ -7687,7 +7573,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         _state.Status = TF("StableAnchorResetLearningCompletedFormat", row.Application);
     }
 
-    private void StableAnchorApply_OnClick(object sender, RoutedEventArgs e)
+    private async void StableAnchorApply_OnClick(object sender, RoutedEventArgs e)
     {
         var row = _editingStableAnchorRow;
         if (row is null || string.IsNullOrWhiteSpace(row.ScopeKey)) return;
@@ -7737,7 +7623,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
                     affirmativeText: T("Apply"),
                     negativeText: T("Cancel")) != MessageBoxResult.Yes) return;
         }
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 settings.StableAnchorSettings.RemoveAll(anchor =>
                     string.Equals(anchor.ScopeKey, row.ScopeKey, StringComparison.OrdinalIgnoreCase));
@@ -8533,7 +8419,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             Foreground = (MediaBrush)FindResource("TextBrush"),
             Content = root
         };
-        protect.Click += (_, _) =>
+        protect.Click += async (_, _) =>
         {
             var selections = new List<RunningProtectionSelection>();
             foreach (var candidate in candidates)
@@ -8563,14 +8449,14 @@ public partial class MainWindow : Window, IEngineObservationHooks
             }
 
             var mergedRules = RunningProtectionCandidateCatalog.MergeSelections(rules, selections);
-            if (!TryUpdateSettings(settings => ApplicationProtectionSettings.Replace(settings, mergedRules)))
+            if (!await TryUpdateSettingsAsync(settings => ApplicationProtectionSettings.Replace(settings, mergedRules)))
                 return;
             RefreshProtectedList();
             UpdateProcessRows();
             RequestProcessRefresh();
             UpdateBenefitLearningStatus();
             _state.Status = TF("ProtectionSuggestionsAddedFormat", selections.Count);
-            dialog.DialogResult = true;
+            if (dialog.IsVisible) dialog.DialogResult = true;
         };
         ApplyDialogTheme(dialog);
         _ = dialog.ShowDialog();
@@ -8594,20 +8480,19 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
     }
 
-    private void Theme_OnClick(object sender, RoutedEventArgs e)
+    private async void Theme_OnClick(object sender, RoutedEventArgs e)
     {
         if (_settings.FollowSystemTheme) return;
-        var light = !_settings.LightTheme;
-        if (!TryUpdateSettings(settings => settings.LightTheme = light)) return;
+        if (!await TryUpdateSettingsAsync(settings => settings.LightTheme = !settings.LightTheme)) return;
         ApplyTheme(_settings.LightTheme);
     }
 
-    private void FollowSystemThemeCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void FollowSystemThemeCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
         var requested = FollowSystemThemeCheckBox.IsChecked == true;
         var currentSystemTheme = SystemThemeService.IsLightTheme();
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 settings.FollowSystemTheme = requested;
                 settings.LightTheme = currentSystemTheme;
@@ -8655,12 +8540,12 @@ public partial class MainWindow : Window, IEngineObservationHooks
         if (_trayMenu is not null) CopyThemeResources(_trayMenu.Resources);
     }
 
-    private void TrayClickOpensMainWindowCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void TrayClickOpensMainWindowCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
         var requested = TrayClickOpensMainWindowCheckBox.IsChecked == true;
-        if (requested == _settings.TrayClickOpensMainWindow) return;
-        if (!TryUpdateSettings(settings => settings.TrayClickOpensMainWindow = requested))
+        if (requested == _settings.TrayClickOpensMainWindow && _engineClient?.HasPendingSettingsCommands != true) return;
+        if (!await TryUpdateSettingsAsync(settings => settings.TrayClickOpensMainWindow = requested))
         {
             _syncingControls = true;
             TrayClickOpensMainWindowCheckBox.IsChecked = _settings.TrayClickOpensMainWindow;
@@ -8668,12 +8553,12 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
     }
 
-    private void ReleaseInterfaceWhenHiddenCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    private async void ReleaseInterfaceWhenHiddenCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
         var requested = ReleaseInterfaceWhenHiddenCheckBox.IsChecked == true;
-        if (requested == _settings.ReleaseInterfaceWhenHidden) return;
-        if (!TryUpdateSettings(settings => settings.ReleaseInterfaceWhenHidden = requested))
+        if (requested == _settings.ReleaseInterfaceWhenHidden && _engineClient?.HasPendingSettingsCommands != true) return;
+        if (!await TryUpdateSettingsAsync(settings => settings.ReleaseInterfaceWhenHidden = requested))
         {
             _syncingControls = true;
             ReleaseInterfaceWhenHiddenCheckBox.IsChecked = _settings.ReleaseInterfaceWhenHidden;
@@ -8681,12 +8566,12 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
     }
 
-    private void ColorTheme_OnChecked(object sender, RoutedEventArgs e)
+    private async void ColorTheme_OnChecked(object sender, RoutedEventArgs e)
     {
         if (_syncingControls || sender is not System.Windows.Controls.RadioButton { Tag: string tag }) return;
         var family = ThemePalette.Parse(tag);
-        if (family == ThemePalette.Parse(_settings.ColorTheme)) return;
-        if (!TryUpdateSettings(settings => settings.ColorTheme = family.ToString()))
+        if (family == ThemePalette.Parse(_settings.ColorTheme) && _engineClient?.HasPendingSettingsCommands != true) return;
+        if (!await TryUpdateSettingsAsync(settings => settings.ColorTheme = family.ToString()))
         {
             SynchronizeColorThemeControls();
             return;
@@ -8806,7 +8691,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             _diagnosticLog.Info(
                 $"Update check completed. Manual={manual}, Available={result.IsAvailable}, " +
                 $"Version={result.Asset?.Version.ToString() ?? "<none>"}.");
-            _ = TryUpdateSettings(settings => settings.LastAutomaticUpdateCheckUtc = DateTimeOffset.UtcNow);
+            _ = await TryUpdateSettingsAsync(settings => settings.LastAutomaticUpdateCheckUtc = DateTimeOffset.UtcNow);
             if (!result.IsAvailable || result.Asset is null)
             {
                 _availableUpdate = null;
@@ -8820,7 +8705,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             if (manual && string.Equals(_settings.SuppressedUpdateVersion,
                     result.Asset.Version.ToString(), StringComparison.OrdinalIgnoreCase))
             {
-                _ = TryUpdateSettings(settings => settings.SuppressedUpdateVersion = string.Empty);
+                _ = await TryUpdateSettingsAsync(settings => settings.SuppressedUpdateVersion = string.Empty);
             }
             RefreshOverviewAttention();
             _diagnosticLog.Info(
@@ -8886,7 +8771,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         var choice = ShowUpdateDialog(asset);
         if (choice.SuppressVersion)
         {
-            _ = TryUpdateSettings(settings => settings.SuppressedUpdateVersion = asset.Version.ToString());
+            _ = await TryUpdateSettingsAsync(settings => settings.SuppressedUpdateVersion = asset.Version.ToString());
             _availableUpdate = null;
             RefreshOverviewAttention();
         }
@@ -9508,17 +9393,16 @@ public partial class MainWindow : Window, IEngineObservationHooks
 
     private void RecordProcessActivitySamples(DateTimeOffset now) => _engine.RecordProcessActivitySamples(this, now);
 
-    private bool TryUpdateSettings(Action<LocalSettings> mutate)
+    private async Task<bool> TryUpdateSettingsAsync(Action<LocalSettings> mutate, params SettingsEffect[] effects)
     {
-        var result = _engine.TryUpdateSettings(mutate);
-        if (result.Succeeded)
+        var response = _engineClient is null ? null : await _engineClient.UpdateSettingsAsync(mutate, effects);
+        var result = response?.SettingsResult;
+        if (result is { Code: SettingsResultCode.Success, Settings: { } settings })
         {
+            AcceptSettings(result.Revision, settings);
             return true;
         }
-
-        var exception = result.Error!;
-        _state.Status = TF("SettingsSaveFailureFormat", exception.Message);
-        _diagnosticLog.Error("Unable to save settings.", exception);
+        _state.Status = TF("SettingsSaveFailureFormat", result?.Error ?? response?.Status.ToString() ?? "ChannelClosed");
         SynchronizeProfileCopyButton(CustomProfileCatalogList.SelectedItem as ProfileCatalogItem);
         SynchronizeStableSuppressionCopyButton(
             StableSuppressionCatalogList.SelectedItem as StableSuppressionCatalogItem);
@@ -9849,9 +9733,12 @@ public partial class MainWindow : Window, IEngineObservationHooks
         _trayIcon.UpdateTrayMemoryIcon(_settings.ShowMemoryUsageInTrayIcon, percent, tooltip);
     }
 
-    private void MainWindow_OnClosing(object? sender, CancelEventArgs e)
+    private bool _settingsClosePending;
+
+    private async void MainWindow_OnClosing(object? sender, CancelEventArgs e)
     {
         if (_exitRequested) return;
+        if (_settingsClosePending) { e.Cancel = true; return; }
 
         var behavior = _settings.CloseButtonBehavior;
         if (behavior == CloseButtonBehavior.Ask)
@@ -9866,7 +9753,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
             behavior = result.Value.Behavior;
             if (result.Value.Remember)
             {
-                if (TryUpdateSettings(settings => settings.CloseButtonBehavior = behavior))
+                e.Cancel = true;
+                _settingsClosePending = true;
+                var saved = await TryUpdateSettingsAsync(settings => settings.CloseButtonBehavior = behavior);
+                _settingsClosePending = false;
+                if (saved)
                 {
                     _syncingControls = true;
                     try
@@ -9891,6 +9782,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
 
         PrepareForExit();
+        if (e.Cancel) Close();
     }
 
     private ClosePromptResult? ShowCloseBehaviorDialog()

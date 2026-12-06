@@ -28,12 +28,12 @@ public partial class MainWindow
     private IReadOnlyList<BenefitLearningRow> ArrangeBenefitLearningRows(IEnumerable<BenefitLearningRow> rows) =>
         BenefitLearningListView.Arrange(AnnotateBenefitLearningRows(rows), CurrentLearningSort, _learningSearchText);
 
-    private void LearningSort_OnClick(object sender, RoutedEventArgs e)
+    private async void LearningSort_OnClick(object sender, RoutedEventArgs e)
     {
         if (sender is not ToggleButton { Tag: string tag }) return;
         var sort = BenefitLearningListView.ParseSort(tag);
         // Saving can fail (read-only folder); the list still follows the click for this session.
-        if (!TryUpdateSettings(settings => settings.BenefitLearningSort = sort.ToString()))
+        if (!await TryUpdateSettingsAsync(settings => settings.BenefitLearningSort = sort.ToString()))
             _settings.BenefitLearningSort = sort.ToString();
         SyncLearningSortButtons(animate: true);
         RefreshBenefitLearningAnalysis();

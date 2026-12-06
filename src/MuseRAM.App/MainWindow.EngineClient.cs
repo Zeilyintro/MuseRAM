@@ -20,12 +20,12 @@ public partial class MainWindow
         _engineClient.EventReceived += ApplyEngineEvent;
         _engineClient.ProcessSnapshotReceived += ApplyProcessSnapshot;
         _engineClient.Connect();
-        UpdateProcessSubscription();
     }
 
     private void ApplyCoreSnapshot(EngineCoreSnapshot snapshot)
     {
         if (_exitRequested) return;
+        AcceptSettings(snapshot.SettingsRevision, snapshot.Settings);
         ApplyBusyState(snapshot.IsBusy);
         if (!_coreSnapshotRestored)
         {
@@ -50,6 +50,14 @@ public partial class MainWindow
             else UpdateMemoryMetricsIfDue(snapshot, force: snapshot.Reason == EngineSnapshotReason.Connected);
         }
     }
+
+    private void ApplyInitialSettings(EngineCoreSnapshot snapshot)
+    {
+        _engineClient!.AcceptInitialSnapshot(snapshot);
+        AcceptSettings(snapshot.SettingsRevision, snapshot.Settings);
+    }
+
+    private void AcceptSettings(long revision, LocalSettings settings) => _settingsView.Accept(revision, settings);
 
     private static MemorySnapshot SnapshotMemory(EngineCoreSnapshot snapshot) =>
         new(snapshot.TotalPhysicalBytes, snapshot.AvailablePhysicalBytes, snapshot.LoadPercent)

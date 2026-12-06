@@ -218,7 +218,7 @@ public sealed class MainWindowLayoutContractTests
         Assert.DoesNotContain("Click=\"RemoveProtected_OnClick\"", layout);
         Assert.Contains("group.RuleApplicationPaths", code);
         Assert.Contains("RemoveProtectedGroupConfirmFormat", code);
-        Assert.Contains("RemoveProtectionRules(group.RuleApplicationPaths)", code);
+        Assert.Contains("await RemoveProtectionRulesAsync(group.RuleApplicationPaths);", code);
         Assert.Contains("Style = (Style)FindResource(\"DangerButtonStyle\")", code);
         Assert.Contains("T(\"RemoveProtectionConfirmTitle\")", code);
         Assert.Contains("ApplyDialogTheme(dialog)", code);
@@ -477,8 +477,14 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
 
         Assert.Contains("var valueChanged = isInterval", code);
-        Assert.Contains("if (!valueChanged)", code);
-        Assert.Contains("if (isInterval) _globalReclaimIntervalAnchor = DateTimeOffset.UtcNow;", code);
+        // An unchanged value returns before any commit, unless an earlier command is still queued
+        // (then the same-value request may be the reversal of that pending change).
+        var save = MethodBody(code, "private async Task SaveGlobalReclaimScheduleValueAsync", "private void ShowGlobalReclaimScheduleValidation");
+        var skip = save.IndexOf("if (!valueChanged && _engineClient?.HasPendingSettingsCommands != true)", StringComparison.Ordinal);
+        var commit = save.IndexOf("await TryUpdateSettingsAsync(", StringComparison.Ordinal);
+        Assert.True(skip >= 0 && commit > skip);
+        Assert.Contains("new SettingsEffect(isInterval ? SettingsEffectKind.ResetGlobalReclaimIntervalAnchor : SettingsEffectKind.RecomputeGlobalReclaimStartupDelay)", save);
+        Assert.Contains("case SettingsEffectKind.ResetGlobalReclaimIntervalAnchor: _globalReclaimIntervalAnchor = DateTimeOffset.UtcNow; break;", code);
     }
 
     [Fact]
@@ -557,7 +563,7 @@ public sealed class MainWindowLayoutContractTests
         var display = MethodBody(
             code,
             "private void UpdateStableMaximumWorkingSetValueText",
-            "private void SaveCustomStableSuppression_OnClick");
+            "private async void SaveCustomStableSuppression_OnClick");
         var read = MethodBody(
             code,
             "private bool TryReadStableSuppressionDraft",
@@ -844,8 +850,8 @@ public sealed class MainWindowLayoutContractTests
         var refresh = MethodBody(code, "private void ApplyCoreSnapshot", "private static MemorySnapshot SnapshotMemory");
         var handler = MethodBody(
             code,
-            "private void TrayMemoryUsageIconCheckBox_OnChanged",
-            "private void DiagnosticDataCollectionCheckBox_OnChanged");
+            "private async void TrayMemoryUsageIconCheckBox_OnChanged",
+            "private async void DiagnosticDataCollectionCheckBox_OnChanged");
 
         Assert.Equal("TrayMemoryUsageIconCheckBox_OnChanged", (string?)toggle.Attribute("Checked"));
         Assert.Equal("TrayMemoryUsageIconCheckBox_OnChanged", (string?)toggle.Attribute("Unchecked"));
@@ -1042,7 +1048,7 @@ public sealed class MainWindowLayoutContractTests
         var handler = MethodBody(
             code,
             "private void StableAnchorResetLearning_OnClick",
-            "private void StableAnchorApply_OnClick");
+            "private async void StableAnchorApply_OnClick");
 
         Assert.Equal("{DynamicResource StableAnchorResetLearning}", (string?)resetButton.Attribute("Content"));
         Assert.Equal("StableAnchorResetLearning_OnClick", (string?)resetButton.Attribute("Click"));
@@ -1204,7 +1210,7 @@ public sealed class MainWindowLayoutContractTests
         var cleanup = MethodBody(
             code,
             "private void ClearLegacyBenefitLearning_OnClick",
-            "private void ClearBenefitLearning_OnClick");
+            "private async void ClearBenefitLearning_OnClick");
         var status = MethodBody(
             code,
             "private void UpdateBenefitLearningStatus",
@@ -1238,7 +1244,7 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var handler = MethodBody(
             code,
-            "private void ClearApplicationBenefitLearning_OnClick",
+            "private async void ClearApplicationBenefitLearning_OnClick",
             "private void UpdateBenefitLearningStatus");
 
         Assert.Contains("public sealed record BenefitLearningRow(\n    string FamilyKey,\n    string ScopeKey,", state);
@@ -1795,8 +1801,8 @@ public sealed class MainWindowLayoutContractTests
         var state = new AppState { SessionUptime = "12 min" };
         var toggle = MethodBody(
             code,
-            "private void RuntimeProgressPersistenceCheckBox_OnChanged",
-            "private void IgnoreMemoryPressureThresholdCheckBox_OnChanged");
+            "private async void RuntimeProgressPersistenceCheckBox_OnChanged",
+            "private async void IgnoreMemoryPressureThresholdCheckBox_OnChanged");
         var save = MethodBody(
             code,
             "internal void SaveRuntimeProgressIfDue",
@@ -1822,8 +1828,11 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("if (activityKeys.Contains(pair.Key)) continue", capture);
         Assert.Contains("var trimHistory = _pendingRuntimeTrimHistory.ToList()", capture);
         Assert.Contains("if (trimProcessIds.Contains(pair.Key)) continue", capture);
-        Assert.Contains("_restoredSessionUptime = TimeSpan.Zero", toggle);
-        Assert.Contains("UpdateSessionUptime()", toggle);
+        // Disabling persistence clears the restored uptime in the engine (after a successful commit only).
+        Assert.Contains("new SettingsEffect(SettingsEffectKind.RuntimeProgressPersistenceChanged)", toggle);
+        Assert.Contains("if (!requested) UpdateSessionUptime();", toggle);
+        var progressEffect = MethodBody(code, "case SettingsEffectKind.RuntimeProgressPersistenceChanged:", "_runtimeProgressStore.Delete()");
+        Assert.Contains("runtime.RestoredSessionUptime = TimeSpan.Zero", progressEffect);
         Assert.Contains("var now = DateTimeOffset.UtcNow", save);
         Assert.Contains("SaveRuntimeProgressIfDue(hooks.ObservationHooks);", MethodBody(code, "internal async Task RunDueWorkAsync", "internal bool CanRunUnattendedOptimization()"));
         Assert.Contains("IEngineObservationHooks IEngineScheduleHooks.ObservationHooks => this;", code);
@@ -2175,8 +2184,8 @@ public sealed class MainWindowLayoutContractTests
             "private void RefreshApplicationRuleList");
         var edit = MethodBody(
             code,
-            "private void EditApplicationRule_OnClick",
-            "private void ToggleApplicationRule_OnClick");
+            "private async void EditApplicationRule_OnClick",
+            "private async void ToggleApplicationRule_OnClick");
         var dialog = MethodBody(
             code,
             "private ApplicationOptimizationRule? ShowApplicationOptimizationRuleDialog",
@@ -2276,7 +2285,7 @@ public sealed class MainWindowLayoutContractTests
         var picker = MethodBody(
             code,
             "private IReadOnlyList<ApplicationOptimizationRuleTarget>? ShowRunningApplicationRulePicker",
-            "private void EditApplicationRule_OnClick");
+            "private async void EditApplicationRule_OnClick");
 
         Assert.Contains("RunningProtectionCandidateCatalog.Create", handler);
         Assert.Contains("existingTargets", handler);
@@ -2311,12 +2320,12 @@ public sealed class MainWindowLayoutContractTests
             "private RunningProtectionCandidate? CreateProtectionCandidate");
         var protectProcess = MethodBody(
             code,
-            "private void ProtectSelectedApplication_OnClick",
-            "private void ProtectCandidate_OnClick");
+            "private async void ProtectSelectedApplication_OnClick",
+            "private async void ProtectCandidate_OnClick");
         var protectCandidate = MethodBody(
             code,
-            "private void ProtectCandidate_OnClick",
-            "private void ProtectApplication");
+            "private async void ProtectCandidate_OnClick",
+            "private async Task ProtectApplicationAsync");
         var optimizeProcess = MethodBody(
             code,
             "private async void OptimizeSelectedApplication_OnClick",
@@ -2436,7 +2445,7 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("<Border Width=\"132\" Padding=\"6\"", layout);
         Assert.DoesNotContain("CandidateModeMenuButton_OnPreviewMouseLeftButtonUp", layout);
         Assert.Contains("Closed=\"CandidateModePopup_OnClosed\"", layout);
-        Assert.Contains("TryUpdateSettings(settings => settings.QuickCandidateSelection = enabled)", code);
+        Assert.Contains("await TryUpdateSettingsAsync(settings => settings.QuickCandidateSelection = enabled)", code);
         Assert.Contains("QuickCandidateSelection = !longIdle && (!manual || scheduled) && runSettings.QuickCandidateSelection", code);
         Assert.Contains("ReferenceEquals(button, CandidateModeMenuButton) ? CandidateModePopup", code);
         Assert.DoesNotContain("_candidateModePopupClosedOnButtonPress", code);
@@ -3046,8 +3055,8 @@ public sealed class MainWindowLayoutContractTests
         var document = LoadDocument();
         var code = CodeText();
         var loadSettings = MethodBody(code, "private void LoadSettingsIntoControls", "private async Task<bool> RefreshSnapshotAsync");
-        var stableTab = MethodBody(code, "private void CustomStableSuppressionTab_OnClick", "private void ShowCustomConfigurationSection");
-        var editable = MethodBody(code, "private void SetStableSuppressionEditorEditable", "private void CopyStableSuppressionProfile_OnClick");
+        var stableTab = MethodBody(code, "private async void CustomStableSuppressionTab_OnClick", "private void ShowCustomConfigurationSection");
+        var editable = MethodBody(code, "private void SetStableSuppressionEditorEditable", "private async void CopyStableSuppressionProfile_OnClick");
 
         Assert.Contains("EnsureStableSuppressionEditorSelection();", loadSettings);
         Assert.Contains("EnsureStableSuppressionEditorSelection();", stableTab);
@@ -3169,13 +3178,19 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("if (_settings.DiagnosticDataCollectionEnabled) StartResponsivenessMonitoring()", code);
         var diagnosticToggle = MethodBody(
             code,
-            "private void DiagnosticDataCollectionCheckBox_OnChanged",
+            "private async void DiagnosticDataCollectionCheckBox_OnChanged",
             "private void ClearDiagnosticData_OnClick");
-        Assert.Contains("_activityThresholdShadowTracker.Reset()", diagnosticToggle);
+        // Turning collection off resets the shadow tracker, now as an engine effect applied only after the commit succeeds.
+        Assert.Contains("new SettingsEffect(SettingsEffectKind.DiagnosticCollectionChanged)", diagnosticToggle);
+        var diagnosticEffect = MethodBody(code, "case SettingsEffectKind.DiagnosticCollectionChanged:", "case SettingsEffectKind.RuntimeProgressPersistenceChanged:");
+        Assert.Contains("if (!_settings.DiagnosticDataCollectionEnabled)", diagnosticEffect);
+        Assert.Contains("_activityThresholdShadowTracker.Reset()", diagnosticEffect);
+        Assert.Contains("ResetPreviewTransitions();", diagnosticEffect);
+        Assert.Contains("Interlocked.Increment(ref _calibrationWriteGeneration);", diagnosticEffect);
         var diagnosticClear = MethodBody(
             code,
             "private void ClearDiagnosticData_OnClick",
-            "private void RuntimeProgressPersistenceCheckBox_OnChanged");
+            "private async void RuntimeProgressPersistenceCheckBox_OnChanged");
         Assert.Contains("_processIoCalibrationTracker.Reset()", diagnosticClear);
         Assert.Contains("_processCpuCalibrationTracker.Reset()", diagnosticClear);
         Assert.Contains("_activityThresholdShadowTracker.Reset()", diagnosticClear);
@@ -3264,12 +3279,14 @@ public sealed class MainWindowLayoutContractTests
     {
         var code = CodeText();
 
-        Assert.Contains("private void SetBenefitLearning(bool enabled)", code);
-        Assert.Contains("IntelligentCandidateSelectionCheckBox.IsChecked = enabled", code);
-        Assert.Contains("OverviewBenefitLearningCheckBox.IsChecked = enabled", code);
+        Assert.Contains("await SetBenefitLearningAsync(IntelligentCandidateSelectionCheckBox.IsChecked == true);", code);
+        Assert.Contains("await SetBenefitLearningAsync(OverviewBenefitLearningCheckBox.IsChecked == true);", code);
+        var setter = MethodBody(code, "private async Task SetBenefitLearningAsync(bool enabled)", "RequestProcessRefresh();");
+        Assert.Contains("IntelligentCandidateSelectionCheckBox.IsChecked = enabled", setter);
+        Assert.Contains("OverviewBenefitLearningCheckBox.IsChecked = enabled", setter);
         Assert.Contains(
-            "TryUpdateSettings(settings => settings.IntelligentCandidateSelection = enabled)",
-            code);
+            "await TryUpdateSettingsAsync(settings => settings.IntelligentCandidateSelection = enabled)",
+            setter);
     }
 
     [Fact]
@@ -3292,7 +3309,7 @@ public sealed class MainWindowLayoutContractTests
     public void UltimateDerivedCustomProfilesUseTheUltimateRiskPrompt()
     {
         var code = CodeText();
-        var profileHandler = MethodBody(code, "private void ProfileBox_OnSelectionChanged", "private bool ShowUltimateRiskDialog");
+        var profileHandler = MethodBody(code, "private async void ProfileBox_OnSelectionChanged", "private bool ShowUltimateRiskDialog");
 
         Assert.Contains("var selectedBaseProfile = choice.BuiltInProfile ?? _settings.CustomProfiles", profileHandler);
         Assert.Contains("?.BaseProfile;", profileHandler);
@@ -3304,10 +3321,10 @@ public sealed class MainWindowLayoutContractTests
     public void ProtectionChangesRecheckBusyAfterDialogsBeforePersisting()
     {
         var code = CodeText();
-        var addFile = MethodBody(code, "private void AddProtected_OnClick", "private async void AddRunningProtected_OnClick");
+        var addFile = MethodBody(code, "private async void AddProtected_OnClick", "private async void AddRunningProtected_OnClick");
         var addRunning = MethodBody(code, "private async void AddRunningProtected_OnClick", "private IReadOnlyList<RunningProtectionSelection>? ShowRunningProtectionDialog");
-        var removeGroup = MethodBody(code, "private void RemoveProtectedGroup_OnClick", "private bool ConfirmProtectionRemoval");
-        var remove = MethodBody(code, "private void RemoveProtectionRules", "private async void DeepRelease_OnClick");
+        var removeGroup = MethodBody(code, "private async void RemoveProtectedGroup_OnClick", "private bool ConfirmProtectionRemoval");
+        var remove = MethodBody(code, "private async Task RemoveProtectionRulesAsync", "private async void DeepRelease_OnClick");
 
         Assert.True(addFile.LastIndexOf("if (_state.IsBusy) return;", StringComparison.Ordinal) >
                     addFile.IndexOf("dialog.ShowDialog(this)", StringComparison.Ordinal));
@@ -3323,7 +3340,7 @@ public sealed class MainWindowLayoutContractTests
     {
         var code = CodeText();
         var caller = MethodBody(code, "private async void AddRunningProtected_OnClick", "private IReadOnlyList<RunningProtectionSelection>? ShowRunningProtectionDialog");
-        var dialog = MethodBody(code, "private IReadOnlyList<RunningProtectionSelection>? ShowRunningProtectionDialog", "private void RemoveProtectedGroup_OnClick");
+        var dialog = MethodBody(code, "private IReadOnlyList<RunningProtectionSelection>? ShowRunningProtectionDialog", "private async void RemoveProtectedGroup_OnClick");
 
         Assert.Contains("if (selections is null) return;", caller);
         Assert.DoesNotContain("if (selections.Count == 0) return;", caller);
@@ -3356,7 +3373,7 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var handler = MethodBody(
             code,
-            "private void ProtectSelectedApplication_OnClick",
+            "private async void ProtectSelectedApplication_OnClick",
             "private async void OptimizeSelectedApplication_OnClick");
 
         Assert.Contains("Header=\"{DynamicResource AddApplicationToProtection}\"", layout);
@@ -3373,7 +3390,7 @@ public sealed class MainWindowLayoutContractTests
     {
         var code = CodeText();
 
-        var profileHandler = MethodBody(code, "private void ProfileBox_OnSelectionChanged", "private bool ShowUltimateRiskDialog");
+        var profileHandler = MethodBody(code, "private async void ProfileBox_OnSelectionChanged", "private bool ShowUltimateRiskDialog");
         var profileCommit = profileHandler.IndexOf("TryUpdateSettings", StringComparison.Ordinal);
         var previewUpdate = profileHandler.IndexOf("RequestProcessRefresh();", StringComparison.Ordinal);
         var profileHistory = profileHandler.IndexOf("AddHistory", StringComparison.Ordinal);
@@ -3381,14 +3398,14 @@ public sealed class MainWindowLayoutContractTests
         Assert.True(previewUpdate > profileCommit);
         Assert.True(profileHistory > profileCommit);
 
-        var ignoreHandler = MethodBody(code, "private void IgnoreMemoryPressureThresholdCheckBox_OnChanged", "private void ScheduledOptimizationCheckBox_OnChanged");
+        var ignoreHandler = MethodBody(code, "private async void IgnoreMemoryPressureThresholdCheckBox_OnChanged", "private async void ScheduledOptimizationCheckBox_OnChanged");
         var ignoreCommit = ignoreHandler.IndexOf("TryUpdateSettings", StringComparison.Ordinal);
         var scheduledUpdate = ignoreHandler.IndexOf("UpdateScheduledOptimizationAvailability", StringComparison.Ordinal);
         Assert.True(ignoreCommit >= 0);
         Assert.True(scheduledUpdate > ignoreCommit);
         Assert.Contains("ScheduledOptimizationCheckBox.IsEnabled = !unavailable", code);
 
-        var customHandler = MethodBody(code, "private void SaveCustomProfile_OnClick", "private static bool TryReadNumber");
+        var customHandler = MethodBody(code, "private async void SaveCustomProfile_OnClick", "private static bool TryReadNumber");
         var customCommit = customHandler.IndexOf("TryUpdateSettings", StringComparison.Ordinal);
         var customSuccess = customHandler.IndexOf("CustomProfileSaved", StringComparison.Ordinal);
         Assert.True(customCommit >= 0);
@@ -3401,14 +3418,15 @@ public sealed class MainWindowLayoutContractTests
     public void IndirectActiveProfileChangesResetTheScheduledOptimizationAnchor()
     {
         var code = CodeText();
-        var delete = MethodBody(code, "private void DeleteProfile_OnClick", "private void ShowBuiltInProfilesCheckBox_OnChanged");
-        var visibility = MethodBody(code, "private void ShowBuiltInProfilesCheckBox_OnChanged", "private void AdvancedProfileModeCheckBox_OnChanged");
-        var save = MethodBody(code, "private void SaveCustomProfile_OnClick", "private static bool TryReadNumber");
+        var delete = MethodBody(code, "private async void DeleteProfile_OnClick", "private async void ShowBuiltInProfilesCheckBox_OnChanged");
+        var visibility = MethodBody(code, "private async void ShowBuiltInProfilesCheckBox_OnChanged", "private void AdvancedProfileModeCheckBox_OnChanged");
+        var save = MethodBody(code, "private async void SaveCustomProfile_OnClick", "private static bool TryReadNumber");
 
-        Assert.Contains("resetAnchor: removedActiveProfile", delete);
-        Assert.Contains("previousActiveCustomProfileId", visibility);
-        Assert.Contains("UpdateScheduledOptimizationAvailability(resetAnchor: !string.Equals(", visibility);
-        Assert.Contains("resetAnchor: updatedActiveProfile", save);
+        // The anchor reset is requested only under the original conditions and runs in the engine after commit.
+        Assert.Contains("removedActiveProfile ? new SettingsEffect[] { new SettingsEffect(SettingsEffectKind.ResetScheduledOptimizationAnchor) }", delete);
+        Assert.Contains("!requested && _settings.ActiveCustomProfile is null ? new SettingsEffect[] { new SettingsEffect(SettingsEffectKind.ResetScheduledOptimizationAnchor) }", visibility);
+        Assert.Contains("updatedActiveProfile ? new SettingsEffect[] { new SettingsEffect(SettingsEffectKind.ResetScheduledOptimizationAnchor) }", save);
+        Assert.Contains("case SettingsEffectKind.ResetScheduledOptimizationAnchor: _scheduledOptimizationAnchor = DateTimeOffset.UtcNow; break;", code);
     }
 
     [Fact]
@@ -3417,12 +3435,12 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var deleteProfile = MethodBody(
             code,
-            "private void DeleteProfile_OnClick",
-            "private void ShowBuiltInProfilesCheckBox_OnChanged");
+            "private async void DeleteProfile_OnClick",
+            "private async void ShowBuiltInProfilesCheckBox_OnChanged");
         var deleteStable = MethodBody(
             code,
-            "private void DeleteStableSuppressionProfile_OnClick",
-            "private void ShowBuiltInStableSuppressionProfilesCheckBox_OnChanged");
+            "private async void DeleteStableSuppressionProfile_OnClick",
+            "private async void ShowBuiltInStableSuppressionProfilesCheckBox_OnChanged");
 
         Assert.Contains("previousProfileId", deleteProfile);
         Assert.Contains("OptimizationProfile.Ultimate", deleteProfile);
@@ -3436,20 +3454,28 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var constructor = MethodBody(code, "public MainWindow()", "private async void MainWindow_OnLoaded");
         var loadedHandler = MethodBody(code, "private async void MainWindow_OnLoaded", "private void LoadSettingsIntoControls");
-        var startupHandler = MethodBody(code, "private void StartupCheckBox_OnChanged", "private void CloseBehaviorBox_OnSelectionChanged");
+        var startupHandler = MethodBody(code, "private async void StartupCheckBox_OnChanged", "private async void CloseBehaviorBox_OnSelectionChanged");
 
         Assert.Contains("_settingsLoadedSafely = settingsLoad.ErrorMessage is null;", constructor);
-        var guard = loadedHandler.IndexOf("if (_settingsLoadedSafely)", StringComparison.Ordinal);
-        var synchronization = loadedHandler.IndexOf("StartupRegistration.", StringComparison.Ordinal);
+        var guard = loadedHandler.IndexOf("if (_settingsLoadedSafely && _engineClient is not null)", StringComparison.Ordinal);
+        var synchronization = loadedHandler.IndexOf("SynchronizeStartupRegistrationAsync()", StringComparison.Ordinal);
         Assert.True(guard >= 0);
         Assert.True(synchronization > guard);
-        Assert.DoesNotContain("StartupRegistration.", loadedHandler[..guard]);
+        Assert.DoesNotContain("StartupRegistration.", loadedHandler);
         Assert.DoesNotContain("settings.StartWithWindows = false", loadedHandler);
+        // The engine re-checks the load guard before touching the registration.
+        var engineSync = MethodBody(code, "internal SettingsCommandResult SynchronizeStartupRegistration()", "private static bool ValidSettingsEffect");
+        var engineGuard = engineSync.IndexOf("if (SettingsLoad.ErrorMessage is not null) return SettingsSuccess();", StringComparison.Ordinal);
+        Assert.True(engineGuard >= 0 && engineGuard < engineSync.IndexOf("StartupRegistration.", StringComparison.Ordinal));
+        Assert.Contains("StartupRegistration.RepairEnabledPath()", engineSync);
         Assert.Contains("StartupCheckBox.IsEnabled = _settingsLoadedSafely;", code);
-        Assert.Contains("StartupPreferenceTransaction.TryCommit", startupHandler);
-        Assert.Contains("StartupRegistration.SetEnabled", startupHandler);
-        Assert.Contains("StartupRegistration.IsEnabled", startupHandler);
-        Assert.Contains("StartupCheckBox.IsThreeState = result.CompensationError is not null", startupHandler);
+        Assert.Contains("await _engineClient.SetStartWithWindowsAsync(requested)", startupHandler);
+        var engineStartup = MethodBody(code, "internal SettingsCommandResult SetStartWithWindows(bool requested)", "internal SettingsCommandResult ReplaceSettings(");
+        Assert.Contains("StartupPreferenceTransaction.TryCommit", engineStartup);
+        Assert.Contains("ApplyStartupPreference, ReadStartupPreference", engineStartup);
+        Assert.Contains("internal Action<bool> ApplyStartupPreference { get; set; } = StartupRegistration.SetEnabled;", code);
+        Assert.Contains("internal Func<bool> ReadStartupPreference { get; set; } = StartupRegistration.IsEnabled;", code);
+        Assert.Contains("StartupCheckBox.IsThreeState = result?.CompensationError is not null", startupHandler);
     }
 
     [Fact]

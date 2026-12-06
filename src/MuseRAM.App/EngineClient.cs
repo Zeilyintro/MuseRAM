@@ -5,13 +5,14 @@ using MuseRAM.Engine.Protocol;
 namespace MuseRAM.App;
 
 // All state belongs to the supplied client context. Timeout continuations return to that context.
-public sealed class EngineClient : IDisposable
+public sealed partial class EngineClient : IDisposable
 {
     private readonly LoopbackEngineChannel _channel;
     private readonly SynchronizationContext _context;
     private readonly Dictionary<long, TaskCompletionSource<EngineResponse>> _pending = new();
     private long _nextRequestId;
     private bool _closed;
+    private readonly SettingsView _settingsView = new();
     public EngineCoreSnapshot? LatestSnapshot { get; private set; }
     public EngineProcessSnapshot? LatestProcessSnapshot { get; private set; }
     public event Action<EngineProcessSnapshot>? ProcessSnapshotReceived;
@@ -65,9 +66,16 @@ public sealed class EngineClient : IDisposable
     public Task<EngineResponse> RefreshPreviewAsync() =>
         SendAsync(new(EngineRequestKind.RefreshPreview), TimeSpan.FromSeconds(5));
 
+    internal void AcceptInitialSnapshot(EngineCoreSnapshot snapshot)
+    {
+        _settingsView.Accept(snapshot.SettingsRevision, snapshot.Settings);
+        LatestSnapshot = snapshot;
+    }
+
     private void AcceptSnapshot(EngineCoreSnapshot snapshot)
     {
         if (LatestSnapshot is not null && snapshot.Revision <= LatestSnapshot.Revision) return;
+        _settingsView.Accept(snapshot.SettingsRevision, snapshot.Settings);
         LatestSnapshot = snapshot;
         SnapshotReceived?.Invoke(snapshot);
     }

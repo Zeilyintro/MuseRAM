@@ -172,21 +172,21 @@ public partial class MainWindow
     private static string ReboundId(string familyKey) => $"Rebound|{familyKey}";
 
     /// <summary>Remembers what the page has shown, so only later findings light the sidebar dot.</summary>
-    private void MarkHealthRowsSeen(IReadOnlyList<HealthAnomalyRow> rows)
+    private async Task MarkHealthRowsSeenAsync(IReadOnlyList<HealthAnomalyRow> rows)
     {
         var current = rows.Where(row => !row.IsRisk).Select(row => row.SeenId).ToArray();
         if (current.All(id => _settings.HealthSeenIds.Contains(id, StringComparer.OrdinalIgnoreCase))) return;
-        TryUpdateSettings(settings => settings.HealthSeenIds = settings.HealthSeenIds
+        await TryUpdateSettingsAsync(settings => settings.HealthSeenIds = settings.HealthSeenIds
             .Concat(current)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .TakeLast(512)
             .ToList());
     }
 
-    private void HealthAcknowledge_OnClick(object sender, RoutedEventArgs e)
+    private async void HealthAcknowledge_OnClick(object sender, RoutedEventArgs e)
     {
         if (sender is not FrameworkElement { Tag: string id } || string.IsNullOrWhiteSpace(id)) return;
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 if (!settings.HealthAcknowledgedIds.Contains(id, StringComparer.OrdinalIgnoreCase))
                     settings.HealthAcknowledgedIds.Add(id);
@@ -194,9 +194,9 @@ public partial class MainWindow
         RefreshHealthReport();
     }
 
-    private void HealthRestoreAcknowledged_OnClick(object sender, RoutedEventArgs e)
+    private async void HealthRestoreAcknowledged_OnClick(object sender, RoutedEventArgs e)
     {
-        if (!TryUpdateSettings(settings => settings.HealthAcknowledgedIds.Clear())) return;
+        if (!await TryUpdateSettingsAsync(settings => settings.HealthAcknowledgedIds.Clear())) return;
         RefreshHealthReport();
     }
 
@@ -256,7 +256,7 @@ public partial class MainWindow
             _diagnosticLog.Info($"Health report render {renderStarted.ElapsedMilliseconds} ms.");
         // The dot counts the past week; the page lists the selected range.
         var weeklyRows = CreateObservationRows(weekly, weekly);
-        MarkHealthRowsSeen(weeklyRows);
+        await MarkHealthRowsSeenAsync(weeklyRows);
         ApplyHealthBadge(HealthBadgeCount(weeklyRows));
     }
 

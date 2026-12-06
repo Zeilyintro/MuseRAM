@@ -159,12 +159,12 @@ public partial class MainWindow
             Foreground = (MediaBrush)FindResource("TextBrush"),
             Content = root
         };
-        freeze.Click += (_, _) =>
+        freeze.Click += async (_, _) =>
         {
             confirmed = true;
             if (suppress.IsChecked == true)
-                _ = TryUpdateSettings(settings => settings.ManualFreezePromptSuppressed = true);
-            dialog.DialogResult = true;
+                _ = await TryUpdateSettingsAsync(settings => settings.ManualFreezePromptSuppressed = true);
+            if (dialog.IsVisible) dialog.DialogResult = true;
         };
         ApplyDialogTheme(dialog);
         _ = dialog.ShowDialog();

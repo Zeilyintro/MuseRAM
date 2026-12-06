@@ -1,3 +1,4 @@
+using MuseRAM.Engine.Protocol;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -33,15 +34,15 @@ public partial class MainWindow
         ExportConfiguration();
     }
 
-    private void AccountMenuImport_OnClick(object sender, RoutedEventArgs e)
+    private async void AccountMenuImport_OnClick(object sender, RoutedEventArgs e)
     {
         CloseAccountMenu(animate: false);
-        ImportConfiguration();
+        await ImportConfigurationAsync();
     }
 
     private void ConfigExport_OnClick(object sender, RoutedEventArgs e) => ExportConfiguration();
-    private void ConfigImport_OnClick(object sender, RoutedEventArgs e) => ImportConfiguration();
-    private void ConfigRestore_OnClick(object sender, RoutedEventArgs e) => RestoreConfigurationBeforeImport();
+    private async void ConfigImport_OnClick(object sender, RoutedEventArgs e) => await ImportConfigurationAsync();
+    private async void ConfigRestore_OnClick(object sender, RoutedEventArgs e) => await RestoreConfigurationBeforeImportAsync();
 
     private void ExportConfiguration()
     {
@@ -78,7 +79,7 @@ public partial class MainWindow
         }
     }
 
-    private void ImportConfiguration()
+    private async Task ImportConfigurationAsync()
     {
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
@@ -153,13 +154,13 @@ public partial class MainWindow
 
             // CommitImport writes the recovery pointer first. If persistence fails, that backup
             // represents the configuration still in use; there is no compensating save.
-            if (!ReplaceSettings(applied, backupPath)) return;
+            if (!await ReplaceSettingsAsync(applied, backupPath)) return;
             var stateSaved = SaveConfigSyncState(local.State.Acknowledge(_settings, plan, now, folders));
             var count = plan.Changes.Select(change => change.Key).Distinct(StringComparer.Ordinal).Count();
             ShowToast(TF("ConfigImportedFormat", count),
                 stateSaved ? ImportIssueSummary(plan) : T("ConfigStateSaveFailed"),
                 stateSaved ? ToastKind.Success : ToastKind.Warning,
-                [new ToastAction(T("ConfigUndo"), () => RestoreConfigurationBeforeImport(backupPath))]);
+                [new ToastAction(T("ConfigUndo"), () => _ = RestoreConfigurationBeforeImportAsync(backupPath))]);
         }
         catch (Exception exception)
         {
@@ -168,7 +169,7 @@ public partial class MainWindow
         }
     }
 
-    private void RestoreConfigurationBeforeImport(string? backupPath = null)
+    private async Task RestoreConfigurationBeforeImportAsync(string? backupPath = null)
     {
         try
         {
@@ -193,7 +194,7 @@ public partial class MainWindow
                 return;
             }
             if (!ConfirmRestore(latest.CreatedAtUtc.ToLocalTime())) return;
-            if (!ReplaceSettings(restored)) return;
+            if (!await ReplaceSettingsAsync(restored)) return;
             TryClearConfigRestorePoint();
             var stateSaved = SaveConfigSyncState(SyncItems.Capture(_settings, SyncStateStore.Load(ConfigSyncDirectory), DateTimeOffset.UtcNow, CurrentKnownFolders()).State);
             ShowToast(T("ConfigRestored"), stateSaved ? null : T("ConfigStateSaveFailed"), stateSaved ? ToastKind.Success : ToastKind.Warning);
@@ -216,26 +217,16 @@ public partial class MainWindow
     }
 
     /// <summary>Commit first; runtime/UI failures are logged independently of persistence.</summary>
-    private bool ReplaceSettings(LocalSettings replacement, string? importBackupPath = null)
+    private async Task<bool> ReplaceSettingsAsync(LocalSettings replacement, string? importBackupPath = null)
     {
-        var previous = _settings;
-        var result = importBackupPath is null
-            ? ConfigSettingsTransfer.Commit(_settings, replacement, _settingsStore.Save)
-            : ConfigSettingsTransfer.CommitImport(_settings, replacement, ConfigSyncDirectory, importBackupPath, _settingsStore.Save);
-        if (!result.Succeeded)
+        var response = _engineClient is null ? null : await _engineClient.ReplaceSettingsAsync(replacement, importBackupPath);
+        var result = response?.SettingsResult;
+        if (result is not { Code: SettingsResultCode.Success, Settings: { } settings })
         {
-            _diagnosticLog.Error("Unable to save imported settings.", result.Error!);
-            ShowToast(T("ConfigImportFailed"), result.Error!.Message, ToastKind.Error);
+            ShowToast(T("ConfigImportFailed"), result?.Error ?? response?.Status.ToString() ?? "ChannelClosed", ToastKind.Error);
             return false;
         }
-        _settings = result.Settings;
-        _settingsWriteAvailable = true;
-
-        try { ApplyConfigRuntimeChanges(previous, _settings); }
-        catch (Exception exception)
-        {
-            _diagnosticLog.Error("Settings were committed, but runtime changes could not be fully applied.", exception);
-        }
+        AcceptSettings(result.Revision, settings);
         try
         {
             var language = UiLanguageCatalog.FromCode(_settings.LanguageCode);
@@ -266,29 +257,6 @@ public partial class MainWindow
         if (SyncStateStore.Save(ConfigSyncDirectory, state)) return true;
         _diagnosticLog.Warning("Settings were saved, but sync-state.json could not be saved. The next transfer will retry.");
         return false;
-    }
-
-    private void ApplyConfigRuntimeChanges(LocalSettings previous, LocalSettings current)
-    {
-        var changes = ConfigRuntimeChanges.Compute(previous, current);
-        var now = DateTimeOffset.UtcNow;
-        if (changes.ResetScheduledOptimizationAnchor)
-            _scheduledOptimizationAnchor = now;
-        if (changes.ResetGlobalReclaimIntervalAnchor)
-            _globalReclaimIntervalAnchor = now;
-        if (changes.RecomputeGlobalReclaimStartupDelay)
-        {
-            _globalReclaimStartupDelayEligibilityInitialized = true;
-            _globalReclaimStartupDelayCompleted = !current.GlobalReclaimStartupDelayEnabled ||
-                WasStartupDelayAlreadyMissed(current.GlobalReclaimStartupDelayMinutes);
-        }
-        if (changes.ResetLongIdleOptimization)
-        {
-            _lastSuccessfulOptimizationAt = now;
-            _lastLongIdleEvaluationAt = null;
-        }
-        if (changes.LiftBackgroundMemoryCaps)
-            Report(_memoryCaps.LiftAll(MemoryCapLiftReason.Disabled));
     }
 
     // The settings store owns the JSON format; go through it rather than serializing here.

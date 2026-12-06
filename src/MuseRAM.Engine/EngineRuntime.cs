@@ -34,6 +34,7 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
         _yieldForRender = yieldForRender ?? (() => default);
         engine.YieldForRender = _yieldForRender;
         engine.ApplicationRuleStartedAt = ApplicationRuleMuseRamStartedAt;
+        engine.InitializeGlobalReclaimStartupDelayEligibility(_museRamStartedAt);
         _currentBuildId = currentBuildId ?? typeof(EngineRuntime).Assembly.ManifestModule.ModuleVersionId.ToString("N");
     }
 
@@ -172,7 +173,7 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
     void IEngineObservationHooks.AfterBenefitLearningObserved() => _observationHooks.AfterBenefitLearningObserved();
     void IEngineObservationHooks.AfterLongTermRetryPermissionsUpdated(MemorySnapshot memory) =>
         _observationHooks.AfterLongTermRetryPermissionsUpdated(memory);
-    bool IEngineObservationHooks.TryUpdateSettings(Action<LocalSettings> mutate) => _observationHooks.TryUpdateSettings(mutate);
+    bool IEngineObservationHooks.TryUpdateSettings(Action<LocalSettings> mutate) => _engine.TryUpdateSettings(mutate).Succeeded;
     IEngineObservationHooks IEngineScheduleHooks.ObservationHooks => this;
     IEngineRunHooks IEngineScheduleHooks.CreateRunHooks() => new RuntimeRunHooks(this);
 }

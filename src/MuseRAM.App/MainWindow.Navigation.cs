@@ -83,12 +83,12 @@ public partial class MainWindow
         Sidebar.SizeChanged += (_, _) => UpdateNavSelectionIndicator(animate: false);
         Loaded += (_, _) => RefreshNavigationOverlay();
         Deactivated += (_, _) => HideNavBubble();
-        PreviewKeyDown += (_, e) =>
+        PreviewKeyDown += async (_, e) =>
         {
             if (e.Key != Key.B || Keyboard.Modifiers != ModifierKeys.Control || !FullShell.IsVisible) return;
             if (Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase) return;
             e.Handled = true;
-            ToggleSidebar();
+            await ToggleSidebarAsync();
         };
 
         // The strategy row only mirrors these controls, so it listens to them instead of to
@@ -132,13 +132,19 @@ public partial class MainWindow
         _ = Dispatcher.BeginInvoke(() => UpdateNavSelectionIndicator(animate: false), DispatcherPriority.Loaded);
     }
 
-    private void SidebarToggle_OnClick(object sender, RoutedEventArgs e) => ToggleSidebar();
+    private async void SidebarToggle_OnClick(object sender, RoutedEventArgs e) => await ToggleSidebarAsync();
 
-    private void ToggleSidebar()
+    private bool? _pendingSidebarCollapsed;
+    private int _sidebarToggleVersion;
+
+    private async Task ToggleSidebarAsync()
     {
-        var collapse = !_sidebarCollapsed;
+        var collapse = !(_pendingSidebarCollapsed ?? _sidebarCollapsed);
+        _pendingSidebarCollapsed = collapse;
+        var version = ++_sidebarToggleVersion;
         // Saving can fail (read-only folder); the sidebar still follows the click.
-        _ = TryUpdateSettings(settings => settings.SidebarCollapsed = collapse);
+        _ = await TryUpdateSettingsAsync(settings => settings.SidebarCollapsed = collapse);
+        if (version == _sidebarToggleVersion) _pendingSidebarCollapsed = null;
         SetSidebarCollapsed(collapse, animate: true);
     }
 
@@ -192,11 +198,11 @@ public partial class MainWindow
         Sidebar.Width = Math.Clamp(Sidebar.ActualWidth + e.HorizontalChange, SidebarMinWidth, SidebarMaxWidth);
     }
 
-    private void SidebarResizeGrip_OnDragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    private async void SidebarResizeGrip_OnDragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
     {
         if (_sidebarCollapsed) return;
         var width = Math.Round(Sidebar.Width);
-        _ = TryUpdateSettings(settings => settings.SidebarWidth = width);
+        _ = await TryUpdateSettingsAsync(settings => settings.SidebarWidth = width);
     }
 
     private void RequestNavBubble(FrameworkElement target, bool immediate)

@@ -73,7 +73,6 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
 
     private async Task InitializeAsync()
     {
-        _engine.SettingsWriteAvailable = _engine.SettingsLoad.ErrorMessage is null;
         _runtime.LoadProgressAndReboundHistory();
         if (_engine.SettingsLoad.Migrated) Log.Info("Migrated settings.json to schema version 1.");
         if (_engine.BenefitLearningLoad.Migrated)

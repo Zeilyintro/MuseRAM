@@ -17,6 +17,8 @@ public sealed partial class EngineHost
         else
         {
             _settingsWriteAvailable = false;
+            _diagnosticLog.Error("Unable to save settings.", result.Error!);
+            NotifyCoreSnapshot(Protocol.EngineSnapshotReason.StateChanged);
         }
         return result;
     }

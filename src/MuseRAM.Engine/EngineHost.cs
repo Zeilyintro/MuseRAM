@@ -93,6 +93,12 @@ public sealed partial class EngineHost
         _captureProcesses = captureProcesses;
     }
 
+    internal EngineHost(string currentAppVersion, string dataDirectory, IWorkingSetLimiter limiter)
+        : this(currentAppVersion, dataDirectory, () => Array.Empty<ProcessSnapshot>())
+    {
+        _memoryCaps = new BackgroundMemoryCapController(limiter);
+    }
+
     public EngineHost(string currentAppVersion, string? dataDirectory = null)
     {
         _currentAppVersion = currentAppVersion;
@@ -113,6 +119,7 @@ public sealed partial class EngineHost
         _dismissedSuggestionIds = BenefitLearningLoad.DismissedSuggestionIds
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         _settings = SettingsLoad.Settings;
+        _settingsWriteAvailable = SettingsLoad.ErrorMessage is null;
         _diagnosticLog = new DiagnosticLog(
             path: dataDirectory is null ? null : System.IO.Path.Combine(dataDirectory, "diagnostic.log"),
             isEnabled: () => _settings.DiagnosticDataCollectionEnabled);

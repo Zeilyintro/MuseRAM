@@ -41,10 +41,10 @@ public partial class MainWindow
         Height = size.Height;
 
         _windowSizeSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
-        _windowSizeSaveTimer.Tick += (_, _) =>
+        _windowSizeSaveTimer.Tick += async (_, _) =>
         {
             _windowSizeSaveTimer.Stop();
-            SaveWindowSize();
+            await SaveWindowSizeAsync();
         };
         SizeChanged += (_, _) =>
         {
@@ -55,23 +55,23 @@ public partial class MainWindow
         };
     }
 
-    private void SaveWindowSize()
+    private async Task SaveWindowSizeAsync()
     {
         if (WindowState != WindowState.Normal) return;
         var width = Math.Round(ActualWidth);
         var height = Math.Round(ActualHeight);
-        if (_settings.WindowWidth == width && _settings.WindowHeight == height) return;
-        TryUpdateSettings(settings =>
+        if (_settings.WindowWidth == width && _settings.WindowHeight == height && _engineClient?.HasPendingSettingsCommands != true) return;
+        await TryUpdateSettingsAsync(settings =>
         {
             settings.WindowWidth = width;
             settings.WindowHeight = height;
         });
     }
 
-    private void ResetWindowSize_OnClick(object sender, RoutedEventArgs e)
+    private async void ResetWindowSize_OnClick(object sender, RoutedEventArgs e)
     {
         _windowSizeSaveTimer?.Stop();
-        if (!TryUpdateSettings(settings =>
+        if (!await TryUpdateSettingsAsync(settings =>
             {
                 settings.WindowWidth = null;
                 settings.WindowHeight = null;
@@ -84,7 +84,7 @@ public partial class MainWindow
         Left = area.Left + (area.Width - size.Width) / 2;
         Top = area.Top + (area.Height - size.Height) / 2;
         // The resize above must not be saved back as a user choice.
-        Dispatcher.BeginInvoke(() => _windowSizeSaveTimer?.Stop(), DispatcherPriority.ContextIdle);
+        _ = Dispatcher.BeginInvoke(() => _windowSizeSaveTimer?.Stop(), DispatcherPriority.ContextIdle);
         ShowToast(T("WindowSizeReset"), kind: ToastKind.Success);
     }
 }

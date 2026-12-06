@@ -214,21 +214,26 @@ public sealed class ConfigSyncTransferTests
     public void ConfigTransferWiresPreviewCommittedStateBoundUndoAndRuntimeChanges()
     {
         var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "MainWindow.ConfigTransfer.cs"));
+        // Commit and runtime application moved into the engine's ReplaceSettings command.
+        var engine = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "EngineHost.SettingsCommands.cs"));
         var preview = source.IndexOf("var applied = SyncMerge.Apply(_settings, plan, folders)", StringComparison.Ordinal);
         var confirmation = source.IndexOf("if (!ConfirmImport(", StringComparison.Ordinal);
         Assert.True(preview >= 0 && preview < confirmation);
         Assert.Contains("Acknowledge(_settings, plan, now, folders)", source);
-        Assert.Contains("() => RestoreConfigurationBeforeImport(backupPath)", source);
-        Assert.Contains("ApplyConfigRuntimeChanges(previous, _settings)", source);
-        Assert.Contains("ConfigRuntimeChanges.Compute(previous, current)", source);
-        Assert.Contains("if (changes.ResetGlobalReclaimIntervalAnchor)", source);
-        Assert.Contains("if (changes.RecomputeGlobalReclaimStartupDelay)", source);
-        Assert.Contains("_scheduledOptimizationAnchor = now", source);
-        Assert.Contains("_globalReclaimIntervalAnchor = now", source);
-        Assert.Contains("WasStartupDelayAlreadyMissed(current.GlobalReclaimStartupDelayMinutes)", source);
-        Assert.Contains("_lastSuccessfulOptimizationAt = now", source);
-        Assert.Contains("_lastLongIdleEvaluationAt = null", source);
-        Assert.Contains("_memoryCaps.LiftAll(MemoryCapLiftReason.Disabled)", source);
+        Assert.Contains("() => _ = RestoreConfigurationBeforeImportAsync(backupPath)", source);
+        Assert.Contains("await _engineClient.ReplaceSettingsAsync(replacement, importBackupPath)", source);
+        var replace = engine[engine.IndexOf("internal SettingsCommandResult ReplaceSettings(", StringComparison.Ordinal)..engine.IndexOf("internal LongIdleStatusResult GetLongIdleStatus()", StringComparison.Ordinal)];
+        Assert.Contains("ConfigRuntimeChanges.Compute(previous, _settings)", replace);
+        Assert.Contains("if (changes.ResetGlobalReclaimIntervalAnchor)", replace);
+        Assert.Contains("if (changes.RecomputeGlobalReclaimStartupDelay)", replace);
+        Assert.Contains("_scheduledOptimizationAnchor = now", replace);
+        Assert.Contains("_globalReclaimIntervalAnchor = now", replace);
+        Assert.Contains("WasStartupDelayAlreadyMissed(_settings.GlobalReclaimStartupDelayMinutes, runtime.MuseRamStartedAt)", replace);
+        Assert.Contains("_lastSuccessfulOptimizationAt = now", replace);
+        Assert.Contains("_lastLongIdleEvaluationAt = null", replace);
+        Assert.Contains("_memoryCaps.LiftAll(MemoryCapLiftReason.Disabled)", replace);
+        // Runtime changes are applied only after the commit succeeded.
+        Assert.True(replace.IndexOf("if (!result.Succeeded)", StringComparison.Ordinal) < replace.IndexOf("ConfigRuntimeChanges.Compute", StringComparison.Ordinal));
         Assert.Contains("UpdateProcessRows();", source);
         // Preview is computed by the engine now; the window requests a fresh process snapshot instead of planning locally.
         Assert.Contains("RequestProcessRefresh();", source);
@@ -236,14 +241,20 @@ public sealed class ConfigSyncTransferTests
         Assert.Contains("_diagnosticLog.Warning(", source);
         Assert.DoesNotContain("plan.Changes.Count - plan.SkippedItems.Count", source);
         Assert.DoesNotContain("ReplaceSettings(previous)", source);
-        Assert.Contains("ConfigSettingsTransfer.CommitImport(_settings, replacement, ConfigSyncDirectory, importBackupPath, _settingsStore.Save)", source);
-        Assert.Contains("Settings were committed, but runtime changes could not be fully applied.", source);
+        Assert.DoesNotContain("ReplaceSettings(previous)", engine);
+        Assert.Contains("ConfigSettingsTransfer.CommitImport(_settings, command.Settings, directory, command.ImportBackupPath, PersistSettings)", replace);
+        Assert.Contains("_diagnosticLog.Error(\"Unable to save imported settings.\", result.Error!);", replace);
+        Assert.Contains("Settings were committed, but runtime changes could not be fully applied.", replace);
         Assert.Contains("Settings were committed, but the interface could not be fully refreshed.", source);
-        var restoreStart = source.IndexOf("private void RestoreConfigurationBeforeImport(", StringComparison.Ordinal);
-        var restoreEnd = source.IndexOf("private bool ReplaceSettings(", restoreStart, StringComparison.Ordinal);
+        var restoreStart = source.IndexOf("private async Task RestoreConfigurationBeforeImportAsync(", StringComparison.Ordinal);
+        var restoreEnd = source.IndexOf("private async Task<bool> ReplaceSettingsAsync(", restoreStart, StringComparison.Ordinal);
+        Assert.True(restoreStart >= 0 && restoreEnd > restoreStart);
         var restore = source[restoreStart..restoreEnd];
         Assert.True(restore.IndexOf("try", StringComparison.Ordinal) < restore.IndexOf("ConfigBackups.GetRestorePoint", StringComparison.Ordinal));
-        Assert.True(restore.IndexOf("ConfigSettingsTransfer.PrepareRestore", StringComparison.Ordinal) < restore.IndexOf("ReplaceSettings(restored)", StringComparison.Ordinal));
+        // A stale toast is rejected before anything is prepared; confirmation precedes the commit.
+        Assert.True(restore.IndexOf("!string.Equals(backupPath, recovery", StringComparison.Ordinal) < restore.IndexOf("ConfigSettingsTransfer.PrepareRestore", StringComparison.Ordinal));
+        Assert.True(restore.IndexOf("ConfigSettingsTransfer.PrepareRestore", StringComparison.Ordinal) < restore.IndexOf("ConfirmRestore(", StringComparison.Ordinal));
+        Assert.True(restore.IndexOf("ConfirmRestore(", StringComparison.Ordinal) < restore.IndexOf("await ReplaceSettingsAsync(restored)", StringComparison.Ordinal));
     }
 
     [Fact]

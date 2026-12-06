@@ -52,7 +52,30 @@ public sealed class EngineProtocolServer : IDisposable
                     Response = new(EngineResponseStatus.InvalidMessage) });
                 return;
             }
-            if (message.Request is { Command: EngineRequestKind.AcquireBusyLease or EngineRequestKind.ReleaseBusyLease or
+            if (message.Request?.Command == EngineRequestKind.GetLongIdleStatus)
+            {
+                _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
+                    Response = new(EngineResponseStatus.Success, LongIdleStatus: _engine.GetLongIdleStatus()) });
+            }
+            else if (message.Request?.Command == EngineRequestKind.SynchronizeStartupRegistration)
+            {
+                _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
+                    Response = new(EngineResponseStatus.Success, SettingsResult: _engine.SynchronizeStartupRegistration()) });
+            }
+            else if (message.Request is { Command: EngineRequestKind.UpdateSettings or EngineRequestKind.SetStartWithWindows or EngineRequestKind.ReplaceSettings } settingsRequest)
+            {
+                var result = settingsRequest.Command switch
+                {
+                    EngineRequestKind.UpdateSettings when settingsRequest.SettingsUpdate is { } update => _engine.UpdateSettings(update, _runtime),
+                    EngineRequestKind.SetStartWithWindows when settingsRequest.StartWithWindows is { } enabled => _engine.SetStartWithWindows(enabled),
+                    EngineRequestKind.ReplaceSettings when settingsRequest.SettingsReplacement is { } replacement => _engine.ReplaceSettings(replacement, _runtime),
+                    _ => new SettingsCommandResult(SettingsResultCode.InvalidRequest, _engine.SettingsRevision, Error: "Invalid settings command.")
+                };
+                var snapshot = BuildSnapshot(EngineSnapshotReason.StateChanged);
+                _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
+                    Revision = snapshot.Revision, Response = new(EngineResponseStatus.Success, Snapshot: snapshot, SettingsResult: result) });
+            }
+            else if (message.Request is { Command: EngineRequestKind.AcquireBusyLease or EngineRequestKind.ReleaseBusyLease or
                 EngineRequestKind.PrepareDeepRelease or EngineRequestKind.ExecuteDeepRelease or EngineRequestKind.CompleteDeepRelease or
                 EngineRequestKind.CheckFreeze or EngineRequestKind.Freeze or EngineRequestKind.Thaw or EngineRequestKind.ThawAll } interaction)
             {
@@ -161,7 +184,7 @@ public sealed class EngineProtocolServer : IDisposable
         }
     }
 
-    private EngineCoreSnapshot BuildSnapshot(EngineSnapshotReason reason)
+    internal EngineCoreSnapshot BuildSnapshot(EngineSnapshotReason reason)
     {
         SnapshotsBuilt++;
         var memory = _engine.ProtocolMemory;
@@ -190,6 +213,16 @@ public sealed class EngineProtocolServer : IDisposable
             CumulativeNetGainBytes = _engine.CumulativeNetGainBytes,
             Settings = EngineMessageCodec.CopySettings(_engine.Settings),
             SettingsRevision = _engine.SettingsRevision,
+            SettingsLoadError = _engine.SettingsLoad.ErrorMessage,
+            SettingsMigrated = _engine.SettingsLoad.Migrated,
+            SettingsWriteAvailable = _engine.SettingsWriteAvailable,
+            ScheduledOptimizationUnavailable = _engine.IsScheduledOptimizationUnavailable(),
+            CanRunUnattendedOptimization = _engine.CanRunUnattendedOptimization(),
+            ScheduledOptimizationAnchor = _engine.ScheduledOptimizationAnchor,
+            GlobalReclaimIntervalAnchor = _engine.GlobalReclaimIntervalAnchor,
+            GlobalReclaimStartupDelayCompleted = _engine.GlobalReclaimStartupDelayCompleted,
+            LastSuccessfulOptimizationAt = _engine.LastSuccessfulOptimizationAt,
+            LastLongIdleEvaluationAt = _engine.LastLongIdleEvaluationAt,
             MemoryCapCount = _engine.MemoryCaps.CappedProcesses.Count,
             FrozenCount = _engine.Freezes.FrozenApplications.Count
         };
