@@ -90,8 +90,11 @@ internal sealed class EngineAllocationCounter
         if (_started == 0 || (elapsedForTest ?? Stopwatch.GetElapsedTime(_started)).TotalSeconds < 60) return false;
         var total = GC.GetTotalAllocatedBytes() - _allocated;
         var memory = GC.GetGCMemoryInfo();
+        var generations = memory.GenerationInfo;
+        var loh = generations.Length > 3 ? generations[3].SizeAfterBytes : 0;
+        var poh = generations.Length > 4 ? generations[4].SizeAfterBytes : 0;
         line = string.Create(CultureInfo.InvariantCulture,
-            $"Engine allocation: interval 60 s, observations {_observations}, allocated {total / 1024} KB, observe {_observe / 1024} KB, due work {_due / 1024} KB, other {Math.Max(0, total - _observe - _due) / 1024} KB, gen0/1/2 +{GC.CollectionCount(0) - _gen0}/+{GC.CollectionCount(1) - _gen1}/+{GC.CollectionCount(2) - _gen2}, heap {memory.HeapSizeBytes / 1024} KB, committed {memory.TotalCommittedBytes / 1024} KB.");
+            $"Engine allocation: interval 60 s, observations {_observations}, allocated {total / 1024} KB, observe {_observe / 1024} KB, due work {_due / 1024} KB, other {Math.Max(0, total - _observe - _due) / 1024} KB, gen0/1/2 +{GC.CollectionCount(0) - _gen0}/+{GC.CollectionCount(1) - _gen1}/+{GC.CollectionCount(2) - _gen2}, heap {memory.HeapSizeBytes / 1024} KB, committed {memory.TotalCommittedBytes / 1024} KB, loh {loh / 1024} KB, poh {poh / 1024} KB, jit methods {System.Runtime.JitInfo.GetCompiledMethodCount()}.");
         var ranking = new StringBuilder(line.TrimEnd('.'));
         ranking.Append(", top: ");
         var top = _phases.OrderByDescending(pair => pair.Value).ThenBy(pair => pair.Key, StringComparer.Ordinal).Take(5);

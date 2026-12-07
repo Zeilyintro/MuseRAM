@@ -14,7 +14,7 @@ public sealed class BenefitLearningStore
     private const int MaximumEntries = 250;
     private const int MaximumLearningSamples = 100;
     internal const int CurrentSchemaVersion = 6;
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions JsonOptions = StorageJsonContext.Indented.Options;
     private readonly string _path;
     private bool _writesBlocked;
 
@@ -32,7 +32,7 @@ public sealed class BenefitLearningStore
 
         try
         {
-            var node = JsonNode.Parse(File.ReadAllText(_path)) ??
+            var node = StreamingJson.ReadNode(_path) ??
                 throw new InvalidDataException("Benefit-learning data is empty.");
             var sourceVersion = node is JsonArray
                 ? 0
@@ -48,7 +48,7 @@ public sealed class BenefitLearningStore
                 JsonObject root when root["Records"] is JsonArray array => array,
                 _ => throw new InvalidDataException("Benefit-learning data must contain a records array.")
             };
-            var sourceRecords = recordsNode.Deserialize<List<ApplicationBenefitLearningRecord>>(JsonOptions) ??
+            var sourceRecords = StreamingJson.ReadArray<ApplicationBenefitLearningRecord>(recordsNode, JsonOptions) ??
                 new List<ApplicationBenefitLearningRecord>();
             var records = Normalize(sourceRecords);
             if (sourceVersion < 4)
@@ -62,7 +62,7 @@ public sealed class BenefitLearningStore
             }
             var familyStableRecords = node is JsonObject stableRoot &&
                                       stableRoot["FamilyStableRecords"] is JsonArray stableArray
-                ? stableArray.Deserialize<List<ApplicationStableLearningRecord>>(JsonOptions) ?? new()
+                ? StreamingJson.ReadArray<ApplicationStableLearningRecord>(stableArray, JsonOptions) ?? new()
                 : new List<ApplicationStableLearningRecord>();
             var dismissedSuggestionIds = node is JsonObject documentRoot &&
                                          documentRoot["DismissedSuggestionIds"] is JsonArray dismissedArray
@@ -107,7 +107,7 @@ public sealed class BenefitLearningStore
             DismissedSuggestionIds = NormalizeSuggestionIds(dismissedSuggestionIds),
             FamilyStableRecords = NormalizeFamilyStableRecords(familyStableRecords)
         };
-        File.WriteAllText(temporaryPath, JsonSerializer.Serialize(document, JsonOptions));
+        StreamingJson.Write(temporaryPath, document, JsonOptions);
         File.Move(temporaryPath, _path, true);
     }
 

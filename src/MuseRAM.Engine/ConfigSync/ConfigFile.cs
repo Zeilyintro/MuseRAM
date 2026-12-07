@@ -14,7 +14,7 @@ public static class ConfigFile
             (!item.Deleted || document.ExportedAtUtc - item.ModifiedUtc <= TimeSpan.FromDays(90)))
             .Select(item => item with { Category = SyncCatalog.Find(item.Key)!.Category!.Value, Value = item.Deleted ? null : item.Value })
             .OrderBy(item => item.Key, StringComparer.Ordinal).ToArray();
-        JsonSerializer.Serialize(stream, document with { Items = retained }, SyncJson.Options());
+        StreamingJson.Write(stream, document with { Items = retained }, SyncJson.Options());
     }
 
     public static ConfigFileReadResult Read(Stream stream)

@@ -9,6 +9,20 @@ public static class ConfigBackups
 {
     public static string Create(string directory, string settingsJson, DateTimeOffset now, string reason,
         Action<string, Exception>? cleanupWarning = null)
+        => Create(directory, path => AtomicSyncFile.Write(path, settingsJson, overwrite: false), now, reason, cleanupWarning);
+
+    internal static string Create(string directory, LocalSettings settings, DateTimeOffset now, string reason,
+        Action<string, Exception>? cleanupWarning = null) => Create(directory, path =>
+        {
+            var normalized = settings.DeepClone();
+            ApplicationProtectionSettings.Normalize(normalized);
+            ApplicationOptimizationRuleSettings.Normalize(normalized);
+            normalized.SettingsVersion = SettingsSchema.CurrentVersion;
+            AtomicSyncFile.Write(path, file => StreamingJson.Write(file, normalized, StorageJsonContext.Indented.Options), overwrite: false);
+        }, now, reason, cleanupWarning);
+
+    private static string Create(string directory, Action<string> write, DateTimeOffset now, string reason,
+        Action<string, Exception>? cleanupWarning)
     {
         var root = Path.Combine(Path.GetFullPath(directory), "backups");
         Directory.CreateDirectory(root);
@@ -17,7 +31,7 @@ public static class ConfigBackups
         var safeReason = new string(reason.Select(character => char.IsLetterOrDigit(character) || character == '-' ? character : '_').Take(60).ToArray());
         var stamp = now.UtcDateTime.ToString("yyyyMMdd'T'HHmmssfffffff'Z'", CultureInfo.InvariantCulture);
         var path = Path.Combine(root, $"museram-settings-{stamp}-{Guid.NewGuid():N}-{safeReason}.json");
-        AtomicSyncFile.Write(path, settingsJson, overwrite: false);
+        write(path);
         var remaining = existing.Count + 1;
         // Only exact managed backup paths from the pre-create snapshot are eligible. A locked
         // file is retried on the next Create, while other old files can still be retired now.
@@ -45,7 +59,7 @@ public static class ConfigBackups
         var root = Path.Combine(Path.GetFullPath(directory), "backups");
         var pointer = Path.Combine(root, "last-import.json");
         if (!File.Exists(pointer)) return null;
-        var name = System.Text.Json.JsonSerializer.Deserialize<string?>(File.ReadAllText(pointer));
+        var name = System.Text.Json.JsonSerializer.Deserialize(File.ReadAllText(pointer), StorageJsonContext.Default.String);
         if (name is null) return null;
         if (name != Path.GetFileName(name) || !name.StartsWith("museram-settings-", StringComparison.Ordinal) || !name.EndsWith(".json", StringComparison.Ordinal))
             throw new InvalidDataException("Invalid import restore point.");
@@ -58,7 +72,7 @@ public static class ConfigBackups
         var root = Path.Combine(Path.GetFullPath(directory), "backups");
         if (!string.Equals(Path.GetDirectoryName(fullPath), root, StringComparison.OrdinalIgnoreCase) || !File.Exists(fullPath))
             throw new IOException("The import backup is unavailable.");
-        AtomicSyncFile.Write(Path.Combine(root, "last-import.json"), System.Text.Json.JsonSerializer.Serialize(Path.GetFileName(fullPath)));
+        AtomicSyncFile.Write(Path.Combine(root, "last-import.json"), System.Text.Json.JsonSerializer.Serialize(Path.GetFileName(fullPath), StorageJsonContext.Default.String));
     }
 
     public static void ClearRestorePoint(string directory) =>

@@ -16,7 +16,7 @@ internal sealed class FrozenProcessStore
 
     public FrozenProcessIdentity[] Load() =>
         File.Exists(_path)
-            ? JsonSerializer.Deserialize<FrozenProcessIdentity[]>(File.ReadAllText(_path)) ?? Array.Empty<FrozenProcessIdentity>()
+            ? StreamingJson.Read<FrozenProcessIdentity[]>(_path, StorageJsonContext.Default.Options) ?? Array.Empty<FrozenProcessIdentity>()
             : Array.Empty<FrozenProcessIdentity>();
 
     public void Save(FrozenProcessIdentity[] records)
@@ -26,7 +26,7 @@ internal sealed class FrozenProcessStore
             if (File.Exists(_path)) File.Delete(_path);
             return;
         }
-        File.WriteAllText(_path, JsonSerializer.Serialize(records));
+        StreamingJson.Write(_path, records, StorageJsonContext.Default.Options);
     }
 
     public void Delete() => File.Delete(_path);

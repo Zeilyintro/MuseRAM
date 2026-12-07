@@ -16,7 +16,7 @@ internal sealed class MemoryCapStore
 
     public PersistedMemoryCap[] Load() =>
         File.Exists(_path)
-            ? JsonSerializer.Deserialize<PersistedMemoryCap[]>(File.ReadAllText(_path)) ?? Array.Empty<PersistedMemoryCap>()
+            ? StreamingJson.Read<PersistedMemoryCap[]>(_path, StorageJsonContext.Default.Options) ?? Array.Empty<PersistedMemoryCap>()
             : Array.Empty<PersistedMemoryCap>();
 
     public void Save(PersistedMemoryCap[] records)
@@ -26,7 +26,7 @@ internal sealed class MemoryCapStore
             if (File.Exists(_path)) File.Delete(_path);
             return;
         }
-        File.WriteAllText(_path, JsonSerializer.Serialize(records));
+        StreamingJson.Write(_path, records, StorageJsonContext.Default.Options);
     }
 
     public void Delete() => File.Delete(_path);

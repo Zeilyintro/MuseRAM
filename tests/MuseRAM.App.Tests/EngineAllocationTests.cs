@@ -18,7 +18,7 @@ public sealed class EngineAllocationTests(ITestOutputHelper output)
         counter.Add(false, 2048);
         Assert.False(counter.TryReport(out _, TimeSpan.FromSeconds(59)));
         Assert.True(counter.TryReport(out var line, TimeSpan.FromSeconds(60)));
-        Assert.Matches(@"^Engine allocation: interval 60 s, observations 1, allocated \d+ KB, observe 4 KB, due work 2 KB, other \d+ KB, gen0/1/2 \+\d+/\+\d+/\+\d+, heap \d+ KB, committed \d+ KB, top: none\.$", line);
+        Assert.Matches(@"^Engine allocation: interval 60 s, observations 1, allocated \d+ KB, observe 4 KB, due work 2 KB, other \d+ KB, gen0/1/2 \+\d+/\+\d+/\+\d+, heap \d+ KB, committed \d+ KB, loh \d+ KB, poh \d+ KB, jit methods \d+, top: none\.$", line);
         counter.Reset();
         Assert.False(counter.TryReport(out _, TimeSpan.FromSeconds(60)));
     }

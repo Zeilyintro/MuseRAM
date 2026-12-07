@@ -57,10 +57,7 @@ public sealed class UpdateFeedClient
         UpdateUriPolicy.EnsureHttpsResponse(response, "更新清单");
         response.EnsureSuccessStatusCode();
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        var manifest = await JsonSerializer.DeserializeAsync<UpdateManifest>(stream, new JsonSerializerOptions
-        {
-            PropertyNameCaseInsensitive = true
-        }, cancellationToken).ConfigureAwait(false);
+        var manifest = await JsonSerializer.DeserializeAsync<UpdateManifest>(stream, UpdateJsonContext.Default.UpdateManifest, cancellationToken).ConfigureAwait(false);
         if (manifest is null ||
             !Version.TryParse(manifest.Version, out var latestVersion) ||
             !Uri.TryCreate(manifest.DownloadUrl, UriKind.Absolute, out var downloadUri) ||
@@ -83,7 +80,7 @@ public sealed class UpdateFeedClient
 
     private static bool IsSha256(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
-    private sealed class UpdateManifest
+    internal sealed class UpdateManifest
     {
         public string? Version { get; set; }
         public string? DownloadUrl { get; set; }

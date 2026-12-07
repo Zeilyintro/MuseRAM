@@ -2060,7 +2060,7 @@ public sealed class CalibrationMetricsStore
 {
     private const int SchemaVersion = 10;
     private const long MaximumBytes = 64L * 1024 * 1024;
-    private static readonly JsonSerializerOptions JsonOptions = new();
+    private static readonly JsonSerializerOptions JsonOptions = StorageJsonContext.Default.Options;
     private readonly object _gate = new();
     private readonly string _path;
     private readonly string _sessionId = Guid.NewGuid().ToString("N");
@@ -2191,20 +2191,23 @@ public sealed class CalibrationMetricsStore
             Directory.CreateDirectory(directory);
             if (File.Exists(_path) && new FileInfo(_path).Length >= MaximumBytes)
                 File.Move(_path, _path + ".previous", true);
-            var line = JsonSerializer.Serialize(
-                new CalibrationMetricEnvelope(
+            var envelope = new CalibrationMetricEnvelope(
                     SchemaVersion,
                     _sessionId,
                     ++_sequence,
                     DateTimeOffset.UtcNow,
                     kind,
-                    payload),
-                JsonOptions);
-            File.AppendAllText(_path, line + Environment.NewLine, new UTF8Encoding(false));
+                    payload);
+            // The original string serializer failed before opening the append file.
+            // Validate with the same generated converters without retaining a whole line.
+            StreamingJson.Write(Stream.Null, envelope, JsonOptions);
+            using var stream = new FileStream(_path, FileMode.Append, FileAccess.Write, FileShare.Read);
+            StreamingJson.Write(stream, envelope, JsonOptions);
+            stream.Write(Encoding.UTF8.GetBytes(Environment.NewLine));
         }
     }
 
-    private sealed record CalibrationMetricEnvelope(
+    internal sealed record CalibrationMetricEnvelope(
         int SchemaVersion,
         string SessionId,
         long Sequence,

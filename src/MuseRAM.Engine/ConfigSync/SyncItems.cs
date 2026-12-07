@@ -23,7 +23,7 @@ public static class SyncItems
             }
             if (field.ItemPrefix is null)
                 CaptureValue("setting:" + field.PropertyName, field.Category!.Value,
-                    JsonSerializer.SerializeToElement(value, property.PropertyType));
+                    JsonSerializer.SerializeToElement(value, StorageJsonContext.Default.GetTypeInfo(property.PropertyType)!));
             else
             {
                 // Resolve the old ProtectedPaths mirror without changing the source settings.
@@ -69,7 +69,7 @@ internal static class SyncItemCodec
 {
     internal static JsonElement Transform(object value, KnownFolderMap folders, bool portable)
     {
-        var node = JsonSerializer.SerializeToNode(value)!.AsObject();
+        var node = JsonSerializer.SerializeToNode(value, StorageJsonContext.Default.GetTypeInfo(value.GetType())!)!.AsObject();
         switch (value)
         {
             case ApplicationProtectionRule:
@@ -90,7 +90,7 @@ internal static class SyncItemCodec
                         node[name] = folders.TransformIdentity(identity, portable);
                 break;
         }
-        return JsonSerializer.SerializeToElement(node);
+        return JsonSerializer.SerializeToElement(node, StorageJsonContext.Default.JsonObject);
 
         string ConvertPath(string path) => portable ? folders.ToPortable(path) : folders.Expand(path);
         void Path(JsonObject parent, string name)
@@ -118,7 +118,7 @@ internal static class SyncItemCodec
         var property = typeof(LocalSettings).GetProperty(field.PropertyName)!;
         var type = field.ItemPrefix is null ? property.PropertyType : property.PropertyType.GetGenericArguments()[0];
         if (item.Value is null) throw new JsonException("Entry has no value.");
-        var value = item.Value.Value.Deserialize(type);
+        var value = item.Value.Value.Deserialize(StorageJsonContext.Default.GetTypeInfo(type)!);
         if (value is null)
         {
             if (field.PropertyName is nameof(LocalSettings.ActiveCustomProfileId) or nameof(LocalSettings.ActiveCustomStableStateSuppressionProfileId))
@@ -128,7 +128,7 @@ internal static class SyncItemCodec
         if (type.IsEnum && !Enum.IsDefined(type, value)) throw new JsonException("Unknown enum value.");
         if (field.ItemPrefix is null) return value;
         if (field.ItemPrefix + Identity(item.Value.Value) != item.Key) throw new JsonException("Entry identity does not match its key.");
-        value = Transform(value, folders, portable: false).Deserialize(type)!;
+        value = Transform(value, folders, portable: false).Deserialize(StorageJsonContext.Default.GetTypeInfo(type)!)!;
         // Validate in isolation using existing policies, so a bad child cannot poison the final Normalize.
         switch (value)
         {

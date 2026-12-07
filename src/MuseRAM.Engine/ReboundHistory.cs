@@ -47,7 +47,7 @@ public sealed class ReboundHistoryStore
     public const int CurrentSchemaVersion = 1;
     public static readonly TimeSpan MaximumSnapshotAge = TimeSpan.FromMinutes(15);
     private const int MaximumDetailsPerRun = 512;
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions JsonOptions = StorageJsonContext.Indented.Options;
     private readonly string _path;
 
     public ReboundHistoryStore(string? path = null)
@@ -62,9 +62,7 @@ public sealed class ReboundHistoryStore
         if (!File.Exists(_path)) return new ReboundHistoryLoadResult(null, null);
         try
         {
-            var document = JsonSerializer.Deserialize<ReboundHistoryDocument>(
-                File.ReadAllText(_path),
-                JsonOptions) ?? throw new InvalidDataException("Rebound history is empty.");
+            var document = StreamingJson.Read<ReboundHistoryDocument>(_path, JsonOptions) ?? throw new InvalidDataException("Rebound history is empty.");
             if (document.SchemaVersion > CurrentSchemaVersion)
                 throw new InvalidDataException($"Rebound history version {document.SchemaVersion} is newer than supported version {CurrentSchemaVersion}.");
             if (document.SchemaVersion <= 0 || document.SavedAtUtc == default)
@@ -88,7 +86,7 @@ public sealed class ReboundHistoryStore
         Directory.CreateDirectory(directory);
         var document = Normalize(new ReboundHistoryDocument(CurrentSchemaVersion, now, runs));
         var temporaryPath = _path + ".tmp";
-        File.WriteAllText(temporaryPath, JsonSerializer.Serialize(document, JsonOptions));
+        StreamingJson.Write(temporaryPath, document, JsonOptions);
         File.Move(temporaryPath, _path, true);
     }
 

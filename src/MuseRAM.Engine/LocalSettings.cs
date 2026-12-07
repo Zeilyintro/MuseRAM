@@ -808,7 +808,7 @@ public static class SystemThemeService
 
 public sealed class LocalSettingsStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions JsonOptions = StorageJsonContext.Indented.Options;
     private readonly string _path;
     private bool _writesBlocked;
 
@@ -829,7 +829,7 @@ public sealed class LocalSettingsStore
 
         try
         {
-            var root = JsonNode.Parse(File.ReadAllText(_path)) as JsonObject ??
+            var root = StreamingJson.ReadNode(_path) as JsonObject ??
                 throw new InvalidDataException("Settings must be a JSON object.");
             var sourceVersion = ReadVersion(root, "SettingsVersion");
             if (sourceVersion > SettingsSchema.CurrentVersion)
@@ -842,7 +842,7 @@ public sealed class LocalSettingsStore
                 Migrate(root, sourceVersion);
             }
 
-            var settings = Normalize(root.Deserialize<LocalSettings>(JsonOptions) ?? new LocalSettings());
+            var settings = Normalize(StreamingJson.ReadSettings(root, JsonOptions) ?? new LocalSettings());
             if (migrated) Save(settings);
             DeleteMigrationBackup();
             return new LocalSettingsLoadResult(settings, migrated, null);
@@ -859,7 +859,7 @@ public sealed class LocalSettingsStore
         try
         {
             if (!File.Exists(_path)) return "zh-CN";
-            var root = JsonNode.Parse(File.ReadAllText(_path)) as JsonObject;
+            var root = StreamingJson.ReadNode(_path) as JsonObject;
             var code = root?["LanguageCode"]?.GetValue<string>();
             return UiLanguageCatalog.ToCode(UiLanguageCatalog.FromCode(code));
         }
@@ -879,7 +879,7 @@ public sealed class LocalSettingsStore
         var directory = Path.GetDirectoryName(_path)!;
         Directory.CreateDirectory(directory);
         var temporaryPath = _path + ".tmp";
-        File.WriteAllText(temporaryPath, JsonSerializer.Serialize(settings, JsonOptions));
+        StreamingJson.Write(temporaryPath, settings, JsonOptions);
         File.Move(temporaryPath, _path, true);
         WriteRevision++;
     }
@@ -1381,14 +1381,14 @@ public static class StartupRegistration
             StartupLaunchPolicy.CreateTaskSpec(executablePath, CurrentUserId()));
     }
 
-    private static void RegisterTask(StartupTaskSpec spec)
+    internal static void RegisterTask(StartupTaskSpec spec, Func<ITaskService>? createService = null)
     {
-        dynamic? service = null;
-        dynamic? folder = null;
-        dynamic? definition = null;
+        ITaskService? service = null;
+        ITaskFolder? folder = null;
+        ITaskDefinition? definition = null;
         try
         {
-            service = CreateTaskService();
+            service = (createService ?? CreateTaskService)();
             service.Connect();
             folder = service.GetFolder("\\");
             definition = service.NewTask(0);
@@ -1403,9 +1403,9 @@ public static class StartupRegistration
             definition.Settings.ExecutionTimeLimit = "PT0S";
             definition.Settings.MultipleInstances = 2;
 
-            dynamic trigger = definition.Triggers.Create(TaskTriggerLogon);
+            var trigger = (ILogonTrigger)definition.Triggers.Create(TaskTriggerLogon);
             trigger.UserId = spec.UserId;
-            dynamic action = definition.Actions.Create(TaskActionExecute);
+            var action = (IExecAction)definition.Actions.Create(TaskActionExecute);
             action.Path = spec.ExecutablePath;
             action.Arguments = spec.Arguments;
             action.WorkingDirectory = spec.WorkingDirectory;
@@ -1427,20 +1427,20 @@ public static class StartupRegistration
         }
     }
 
-    private static bool IsTaskCurrent(StartupTaskSpec expected)
+    internal static bool IsTaskCurrent(StartupTaskSpec expected, Func<ITaskService>? createService = null)
     {
-        dynamic? service = null;
-        dynamic? folder = null;
-        dynamic? task = null;
+        ITaskService? service = null;
+        ITaskFolder? folder = null;
+        IRegisteredTask? task = null;
         try
         {
-            service = CreateTaskService();
+            service = (createService ?? CreateTaskService)();
             service.Connect();
             folder = service.GetFolder("\\");
             task = folder.GetTask(TaskName);
-            dynamic definition = task.Definition;
-            dynamic action = definition.Actions.Item(1);
-            dynamic trigger = definition.Triggers.Item(1);
+            var definition = task.Definition;
+            var action = (IExecAction)definition.Actions.GetItem(1);
+            var trigger = definition.Triggers.GetItem(1);
             return task.Enabled &&
                 string.Equals((string?)action.Path, expected.ExecutablePath, StringComparison.OrdinalIgnoreCase) &&
                 string.Equals(((string?)action.Arguments)?.Trim(), expected.Arguments, StringComparison.OrdinalIgnoreCase) &&
@@ -1452,7 +1452,7 @@ public static class StartupRegistration
                 (int)definition.Principal.RunLevel == TaskRunLevelHighest &&
                 StartupTaskValidationPolicy.IsExpectedLogonTrigger(
                     (int)trigger.Type,
-                    (string?)trigger.UserId,
+                    (string?)((ILogonTrigger)trigger).UserId,
                     expected.UserId);
         }
         catch (COMException exception) when ((uint)exception.HResult == 0x80070002)
@@ -1471,13 +1471,13 @@ public static class StartupRegistration
         }
     }
 
-    private static void DeleteTask()
+    internal static void DeleteTask(Func<ITaskService>? createService = null)
     {
-        dynamic? service = null;
-        dynamic? folder = null;
+        ITaskService? service = null;
+        ITaskFolder? folder = null;
         try
         {
-            service = CreateTaskService();
+            service = (createService ?? CreateTaskService)();
             service.Connect();
             folder = service.GetFolder("\\");
             folder.DeleteTask(TaskName, 0);
@@ -1495,8 +1495,8 @@ public static class StartupRegistration
         }
     }
 
-    private static dynamic CreateTaskService() =>
-        Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service") ??
+    private static ITaskService CreateTaskService() =>
+        (ITaskService)Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service") ??
             throw new PlatformNotSupportedException("Windows Task Scheduler is unavailable."))!;
 
     private static string CurrentUserId()

@@ -94,13 +94,7 @@ public sealed record SyncSnapshot(IReadOnlyList<SyncItem> Items, SyncState State
 
 internal static class SyncJson
 {
-    // Deliberately not cached in a static field.
-    internal static JsonSerializerOptions Options() => new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new JsonStringEnumConverter() },
-        WriteIndented = true
-    };
+    internal static JsonSerializerOptions Options() => SyncJsonContext.Default.Options;
 
     internal static string Hash(JsonElement? value, bool deleted) => Convert.ToHexString(
         System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(

@@ -18,9 +18,22 @@ public static class ConfigRuntimeChanges
             .Any(field =>
             {
                 var property = typeof(LocalSettings).GetProperty(field.PropertyName)!;
-                return !JsonElement.DeepEquals(
-                    JsonSerializer.SerializeToElement(property.GetValue(previous), property.PropertyType),
-                    JsonSerializer.SerializeToElement(property.GetValue(current), property.PropertyType));
+                var info = StorageJsonContext.Default.GetTypeInfo(property.PropertyType)!;
+                var before = property.GetValue(previous);
+                var after = property.GetValue(current);
+                // A profile collection may be large; compare its serialized entries
+                // in order without encoding a complete second copy of both lists.
+                if (before is System.Collections.IList oldItems && after is System.Collections.IList newItems)
+                {
+                    if (oldItems.Count != newItems.Count) return true;
+                    var element = StorageJsonContext.Default.GetTypeInfo(property.PropertyType.GetGenericArguments()[0])!;
+                    for (var i = 0; i < oldItems.Count; i++)
+                        if (!JsonElement.DeepEquals(JsonSerializer.SerializeToElement(oldItems[i], element),
+                            JsonSerializer.SerializeToElement(newItems[i], element))) return true;
+                    return false;
+                }
+                return !JsonElement.DeepEquals(JsonSerializer.SerializeToElement(before, info),
+                    JsonSerializer.SerializeToElement(after, info));
             });
         return new ConfigRuntimeChangeFlags(
             ResetScheduledOptimizationAnchor: profilesChanged,

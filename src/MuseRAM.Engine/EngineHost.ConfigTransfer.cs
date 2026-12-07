@@ -19,7 +19,7 @@ public sealed partial class EngineHost
                     return new(saved);
                 case ConfigTransferAction.CreateBackup:
                     return new(true, Path: ConfigBackups.Create(directory,
-                        ConfigSettingsTransfer.Serialize(_settings, Path.GetTempPath()), command.At ?? DateTimeOffset.UtcNow, "import",
+                        _settings, command.At ?? DateTimeOffset.UtcNow, "import",
                         (path, error) => _diagnosticLog.Warning($"Unable to retire settings backup: {path}", error)));
                 case ConfigTransferAction.ListBackups: return new(true, Backups: ConfigBackups.List(directory).ToArray());
                 case ConfigTransferAction.GetRestorePoint: return new(true, Path: ConfigBackups.GetRestorePoint(directory));

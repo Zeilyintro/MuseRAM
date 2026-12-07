@@ -13,11 +13,11 @@ public static class SettingsMergePatch
     {
         var target = Document(current);
         Merge(target, patch);
-        return target.Deserialize(EngineJsonContext.Default.LocalSettings)!;
+        return StreamingJson.ReadSettings(target, EngineJsonContext.Default.Options)!;
     }
 
     private static JsonObject Document(LocalSettings settings) =>
-        JsonSerializer.SerializeToNode(settings, EngineJsonContext.Default.LocalSettings)!.AsObject();
+        StreamingJson.SettingsNode(settings, EngineJsonContext.Default.Options);
 
     private static JsonObject Difference(JsonObject before, JsonObject after)
     {
