@@ -66,18 +66,19 @@ public sealed class TaskActivityTracker
 
     public void Observe(IReadOnlyList<ProcessFamilySnapshot> families, DateTimeOffset now)
     {
-        var processes = TaskProcessPolicy.ProcessTable(families);
-        foreach (var pair in _lastWorked.ToArray())
-            if (!processes.TryGetValue(pair.Key, out var process) ||
-                process.Process.StartTimeFileTimeUtc != pair.Value.StartTimeFileTimeUtc)
-                _lastWorked.Remove(pair.Key);
-        foreach (var entry in processes.Values)
+        var seen = new HashSet<int>();
+        foreach (var family in families)
+        foreach (var process in family.Processes)
         {
-            var process = entry.Process;
+            if (!seen.Add(process.ProcessId)) continue;
+            if (_lastWorked.TryGetValue(process.ProcessId, out var previous) &&
+                process.StartTimeFileTimeUtc != previous.StartTimeFileTimeUtc)
+                _lastWorked.Remove(process.ProcessId);
             if (process.StartTimeFileTimeUtc is not { } start || !process.HasReliableActivitySample) continue;
             if (process.CpuPercent >= TaskWorkCpuPercent || process.IoBytesPerSecond >= TaskWorkIoBytesPerSecond)
                 _lastWorked[process.ProcessId] = new WorkSample(start, now);
         }
+        foreach (var id in _lastWorked.Keys.Where(id => !seen.Contains(id)).ToArray()) _lastWorked.Remove(id);
     }
 
     public IReadOnlySet<int> WorkingTaskProcessIds(IReadOnlyList<ProcessFamilySnapshot> families, DateTimeOffset now)

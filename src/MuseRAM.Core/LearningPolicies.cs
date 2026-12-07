@@ -304,6 +304,9 @@ public static class StableStateSuppressionPolicy
                 group => group.Key,
                 group => group.OrderByDescending(candidate => candidate.LastObservedAt).First(),
                 StringComparer.OrdinalIgnoreCase);
+        // Every suppression limit requires either a persisted record or a converged runtime candidate.
+        if (recordsByScope.Count == 0 && runtimeByScope.Count == 0)
+            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var fixedAnchorsByScope = (anchorSettings ?? Array.Empty<ApplicationStableAnchorSetting>())
             .Where(anchor => anchor.Mode == StableAnchorMode.Fixed &&
                              anchor.FixedAnchorBytes > 0 &&
@@ -376,17 +379,17 @@ public static class StableStateSuppressionPolicy
         var snapshots = new List<NaturalStableStateSnapshot>();
         foreach (var family in families)
         {
-            var familyRequests = requestedScopes
+            var familyRequests = requestedScopes.Length == 0 ? Array.Empty<NaturalStableScopeRequest>() : requestedScopes
                 .Where(request => string.Equals(request.FamilyKey, family.Key, StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(request => request.StartedAt)
                 .ToArray();
-            var familyRecords = records
+            var familyRecords = records.Length == 0 ? Array.Empty<ApplicationStableLearningRecord>() : records
                 .Where(record => string.Equals(record.FamilyKey, family.Key, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
             var currentScopeComponentKeys = ResolveCurrentScopeComponentKeys(
                 family, optimizationSettings, protection, protectionContext, familyRecords);
             var components = ApplicationComponentIdentity.GroupProcesses(family);
-            var runningRequests = familyRequests
+            var runningRequests = familyRequests.Length == 0 ? Array.Empty<NaturalStableScopeRequest>() : familyRequests
                 .Where(request => ScopeComponentsAreRunning(
                     family, request.ComponentKeys, protection, protectionContext))
                 .GroupBy(request => ApplicationStableScopeIdentity.For(
@@ -430,12 +433,14 @@ public static class StableStateSuppressionPolicy
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
                         .ToArray();
-                var familyScopeProcesses = familyScopeComponentKeys
-                    .SelectMany(key => components[key])
-                    .ToArray();
+                var sameScope = ReferenceEquals(componentKeys, familyScopeComponentKeys);
+                var scopeKey = ReferenceEquals(componentKeys, currentScopeComponentKeys)
+                    ? currentScopeKey : ApplicationStableScopeIdentity.For(family.Key, componentKeys);
+                var familyScopeProcesses = sameScope ? processes : familyScopeComponentKeys
+                    .SelectMany(key => components[key]).ToArray();
                 snapshots.Add(new NaturalStableStateSnapshot(
                     family.Key,
-                    ApplicationStableScopeIdentity.For(family.Key, componentKeys),
+                    scopeKey,
                     componentKeys,
                     launchSignature,
                     workingSet,
@@ -445,10 +450,10 @@ public static class StableStateSuppressionPolicy
                     RecoveryStartedAt = recoveryRequest?.StartedAt,
                     RecoveryDeadline = recoveryRequest?.Deadline,
                     RecoveryOrigin = recoveryRequest?.Origin ?? NaturalStableObservationOrigin.Unknown,
-                    FamilyScopeKey = ApplicationStableScopeIdentity.For(family.Key, familyScopeComponentKeys),
+                    FamilyScopeKey = sameScope ? scopeKey : ApplicationStableScopeIdentity.For(family.Key, familyScopeComponentKeys),
                     FamilyScopeComponentKeys = familyScopeComponentKeys,
-                    FamilyScopeLaunchSignature = NaturalStableLaunchSignature(familyScopeComponentKeys, components),
-                    FamilyScopeWorkingSetBytes = SumWorkingSet(familyScopeProcesses),
+                    FamilyScopeLaunchSignature = sameScope ? launchSignature : NaturalStableLaunchSignature(familyScopeComponentKeys, components),
+                    FamilyScopeWorkingSetBytes = sameScope ? workingSet : SumWorkingSet(familyScopeProcesses),
                     FamilyScopeIsForeground = familyScopeProcesses.Any(process => process.IsForeground)
                 });
             }
@@ -502,28 +507,25 @@ public static class StableStateSuppressionPolicy
     {
         var unprotected = protection.FilterUnprotectedProcesses(family, protectionContext);
         if (unprotected is null) return Array.Empty<string>();
-        var runningComponents = ApplicationComponentIdentity.GroupProcesses(family with
+        var runningComponents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var eligibleComponents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        long eligibleWorkingSet = 0;
+        foreach (var process in unprotected.Processes)
         {
-            Processes = unprotected.Processes
-                .Where(process => process.ProcessId != Environment.ProcessId &&
-                                  !SystemProcessPolicy.IsAlwaysExcluded(process.Name, process.ExecutablePath))
-                .ToArray()
-        });
-        var structurallyEligible = unprotected.Processes
-            .Where(process =>
-                process.ProcessId != Environment.ProcessId &&
-                !SystemProcessPolicy.IsAlwaysExcluded(process.Name, process.ExecutablePath) &&
-                process.WorkingSetBytes >= optimizationSettings.MinimumProcessWorkingSetBytes)
-            .ToArray();
-        var eligibleKeys = structurallyEligible.Sum(process => Math.Max(0, process.WorkingSetBytes)) <
-                           optimizationSettings.MinimumFamilyWorkingSetBytes
+            if (process.ProcessId == Environment.ProcessId ||
+                SystemProcessPolicy.IsAlwaysExcluded(process.Name, process.ExecutablePath)) continue;
+            var key = ApplicationComponentIdentity.ForProcess(family.Key, process);
+            runningComponents.Add(key);
+            if (process.WorkingSetBytes < optimizationSettings.MinimumProcessWorkingSetBytes) continue;
+            eligibleWorkingSet = checked(eligibleWorkingSet + Math.Max(0, process.WorkingSetBytes));
+            eligibleComponents.Add(key);
+        }
+        var eligibleKeys = eligibleWorkingSet < optimizationSettings.MinimumFamilyWorkingSetBytes
             ? Array.Empty<string>()
-            : ApplicationComponentIdentity.GroupProcesses(family with { Processes = structurallyEligible }).Keys
-                .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
+            : eligibleComponents.OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray();
         var compatibleRecord = (records ?? Array.Empty<ApplicationStableLearningRecord>())
             .Where(record => record.ComponentKeys.Count > 0 &&
-                             record.ComponentKeys.All(runningComponents.ContainsKey) &&
+                             record.ComponentKeys.All(runningComponents.Contains) &&
                              eligibleKeys.All(key => record.ComponentKeys.Contains(key, StringComparer.OrdinalIgnoreCase)))
             .OrderByDescending(record => record.StableLastObservedAt)
             .FirstOrDefault();
@@ -551,19 +553,21 @@ public static class StableStateSuppressionPolicy
         IEnumerable<string> componentKeys,
         IReadOnlyDictionary<string, ProcessSnapshot[]> components)
     {
-        var parts = componentKeys
-            .OrderBy(value => value, StringComparer.OrdinalIgnoreCase)
-            .Select(key => components[key]
-                .Where(process => process.StartTimeFileTimeUtc is > 0)
-                .Select(process => process.StartTimeFileTimeUtc!.Value)
-                .DefaultIfEmpty()
-                .Min() is var startedAt && startedAt > 0
-                    ? $"{key}@{startedAt}"
-                    : string.Empty)
-            .ToArray();
-        return parts.Length > 0 && parts.All(value => value.Length > 0)
-            ? string.Join('|', parts)
-            : string.Empty;
+        var keys = componentKeys.OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray();
+        var parts = new string[keys.Length];
+        for (var i = 0; i < keys.Length; i++)
+        {
+            long startedAt = long.MaxValue;
+            foreach (var process in components[keys[i]])
+                if (process.StartTimeFileTimeUtc is > 0 and var start) startedAt = Math.Min(startedAt, start);
+            if (startedAt == long.MaxValue)
+            {
+                // long.MaxValue is also a valid start time.
+                if (!components[keys[i]].Any(process => process.StartTimeFileTimeUtc == long.MaxValue)) return string.Empty;
+            }
+            parts[i] = $"{keys[i]}@{startedAt}";
+        }
+        return parts.Length == 0 ? string.Empty : string.Join('|', parts);
     }
 
     public static string CurrentNaturalStableLaunchSignature(

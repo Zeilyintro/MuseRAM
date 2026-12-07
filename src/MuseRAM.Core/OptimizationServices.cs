@@ -186,9 +186,11 @@ public static class ApplicationFamilyGrouper
 
         var byId = processes.ToDictionary(process => process.ProcessId);
         var buckets = new Dictionary<string, FamilyBucket>(StringComparer.OrdinalIgnoreCase);
+        var visited = new HashSet<int>();
         foreach (var process in processes)
         {
-            var identity = ResolveIdentity(process, byId);
+            visited.Clear();
+            var identity = ResolveIdentity(process, byId, visited);
             if (!buckets.TryGetValue(identity.Key, out var bucket))
             {
                 bucket = new FamilyBucket(identity.Directory, new List<ProcessSnapshot>());
@@ -202,27 +204,38 @@ public static class ApplicationFamilyGrouper
 
     private static ProcessFamilySnapshot CreateFamily(string key, FamilyBucket bucket)
     {
-        var familyProcessIds = bucket.Processes
-            .Select(process => process.ProcessId)
-            .ToHashSet();
-        var display = bucket.Processes
-            .OrderByDescending(process => process.IsForeground)
-            .ThenByDescending(process => process.HasVisibleWindow)
-            .ThenByDescending(process => process.HasMinimizedWindow)
-            .ThenBy(process =>
-                process.ParentProcessId is int parentProcessId && familyProcessIds.Contains(parentProcessId)
-                    ? 1
-                    : 0)
-            .ThenBy(process => NormalizeName(process.Name).Length)
-            .ThenByDescending(process => process.WorkingSetBytes)
-            .First();
+        var display = bucket.Processes[0];
+        foreach (var process in bucket.Processes)
+            if (CompareDisplay(process, display, bucket.Processes) < 0) display = process;
         return new ProcessFamilySnapshot(key, display.Name, bucket.Directory, bucket.Processes);
     }
 
-    private static FamilyIdentity ResolveIdentity(
-        ProcessSnapshot process,
-        IReadOnlyDictionary<int, ProcessSnapshot> byId)
-        => ResolveIdentity(process, byId, new HashSet<int>());
+    private static int CompareDisplay(ProcessSnapshot left, ProcessSnapshot right, List<ProcessSnapshot> processes)
+    {
+        var comparison = right.IsForeground.CompareTo(left.IsForeground);
+        if (comparison != 0) return comparison;
+        comparison = right.HasVisibleWindow.CompareTo(left.HasVisibleWindow);
+        if (comparison != 0) return comparison;
+        comparison = right.HasMinimizedWindow.CompareTo(left.HasMinimizedWindow);
+        if (comparison != 0) return comparison;
+        comparison = HasFamilyParent(left, processes).CompareTo(HasFamilyParent(right, processes));
+        if (comparison != 0) return comparison;
+        comparison = NormalizedNameLength(left.Name).CompareTo(NormalizedNameLength(right.Name));
+        return comparison != 0 ? comparison : right.WorkingSetBytes.CompareTo(left.WorkingSetBytes);
+    }
+
+    private static bool HasFamilyParent(ProcessSnapshot process, List<ProcessSnapshot> processes)
+    {
+        if (process.ParentProcessId is not { } parent) return false;
+        foreach (var member in processes) if (member.ProcessId == parent) return true;
+        return false;
+    }
+
+    private static int NormalizedNameLength(string name)
+    {
+        var trimmed = name.AsSpan().Trim();
+        return trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? trimmed.Length - 4 : trimmed.Length;
+    }
 
     private static FamilyIdentity ResolveIdentity(
         ProcessSnapshot process,
@@ -271,8 +284,8 @@ public static class ApplicationFamilyGrouper
         var parentIdentity = IdentityFromPath(parent.ExecutablePath);
         if (!parentIdentity.HasValue || string.IsNullOrWhiteSpace(parentIdentity.Value.Directory)) return false;
 
-        var childDirectory = NormalizePath(child.Directory).TrimEnd('\\');
-        var parentDirectory = NormalizePath(parentIdentity.Value.Directory).TrimEnd('\\');
+        var childDirectory = child.Directory.TrimEnd('\\');
+        var parentDirectory = parentIdentity.Value.Directory.TrimEnd('\\');
         return !IsSharedDirectory(parentDirectory) &&
             childDirectory.StartsWith(parentDirectory + "\\", StringComparison.OrdinalIgnoreCase);
     }
@@ -374,7 +387,7 @@ public sealed class CandidateIdleTracker
         DateTimeOffset? now = null)
     {
         var observedAt = now ?? DateTimeOffset.Now;
-        var result = new Dictionary<int, CandidateIdleReadiness>();
+        var result = new Dictionary<int, CandidateIdleReadiness>(_history.Count);
         var seenProcessIds = new HashSet<int>();
         foreach (var process in families.SelectMany(family => family.Processes))
         {
@@ -422,7 +435,7 @@ public sealed class CandidateIdleTracker
             string.Equals(history.ExecutablePath, process.ExecutablePath, StringComparison.OrdinalIgnoreCase);
     }
 
-    private sealed record History(
+    private readonly record struct History(
         long? StartTimeFileTimeUtc,
         string Name,
         string? ExecutablePath,
@@ -1122,18 +1135,24 @@ public sealed class BackgroundActivityTracker
         _activeCpuThresholdPercent = activeCpuThresholdPercent;
         _activeIoThresholdBytesPerSecond = activeIoThresholdBytesPerSecond;
 
-        var result = new Dictionary<string, BackgroundActivity>(StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, BackgroundActivity>(families.Count, StringComparer.OrdinalIgnoreCase);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var family in families)
         {
             seen.Add(family.Key);
             var isForeground = family.HasForegroundProcess;
-            var reliableProcesses = family.Processes
-                .Where(process => process.HasReliableActivitySample)
-                .ToArray();
+            var reliableCount = 0;
+            double reliableCpu = 0, reliableIo = 0;
+            foreach (var process in family.Processes)
+            {
+                if (!process.HasReliableActivitySample) continue;
+                reliableCount++;
+                reliableCpu += Math.Max(0, process.CpuPercent);
+                reliableIo += Math.Max(0, process.IoBytesPerSecond);
+            }
             if (!_history.TryGetValue(family.Key, out var history))
                 history = new History(now, now, 0, 0);
-            if (reliableProcesses.Length == 0)
+            if (reliableCount == 0)
             {
                 if (_resetIdleOnBackgroundActivity)
                     history = new History(now, now, 0, 0);
@@ -1154,8 +1173,8 @@ public sealed class BackgroundActivityTracker
             }
 
             var active = isForeground ||
-                reliableProcesses.Sum(process => Math.Max(0, process.CpuPercent)) >= activeCpuThresholdPercent ||
-                reliableProcesses.Sum(process => Math.Max(0, process.IoBytesPerSecond)) >= activeIoThresholdBytesPerSecond;
+                reliableCpu >= activeCpuThresholdPercent ||
+                reliableIo >= activeIoThresholdBytesPerSecond;
             var consecutiveActiveSamples = active ? history.ConsecutiveActiveSamples + 1 : 0;
             var confirmedBackgroundActivity = active &&
                 (!family.HasMinimizedWindow ||

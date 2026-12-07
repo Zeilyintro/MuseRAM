@@ -21,6 +21,7 @@ public sealed partial class EngineHost
         IReadOnlyList<ApplicationOptimizationRule> applicationRules,
         IEngineScheduleHooks hooks)
     {
+        using var allocation = MeasureAllocation(observe: false);
         if (!hooks.IsBusy)
         {
             var applicationRule = FindDueApplicationRule(applicationRules, DateTimeOffset.UtcNow, hooks);
@@ -89,7 +90,9 @@ public sealed partial class EngineHost
                     applicationRule: null, hooks: hooks.CreateRunHooks());
             }
         }
+        AllocationPhaseCompleted?.Invoke("due scheduling");
         SaveRuntimeProgressIfDue(hooks.ObservationHooks);
+        AllocationPhaseCompleted?.Invoke("due persistence");
     }
 
     internal bool CanRunUnattendedOptimization()

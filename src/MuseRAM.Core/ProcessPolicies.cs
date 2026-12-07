@@ -200,6 +200,7 @@ public sealed class ProtectionRules
         ProcessFamilySnapshot family,
         ProtectionContext context)
     {
+        if (_exactPaths.Count == 0 && _wholeFamilyPaths.Count == 0) return family.Processes.Count == 0 ? null : family;
         if (IsWholeFamilyProtected(family, context)) return null;
         var remaining = family.Processes.Where(process => !MatchesExactPath(process)).ToArray();
         return remaining.Length == 0

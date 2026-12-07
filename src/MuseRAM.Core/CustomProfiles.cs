@@ -1,4 +1,4 @@
-﻿namespace MuseRAM.Core;
+namespace MuseRAM.Core;
 
 public sealed record ReboundBackoffSettings(
     TimeSpan EarlyWindow,
@@ -469,12 +469,15 @@ public sealed record ApplicationStableAnchorSetting(
 
 public static class ApplicationStableScopeIdentity
 {
-    public static string For(string familyKey, IEnumerable<string> componentKeys) =>
-        $"{familyKey.Trim().ToLowerInvariant()}|scope:{string.Join(';',
-            componentKeys.Where(value => !string.IsNullOrWhiteSpace(value))
-                .Select(value => value.Trim().ToLowerInvariant())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(value => value, StringComparer.OrdinalIgnoreCase))}";
+    public static string For(string familyKey, IEnumerable<string> componentKeys)
+    {
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var value in componentKeys)
+            if (!string.IsNullOrWhiteSpace(value)) keys.Add(value.Trim().ToLowerInvariant());
+        var ordered = keys.ToArray();
+        Array.Sort(ordered, StringComparer.OrdinalIgnoreCase);
+        return familyKey.Trim().ToLowerInvariant() + "|scope:" + string.Join(';', ordered);
+    }
 
     public static string For(ApplicationStableLearningRecord record) =>
         For(record.FamilyKey, record.ComponentKeys);

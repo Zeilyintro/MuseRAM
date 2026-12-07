@@ -748,7 +748,7 @@ public static class ApplicationOptimizationRulePolicy
                         .Where(process => PathsEqual(process.ExecutablePath, path))
                         .ToArray(),
                     ApplicationOptimizationTargetType.ApplicationFamily =>
-                        family.Processes.Any(process => PathsEqual(process.ExecutablePath, path)) ||
+                        ContainsPath(family.Processes, path) ||
                         string.Equals(
                             NormalizeDirectory(family.ExecutableDirectory),
                             NormalizeDirectory(targetDirectory),
@@ -997,6 +997,13 @@ public static class ApplicationOptimizationRulePolicy
             .Where(path => ExecutablePathIdentity.TryNormalize(path, out _))
             .Select(ExecutablePathIdentity.Normalize)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static bool ContainsPath(IReadOnlyList<ProcessSnapshot> processes, string path)
+    {
+        for (var i = 0; i < processes.Count; i++)
+            if (PathsEqual(processes[i].ExecutablePath, path)) return true;
+        return false;
     }
 
     private static bool PathsEqual(string? left, string right) =>

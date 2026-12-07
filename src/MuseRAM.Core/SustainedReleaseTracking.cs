@@ -87,6 +87,7 @@ public sealed class SustainedReleaseTracker
                 _rhythms.Remove(pair.Key);
         }
 
+        if (_pending.Count == 0) return;
         var processes = families.SelectMany(family => family.Processes)
             .ToLookup(process => process.ProcessId);
         var familyBytes = families.GroupBy(family => family.Key, StringComparer.OrdinalIgnoreCase)
