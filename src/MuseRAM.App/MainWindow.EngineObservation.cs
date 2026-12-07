@@ -1,11 +1,6 @@
-using MuseRAM.Core;
-
 namespace MuseRAM.App;
 
+// Observation is owned by the engine; the window projects protocol snapshots/events.
 public partial class MainWindow
 {
-    // Core metrics and the following list projection run together in the posted snapshot handler.
-    void IEngineObservationHooks.AfterLongTermRetryPermissionsUpdated(MemorySnapshot memory) { }
-
-    bool IEngineObservationHooks.TryUpdateSettings(Action<LocalSettings> mutate) => throw new InvalidOperationException("Settings writes belong to the engine runtime.");
 }

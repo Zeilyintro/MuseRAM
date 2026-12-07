@@ -286,7 +286,17 @@ public sealed class EngineProcessSnapshotTests(ITestOutputHelper output)
         engine.Settings.GlobalReclaimStartupDelayEnabled = false;
         engine.Settings.LongIdleOptimizationEnabled = false;
         var hooks = new Hooks();
-        var runtime = new EngineRuntime(engine, context, hooks, hooks) { IsVisible = true };
+        var runtime = new EngineRuntime(engine, context) { IsVisible = true };
+        engine.ObservationAdvanced += phase =>
+        {
+            switch (phase)
+            {
+                case "rules": hooks.AfterRuleStatesObserved(); break;
+                case "rebound": hooks.AfterReboundHistoryObserved(); break;
+                case "learning": hooks.AfterBenefitLearningObserved(); break;
+                case "retry": hooks.AfterLongTermRetryPermissionsUpdated(engine.CurrentMemory); break;
+            }
+        };
         hooks.Runtime = runtime;
         return (engine, hooks, runtime);
     }

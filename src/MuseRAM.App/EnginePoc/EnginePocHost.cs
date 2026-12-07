@@ -7,12 +7,12 @@ using Forms = System.Windows.Forms;
 
 namespace MuseRAM.App;
 
-internal sealed partial class EnginePocHost : Forms.ApplicationContext,
-    IEngineObservationHooks
+internal sealed partial class EnginePocHost : Forms.ApplicationContext
 {
     private static readonly string CurrentAppVersion = typeof(EnginePocHost).Assembly.GetName().Version?.ToString() ?? "unknown";
-    private readonly EngineHost _engine;
-    private readonly EngineRuntime _runtime;
+    private readonly EngineHostRole _role;
+    private EngineHost _engine => _role.Engine;
+    private EngineRuntime _runtime => _role.Runtime;
     private readonly Forms.Timer _memoryTimer = new() { Interval = 3000 };
     private readonly Forms.Timer _selfTrimTimer = new() { Interval = 20_000 };
     private readonly Forms.Timer _recordTimer = new() { Interval = 60_000 };
@@ -43,7 +43,7 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
             Forms.Application.SetCompatibleTextRenderingDefault(false);
             using var context = new Forms.WindowsFormsSynchronizationContext();
             SynchronizationContext.SetSynchronizationContext(context);
-            using var host = new EnginePocHost(new EngineHost(CurrentAppVersion));
+            using var host = new EnginePocHost();
             // Queue startup so every continuation, including the first, has a running pump.
             context.Post(async _ =>
             {
@@ -64,23 +64,31 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
         }
     }
 
-    internal EnginePocHost(EngineHost engine)
+    internal EnginePocHost()
     {
-        _engine = engine;
-        _runtime = new EngineRuntime(engine, SynchronizationContext.Current!, this, yieldForRender: YieldForRender,
-            currentBuildId: typeof(EnginePocHost).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
+        _role = new EngineHostRole(CurrentAppVersion, SynchronizationContext.Current!, YieldForRender,
+            typeof(EnginePocHost).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
+        _engine.ObservationAdvanced += phase => { if (phase == "retry") UpdateMetricsIfDue(_engine.CurrentMemory); };
     }
 
     private async Task InitializeAsync()
     {
-        _runtime.LoadProgressAndReboundHistory();
-        if (_engine.SettingsLoad.Migrated) Log.Info("Migrated settings.json to schema version 1.");
-        if (_engine.BenefitLearningLoad.Migrated)
-            Log.Info($"Migrated benefit-learning.json to schema version {BenefitLearningStore.CurrentSchemaVersion}.");
-        if (_engine.SettingsLoad.ErrorMessage is { } settingsError) Log.Warning(Text("SettingsLoadFailureFormat", settingsError));
-        else if (_engine.BenefitLearningLoad.ErrorMessage is { } learningError) Log.Warning(Text("BenefitLearningLoadFailureFormat", learningError));
-        _runtime.LoadActivityHistory();
+        _role.Prepare(afterHistory: InitializeInterface, afterCaps: InstallForegroundHook,
+            beforeHistory: () =>
+            {
+                if (_engine.SettingsLoad.ErrorMessage is { } settingsError) Log.Warning(Text("SettingsLoadFailureFormat", settingsError));
+                else if (_engine.BenefitLearningLoad.ErrorMessage is { } learningError) Log.Warning(Text("BenefitLearningLoadFailureFormat", learningError));
+            });
+        _ = _messageWindow.Handle;
+        Microsoft.Win32.SystemEvents.SessionEnding += OnSessionEnding;
+        _engine.InitializeGlobalReclaimStartupDelayEligibility(_runtime.MuseRamStartedAt);
+        await _role.StartAsync();
+        if (_exitRequested) return;
+        _memoryTimer.Start();
+    }
 
+    private void InitializeInterface()
+    {
         _icon = !string.IsNullOrWhiteSpace(Environment.ProcessPath) && Icon.ExtractAssociatedIcon(Environment.ProcessPath) is { } icon
             ? icon : (Icon)SystemIcons.Application.Clone();
         _tray = new TrayIconHost(_icon, Log);
@@ -111,18 +119,13 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
         _selfTrimTimer.Start();
         _recordTimer.Start();
         _assembliesTimer.Start();
-        _runtime.LiftCapsLeftByPreviousRun();
+    }
+
+    private void InstallForegroundHook()
+    {
         _foregroundHookProc = OnForegroundChanged;
         _foregroundHook = SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, _foregroundHookProc, 0, 0, 0);
         if (_foregroundHook == IntPtr.Zero) throw new InvalidOperationException("Engine PoC foreground hook could not be installed.");
-        _runtime.ResumeFreezesLeftByPreviousRun();
-        _runtime.PruneHealth();
-        _ = _messageWindow.Handle;
-        Microsoft.Win32.SystemEvents.SessionEnding += OnSessionEnding;
-        _engine.InitializeGlobalReclaimStartupDelayEligibility(_runtime.MuseRamStartedAt);
-        await _runtime.StartAsync();
-        if (_exitRequested) return;
-        _memoryTimer.Start();
     }
 
     internal Task<bool> RefreshSnapshotAsync(bool waitForCurrentRefresh = false) =>
@@ -164,33 +167,29 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
         _exitRequested = true;
         // Drain asynchronous sampling/optimization while the pump is still alive, so nothing
         // can acquire a new cap or enqueue a write after shutdown has persisted the final state.
-        await _runtime.DrainRefreshAsync();
+        await CloseRoleAsync();
         PrepareForExit();
         ExitThread();
     }
 
-    private void DrainRuntimeRefresh()
+    private Task CloseRoleAsync() => _role.CloseAsync(removeForegroundHook: () =>
     {
-        var drain = _runtime.DrainRefreshAsync();
-        // Session ending and Dispose are synchronous; keep the owner pump alive while draining.
-        while (!drain.IsCompleted) Forms.Application.DoEvents();
-        drain.GetAwaiter().GetResult();
-    }
+        if (_foregroundHook != IntPtr.Zero) { UnhookWinEvent(_foregroundHook); _foregroundHook = IntPtr.Zero; }
+    }, stopInterface: () =>
+    {
+        _memoryTimer.Stop();
+        _selfTrimTimer.Stop();
+        _recordTimer.Stop();
+        _assembliesTimer.Stop();
+    });
 
     private void PrepareForExit()
     {
         if (_preparedForExit) return;
         _preparedForExit = true;
-        DrainRuntimeRefresh();
-        _runtime.BeginShutdown();
-        if (_foregroundHook != IntPtr.Zero) { UnhookWinEvent(_foregroundHook); _foregroundHook = IntPtr.Zero; }
-        _runtime.SaveShutdownState();
-        _runtime.StopMonitoring();
-        _memoryTimer.Stop();
-        _selfTrimTimer.Stop();
-        _recordTimer.Stop();
-        _assembliesTimer.Stop();
-        _runtime.CompleteShutdown();
+        var drain = CloseRoleAsync();
+        while (!drain.IsCompleted) Forms.Application.DoEvents();
+        drain.GetAwaiter().GetResult();
         Microsoft.Win32.SystemEvents.SessionEnding -= OnSessionEnding;
         _tray?.Dispose();
         _tray = null;
@@ -203,7 +202,7 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
         if (disposing)
         {
             PrepareForExit();
-            _runtime.Dispose();
+            _role.Dispose();
             _memoryTimer.Dispose();
             _selfTrimTimer.Dispose();
             _recordTimer.Dispose();

@@ -17,7 +17,6 @@ public partial class MainWindow
 {
     private void InitializeFreeze()
     {
-        ResumeFreezesLeftByPreviousRun();
         if (System.Windows.Application.Current is { } application)
             application.SessionEnding += (_, _) => _ = _engineClient!.SessionEndingAsync();
     }
@@ -85,7 +84,6 @@ public partial class MainWindow
     }
 
     /// <summary>A crash or kill must not leave a program frozen: resume whatever the last run recorded.</summary>
-    private void ResumeFreezesLeftByPreviousRun() => _runtime.ResumeFreezesLeftByPreviousRun();
 
     private bool ShowFreezePrompt(string applicationName)
     {

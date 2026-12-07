@@ -616,13 +616,18 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("if (!IsBusy) await RefreshSnapshotAsync();", code);
         Assert.DoesNotContain("SetBusyState(", code);
         Assert.Contains("ApplyBusyState(snapshot.IsBusy);", code);
-        Assert.Contains("new EngineRuntime(_engine, new DispatcherSynchronizationContext(Dispatcher, DispatcherPriority.Background), this, yieldForRender:", code);
+        // The composition root creates the single runtime on the UI Background context with the Render yield.
+        var composition = MethodBody(code, "internal static async Task<(EngineClient Client, IEngineLifetime Lifetime)> CreateAsync(Dispatcher dispatcher)", "public void Prepare(");
+        Assert.Contains("var context = new DispatcherSynchronizationContext(dispatcher, DispatcherPriority.Background);", composition);
+        Assert.Contains("var role = new EngineHostRole(", composition);
+        Assert.Contains("Runtime = new(engine, context, yieldForRender: yieldForRender, currentBuildId: buildId);", code);
+        Assert.DoesNotContain("new EngineRuntime(", MethodBody(code, "internal MainWindow(EngineClient client, IEngineLifetime lifetime)", "private async void MainWindow_OnLoaded"));
         // The visible-collection refresh now runs in the engine's last observation hook, which
         // RefreshSnapshotAsync awaits before the unattended busy guard.
         var observationHook = MethodBody(code, "private void ApplyProcessSnapshot", "private EngineRowDisplay DisplayState");
         Assert.Contains("UpdateVisibleProcessCollections();", observationHook);
         var observe = MethodBody(code, "public async Task<EngineObservationOutcome> ObserveAsync", "internal void PruneLastTrimHistory");
-        Assert.EndsWith("hooks.AfterLongTermRetryPermissionsUpdated(_currentMemory);\n        return new EngineObservationOutcome(true, applicationRules);", observe[..(observe.LastIndexOf(';') + 1)]);
+        Assert.EndsWith("ObservationAdvanced?.Invoke(\"retry\");\n        return new EngineObservationOutcome(true, applicationRules);", observe[..(observe.LastIndexOf(';') + 1)]);
         // Observation (and its visible-collection hook) runs in the engine runtime before due work;
         // due work re-checks busy before deciding on scheduled optimization.
         var observeAndRun = MethodBody(code, "private async Task<bool> ObserveAndRunAsync", "public void UpdateMonitoringInterval");
@@ -1934,9 +1939,10 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("OptimizationProgressFormat", optimization);
         Assert.Equal(3, CountOccurrences(optimization, "await YieldForRender();"));
         // The host supplies the yield; the engine's continuation goes straight to the Render-priority awaiter (no wrapping Task).
-        Assert.Contains("yieldForRender: () =>\n            new UiYield(continuation => Dispatcher.Yield(DispatcherPriority.Render).GetAwaiter().OnCompleted(continuation))", code);
+        Assert.Contains("() => new UiYield(continuation => Dispatcher.Yield(DispatcherPriority.Render).GetAwaiter().OnCompleted(continuation)),", code);
         Assert.Contains("engine.YieldForRender = _yieldForRender;", code);
-        Assert.DoesNotContain("ProtectionPage.IsEnabled", busyState);
+        // Busy alone never disables the protection page; only a lost engine connection does.
+        Assert.DoesNotContain("ProtectionPage.IsEnabled = !isBusy", busyState);
         Assert.Contains("OptimizeNowButton.IsEnabled = !isBusy", busyState);
         Assert.Contains("CompactOptimizeNowButton.IsEnabled = !isBusy", busyState);
         Assert.Contains("AppendOptimizationProcess", code);
@@ -2426,7 +2432,7 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var constructor = MethodBody(
             code,
-            "public MainWindow()",
+            "internal MainWindow(EngineClient client, IEngineLifetime lifetime)",
             "private async void MainWindow_OnLoaded");
         var createTrayIcon = MethodBody(
             code,
@@ -3386,7 +3392,7 @@ public sealed class MainWindowLayoutContractTests
 
         Assert.Contains("internal ProtectionRules CurrentProtectionRules() => _settings.CreateProtectionRules();", code);
         // The window builds protection rules from its decoded settings copy; it never writes legacy fields.
-        Assert.Contains("private ProtectionRules CurrentProtectionRules() => (_processSnapshot.Settings ?? _engineClient?.LatestSnapshot?.Settings ?? new LocalSettings()).CreateProtectionRules();", code);
+        Assert.Contains("private ProtectionRules CurrentProtectionRules() => (_processSnapshot.Settings ?? _engineClient?.CurrentSettings ?? new LocalSettings()).CreateProtectionRules();", code);
         Assert.Contains("ApplicationProtectionSettings.ProtectSelectedExecutables", code);
         Assert.Contains("ApplicationProtectionSettings.ProtectEntireFamily", code);
         Assert.Contains("ApplicationProtectionSettings.Remove", code);
@@ -3482,7 +3488,7 @@ public sealed class MainWindowLayoutContractTests
     public void StartupRegistrationIsSynchronizedOnlyAfterSettingsLoadSafely()
     {
         var code = CodeText();
-        var constructor = MethodBody(code, "public MainWindow()", "private async void MainWindow_OnLoaded");
+        var constructor = MethodBody(code, "internal MainWindow(EngineClient client, IEngineLifetime lifetime)", "private async void MainWindow_OnLoaded");
         var loadedHandler = MethodBody(code, "private async void MainWindow_OnLoaded", "private void LoadSettingsIntoControls");
         var startupHandler = MethodBody(code, "private async void StartupCheckBox_OnChanged", "private async void CloseBehaviorBox_OnSelectionChanged");
 
@@ -3513,7 +3519,7 @@ public sealed class MainWindowLayoutContractTests
     {
         var code = CodeText();
         var app = File.ReadAllText(AppFixturePath());
-        var constructor = MethodBody(code, "public MainWindow()", "private async void MainWindow_OnLoaded");
+        var constructor = MethodBody(code, "internal MainWindow(EngineClient client, IEngineLifetime lifetime)", "private async void MainWindow_OnLoaded");
         var initialization = MethodBody(code, "private async Task InitializeCoreAsync", "private void LoadSettingsIntoControls");
         var hideToTray = MethodBody(code, "private void HideToTray()", "private void RestoreFromTray");
         var restore = MethodBody(code, "private void RestoreFromTray", "private void ExitApplication");
@@ -3829,9 +3835,14 @@ public sealed class MainWindowLayoutContractTests
             MethodBody(code, "internal IReadOnlyList<NaturalStableStateSnapshot> ExcludeMemoryCapped", "return snapshots"));
         Assert.Contains("? ExcludeMemoryCapped(hooks, ApplyFirstBootStableReviewGate(hooks,", code);
         // No cap outlives MuseRAM.
-        var exit = code.IndexOf("private void PrepareForExit()", StringComparison.Ordinal);
-        Assert.True(code.IndexOf("ShutdownMemoryCaps();", exit, StringComparison.Ordinal) > exit);
-        Assert.Contains("LiftCapsLeftByPreviousRun();", code);
+        // The window's exit drain hands its foreground-hook removal to the role, which runs it between
+        // BeginShutdown and SaveShutdownState (where every cap is lifted).
+        Assert.Contains("() => _engineClient!.DrainStateRequestsAsync(), ShutdownMemoryCaps, () =>", code);
+        var close = MethodBody(code, "private async Task CloseCoreAsync(", "private void Step(");
+        Assert.True(close.IndexOf("Step(\"BeginShutdown\"", StringComparison.Ordinal) < close.IndexOf("removeForegroundHook?.Invoke();", StringComparison.Ordinal));
+        Assert.True(close.IndexOf("removeForegroundHook?.Invoke();", StringComparison.Ordinal) < close.IndexOf("Step(\"SaveShutdownState\"", StringComparison.Ordinal));
+        Assert.Contains("_engine.ReportMemoryCapActions(_engine.MemoryCaps.LiftAll(MemoryCapLiftReason.Exit));", MethodBody(code, "public void SaveShutdownState()", "public void StopMonitoring()"));
+        Assert.Contains("Step(\"LiftCapsLeftByPreviousRun\", Runtime.LiftCapsLeftByPreviousRun);", code);
         Assert.Contains("SetWinEventHook(EventSystemForeground", code);
         // A fixed anchor set in the anchor editor wins over the learned one.
         Assert.Contains("anchor.Mode == StableAnchorMode.Fixed", code);
@@ -3864,8 +3875,8 @@ public sealed class MainWindowLayoutContractTests
             .Concat(Directory.GetFiles(directory, "EngineRuntime*.cs").OrderBy(path => path, StringComparer.Ordinal))
             .Concat(Directory.GetFiles(directory, "EngineProtocolServer*.cs").OrderBy(path => path, StringComparer.Ordinal))
             .Concat(Directory.GetFiles(directory, "DeepRelease*.cs").OrderBy(path => path, StringComparer.Ordinal))
-            .Concat(new[] { Path.Combine(directory, "TrayIconHost.cs") })
-            .Concat(new[] { "IEngineObservationHooks.cs", "EngineObservationOutcome.cs", "IEngineRunHooks.cs", "IEngineScheduleHooks.cs", "IEngineSubsystemHooks.cs" }.Select(name => Path.Combine(directory, name)))
+            .Concat(new[] { Path.Combine(directory, "TrayIconHost.cs"), Path.Combine(directory, "AppEngineConnection.cs") })
+            .Concat(new[] { "IEngineObservationHooks.cs", "EngineObservationOutcome.cs", "IEngineRunHooks.cs", "IEngineScheduleHooks.cs" }.Select(name => Path.Combine(directory, name)))
             .Concat(new[] { "DialogChrome.cs", "TrayFlyout.cs" }.Select(name => Path.Combine(directory, name)));
         return string.Join(Environment.NewLine, parts.Select(File.ReadAllText));
     }

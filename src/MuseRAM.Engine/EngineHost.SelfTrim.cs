@@ -6,7 +6,7 @@ namespace MuseRAM.Engine;
 
 public static class SelfMemoryTrim
 {
-    public static void Run(DiagnosticLog diagnosticLog)
+    public static void Run(IDiagnosticWriter diagnosticLog)
     {
         try
         {

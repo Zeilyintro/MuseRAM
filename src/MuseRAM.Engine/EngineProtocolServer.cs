@@ -9,6 +9,7 @@ public sealed class EngineProtocolServer : IDisposable
     private readonly EngineRuntime _runtime;
     private readonly LoopbackEngineChannel _channel;
     private bool _subscribed;
+    private long _sentSettingsRevision = -1;
     private long _revision;
     private long _processRevision;
     private ProcessSubscription _processSubscription = new();
@@ -33,6 +34,7 @@ public sealed class EngineProtocolServer : IDisposable
     {
         if (decoded.Status == EngineDecodeStatus.ProtocolMismatch)
         {
+            OnClosed();
             _channel.SendToClient(new() { Kind = EngineMessageKind.Hello,
                 Hello = new(EngineResponseStatus.ProtocolMismatch) });
             return;
@@ -60,7 +62,7 @@ public sealed class EngineProtocolServer : IDisposable
                     Response = new(EngineResponseStatus.Success, StateResult: result) });
             }
             else if (message.Request is { Command: EngineRequestKind.RefreshObservation or EngineRequestKind.SampleMemory or
-                EngineRequestKind.ForegroundProcessChanged or EngineRequestKind.SessionEnding } runtimeRequest)
+                EngineRequestKind.ForegroundProcessChanged or EngineRequestKind.SessionEnding or EngineRequestKind.SetWindowVisible } runtimeRequest)
             {
                 var code = StateResultCode.Success;
                 switch (runtimeRequest.Command)
@@ -71,6 +73,7 @@ public sealed class EngineProtocolServer : IDisposable
                     case EngineRequestKind.SampleMemory: _runtime.SampleMemory(); break;
                     case EngineRequestKind.ForegroundProcessChanged when runtimeRequest.ProcessId is > 0:
                         _runtime.OnForegroundProcess(runtimeRequest.ProcessId.Value); break;
+                    case EngineRequestKind.SetWindowVisible: _runtime.IsVisible = runtimeRequest.WindowVisible == true; break;
                     case EngineRequestKind.SessionEnding: _runtime.OnSessionEnding(); break;
                     default: code = StateResultCode.InvalidRequest; break;
                 }
@@ -139,7 +142,7 @@ public sealed class EngineProtocolServer : IDisposable
             }
             else
             {
-                var snapshot = BuildSnapshot(EngineSnapshotReason.StateChanged);
+                var snapshot = BuildSnapshot(EngineSnapshotReason.StateChanged, forceSettings: true);
                 _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
                     Revision = snapshot.Revision, Response = new(EngineResponseStatus.Success, snapshot) });
             }
@@ -222,6 +225,8 @@ public sealed class EngineProtocolServer : IDisposable
     {
         _subscribed = false;
         _processSubscription = new();
+        _engine.HealthWindowVisible = false;
+        _runtime.IsVisible = false;
         _ = _runtime.ClientDisconnectedAsync();
     }
 
@@ -253,9 +258,11 @@ public sealed class EngineProtocolServer : IDisposable
         }
     }
 
-    internal EngineCoreSnapshot BuildSnapshot(EngineSnapshotReason reason)
+    internal EngineCoreSnapshot BuildSnapshot(EngineSnapshotReason reason, bool forceSettings = false)
     {
         SnapshotsBuilt++;
+        var includeSettings = forceSettings || reason == EngineSnapshotReason.Connected || _sentSettingsRevision != _engine.SettingsRevision;
+        if (includeSettings) _sentSettingsRevision = _engine.SettingsRevision;
         var memory = _engine.ProtocolMemory;
         var result = _engine.LastOptimizationResult;
         return new()
@@ -280,7 +287,7 @@ public sealed class EngineProtocolServer : IDisposable
             RecentNetGainBytes = _engine.RecentNetGainBytes,
             CumulativeTrimBytes = _engine.CumulativeTrimBytes,
             CumulativeNetGainBytes = _engine.CumulativeNetGainBytes,
-            Settings = EngineMessageCodec.CopySettings(_engine.Settings),
+            Settings = includeSettings ? EngineMessageCodec.CopySettings(_engine.Settings) : null,
             SettingsRevision = _engine.SettingsRevision,
             SettingsLoadError = _engine.SettingsLoad.ErrorMessage,
             SettingsMigrated = _engine.SettingsLoad.Migrated,
@@ -303,12 +310,11 @@ public sealed class EngineProtocolServer : IDisposable
 
     public void Dispose()
     {
-        _subscribed = false;
+        OnClosed();
         _engine.CoreSnapshotChanged -= Publish;
         _runtime.RunEvent -= PublishEvent;
         _engine.FreezeEvent -= PublishEvent;
         _engine.StateEvent -= PublishEvent;
-        _ = _runtime.ClientDisconnectedAsync();
         _channel.HostReceived -= Receive;
         _channel.HostClosed -= OnClosed;
         _channel.Dispose();

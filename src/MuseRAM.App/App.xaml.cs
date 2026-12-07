@@ -79,7 +79,8 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        var mainWindow = new MainWindow();
+        var connection = await AppEngineConnection.CreateAsync(Dispatcher);
+        var mainWindow = new MainWindow(connection.Client, connection.Lifetime);
         MainWindow = mainWindow;
         _singleInstanceActivation = new SingleInstanceActivation(
             SingleInstanceActivationName,

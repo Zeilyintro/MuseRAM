@@ -593,7 +593,7 @@ public sealed class EngineInteractionTests
         engine.Settings.EnhancedSafety = true;
         engine.Settings.ProtectedPaths = [];
         engine.QueryAudioSessions = () => new HashSet<int>();
-        var runtime = new EngineRuntime(engine, context, new ObservationHooks());
+        var runtime = new EngineRuntime(engine, context);
         runtime.CaptureServicesOverride = () => [];
         runtime.DeepReleaseDelay = _ => Task.CompletedTask;
         return (engine, runtime, suspender);

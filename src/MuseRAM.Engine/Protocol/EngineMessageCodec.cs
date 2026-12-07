@@ -43,7 +43,7 @@ public static class EngineMessageCodec
             var valid = payloads == 1 && message.Kind switch
             {
                 EngineMessageKind.Hello => message.Hello is not null && Enum.IsDefined(message.Hello.Status),
-                EngineMessageKind.Snapshot => message.Snapshot is { } snapshot && snapshot.Revision == message.Revision && snapshot.Settings is not null && Enum.IsDefined(snapshot.Reason),
+                EngineMessageKind.Snapshot => message.Snapshot is { } snapshot && snapshot.Revision == message.Revision && Enum.IsDefined(snapshot.Reason),
                 EngineMessageKind.ProcessSnapshot => message.ProcessSnapshot is { } processes && processes.Revision == message.Revision && processes.Families is not null,
                 EngineMessageKind.Event => message.Event is { } notification && Enum.IsDefined(notification.Code) &&
                     (notification.RunResult is null || Enum.IsDefined(notification.RunResult.Value)) &&
@@ -59,7 +59,7 @@ public static class EngineMessageCodec
                     (message.Response.ProcessSnapshot is not { } queriedProcesses ||
                         queriedProcesses.Revision == message.Revision && queriedProcesses.Families is not null) &&
                     (message.Response.Run is not { } run || Enum.IsDefined(run.Code) && ValidPlan(run.Plan)) && (message.Response.Snapshot is not { } queried ||
-                    queried.Revision == message.Revision && queried.Settings is not null && Enum.IsDefined(queried.Reason)),
+                    queried.Revision == message.Revision && Enum.IsDefined(queried.Reason)),
                 _ => false
             };
             return new(valid ? EngineDecodeStatus.Success : EngineDecodeStatus.InvalidMessage, message);

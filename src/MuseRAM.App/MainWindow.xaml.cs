@@ -28,19 +28,18 @@ using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 
 namespace MuseRAM.App;
 
-public partial class MainWindow : Window, IEngineObservationHooks
+public partial class MainWindow : Window
 {
     private static readonly string CurrentAppVersion =
         typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "unknown";
     private static readonly string CurrentBuildId =
         typeof(MainWindow).Assembly.ManifestModule.ModuleVersionId.ToString("N");
     private readonly AppState _state = new();
-    private readonly EngineHost _engine;
     private readonly AppOverheadSampler _overheadSampler = new();
     private IReadOnlyList<ActivityHistoryEntry> _activityHistory = Array.Empty<ActivityHistoryEntry>();
     private HashSet<string> _dismissedSuggestionIds = new(StringComparer.OrdinalIgnoreCase);
     private EngineClient.UiLogWriter _diagnosticLog => _engineClient!.DiagnosticLog;
-    private readonly EngineRuntime _runtime;
+    private readonly IEngineLifetime _engineLifetime;
     private readonly DispatcherTimer _memoryTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _actionCountdownTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _uiResponsivenessTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
@@ -121,28 +120,20 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private string? _activeOptimizationRunId => _engineClient?.LatestSnapshot?.ActiveOptimizationRunId;
     private Dictionary<string, RuleDisplayState> _applicationRuleStates = new(StringComparer.OrdinalIgnoreCase);
 
-    public MainWindow()
+    internal MainWindow(EngineClient client, IEngineLifetime lifetime)
     {
-        // Single-process composition root. The client bootstrap copies the first protocol snapshot
-        // before XAML loads and raises control events.
-        _engine = new EngineHost(CurrentAppVersion);
-        _runtime = new EngineRuntime(_engine, new DispatcherSynchronizationContext(Dispatcher, DispatcherPriority.Background), this, yieldForRender: () =>
-            new UiYield(continuation => Dispatcher.Yield(DispatcherPriority.Render).GetAwaiter().OnCompleted(continuation)),
-            currentBuildId: CurrentBuildId);
-        InitializeEngineClient();
-        var initial = EngineMessageCodec.Decode(EngineMessageCodec.Encode(new EngineMessage
-        {
-            Kind = EngineMessageKind.Snapshot, Revision = 1,
-            Snapshot = _protocolServer!.BuildSnapshot(EngineSnapshotReason.Connected)
-        }), out _).Message!.Snapshot!;
-        ApplyInitialSettings(initial);
+        _engineLifetime = lifetime;
+        _engineClient = client;
+        var initial = client.LatestSnapshot ?? throw new InvalidOperationException("Engine handshake is incomplete.");
+        ApplyInitialSettings();
         InitializeComponent();
         InputModality.Attach(this);
         DataContext = _state;
-        var settingsLoad = new LocalSettingsLoadResult(initial.Settings, initial.SettingsMigrated, initial.SettingsLoadError);
+        var settingsLoad = new LocalSettingsLoadResult(initial.Settings!, initial.SettingsMigrated, initial.SettingsLoadError);
 
+        InitializeEngineClient();
         _settingsLoadedSafely = settingsLoad.ErrorMessage is null;
-        _runtime.LoadProgressAndReboundHistory(ReportRestoredMetric);
+        _engineLifetime.Prepare(EngineStartupStage.Progress);
         var commandLineArguments = Environment.GetCommandLineArgs();
         _startHidden = StartupLaunchPolicy.ShouldStartHidden(commandLineArguments);
         if (_startHidden)
@@ -157,9 +148,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             : initial.BenefitLearningLoadError is not null
                 ? TF("BenefitLearningLoadFailureFormat", initial.BenefitLearningLoadError)
                 : null;
-        if (settingsLoad.Migrated) _diagnosticLog.Info("Migrated settings.json to schema version 1.");
-        if (initial.BenefitLearningMigrated) _diagnosticLog.Info($"Migrated benefit-learning.json to schema version {BenefitLearningStore.CurrentSchemaVersion}.");
-        _runtime.LoadActivityHistory();
+        _engineLifetime.Prepare(EngineStartupStage.History);
         RefreshActivityHistory();
         ApplyTheme(IsLightThemeActive());
         _applicationIcon = LoadApplicationIcon();
@@ -170,10 +159,10 @@ public partial class MainWindow : Window, IEngineObservationHooks
         _actionCountdownTimer.Tick += (_, _) => UpdateActionCountdowns();
         _uiResponsivenessTimer.Tick += UiResponsivenessTimer_OnTick;
         BenefitLearningPanel.IsVisibleChanged += (_, _) => RefreshBenefitLearningAnalysis();
-        _runtime.IsVisible = IsVisible;
+        _ = _engineClient.SetWindowVisibleAsync(IsVisible);
         IsVisibleChanged += (_, _) =>
         {
-            _runtime.IsVisible = IsVisible;
+            _ = _engineClient.SetWindowVisibleAsync(IsVisible);
             UpdateProcessSubscription();
             RefreshSpinnerActivity();
             SyncProtectionSuggestionShimmerWithVisibility();
@@ -183,8 +172,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         InitializeTrayFlyout();
         InitializeCustomTitleBar();
         InitializeSelfTrim();
-        InitializeMemoryCaps();
-        InitializeFreeze();
+        _engineLifetime.Prepare(EngineStartupStage.Subsystems, InitializeMemoryCaps, InitializeFreeze);
         InitializeHealth();
         InitializePageTiming();
         ProtectionPage.IsVisibleChanged += (_, _) =>
@@ -195,6 +183,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         };
         BenefitLearningList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(BenefitLearningList_OnScrollChanged));
         SelectCandidateFilter("All");
+        ApplyCoreSnapshot(initial);
         RefreshSpinnerActivity();
         UpdateProcessSubscription();
     }
@@ -232,7 +221,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         RefreshProtectedList();
         RefreshApplicationRuleList();
         SelectNavigation(OverviewPage, "概览");
-        await _runtime.StartAsync();
+        await _engineLifetime.StartAsync();
         _memoryTimer.Start();
         _actionCountdownTimer.Start();
         UpdateActionCountdowns();
@@ -5868,6 +5857,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private async void SelectHistoryAnalysisTab(string tab)
     {
         _historyAnalysisTab = tab is "Rebound" or "Learning" ? tab : "Activity";
+        UpdateProcessSubscription();
         var shownPanel = _historyAnalysisTab switch
         {
             "Rebound" => (FrameworkElement)ReboundHistoryPanel,
@@ -8840,7 +8830,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private enum UpdateDialogAction { Later, Install, GitHub }
     private sealed record UpdateDialogChoice(UpdateDialogAction Action, bool SuppressVersion);
 
-    private ProtectionRules CurrentProtectionRules() => (_processSnapshot.Settings ?? _engineClient?.LatestSnapshot?.Settings ?? new LocalSettings()).CreateProtectionRules();
+    private ProtectionRules CurrentProtectionRules() => (_processSnapshot.Settings ?? _engineClient?.CurrentSettings ?? new LocalSettings()).CreateProtectionRules();
 
     private bool _protectedListStale = true;
 
@@ -9142,6 +9132,27 @@ public partial class MainWindow : Window, IEngineObservationHooks
 
     private void ApplyBusyState(bool isBusy)
     {
+        var disconnected = _engineClient?.ConnectionStatus != EngineResponseStatus.Success;
+        isBusy |= disconnected;
+        // Existing content and dialogs inherit availability; navigation/tray exit remain usable.
+        OverviewPage.IsEnabled = !disconnected;
+        ProcessesPage.IsEnabled = !disconnected;
+        ProtectionPage.IsEnabled = !disconnected;
+        ApplicationRulesPage.IsEnabled = !disconnected;
+        HistoryPage.IsEnabled = !disconnected;
+        HealthPage.IsEnabled = !disconnected;
+        CustomPage.IsEnabled = !disconnected;
+        foreach (var content in SettingsContents) content.IsEnabled = !disconnected;
+        CompactAutoToggle.IsEnabled = !disconnected;
+        QuickThemeButton.IsEnabled = !disconnected && !_settings.FollowSystemTheme;
+        CompactThemeButton.IsEnabled = !disconnected && !_settings.FollowSystemTheme;
+        AccountMenuLanguageItem.IsEnabled = !disconnected;
+        LanguageSubmenu.IsEnabled = !disconnected;
+        AccountMenuExportItem.IsEnabled = !disconnected;
+        AccountMenuImportItem.IsEnabled = !disconnected;
+        HelpCheckUpdatesItem.IsEnabled = !disconnected;
+        _trayOptimizeMenuItem.IsEnabled = !disconnected;
+        _trayThawAllMenuItem.IsEnabled = !disconnected;
         _state.IsBusy = isBusy;
         OptimizeNowButton.IsEnabled = !isBusy;
         CompactOptimizeNowButton.IsEnabled = !isBusy;
@@ -9235,17 +9246,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
         SynchronizeStableSuppressionCopyButton(
             StableSuppressionCatalogList.SelectedItem as StableSuppressionCatalogItem);
         return false;
-    }
-
-    private void ReportRestoredMetric(string metric, long bytes)
-    {
-        switch (metric)
-        {
-            case "RecentTrim": _state.RecentTrim = FormatMetricBytes(bytes); break;
-            case "BoostNetGain": _state.BoostNetGain = FormatMetricBytes(bytes); break;
-            case "CumulativeTrim": _state.CumulativeTrim = FormatMetricBytes(bytes); break;
-            case "CumulativeNetGain": _state.CumulativeNetGain = FormatMetricBytes(bytes); break;
-        }
     }
 
     private Task AddHistoryAsync(string resourceKey, params object?[] arguments) =>
@@ -9769,8 +9769,15 @@ public partial class MainWindow : Window, IEngineObservationHooks
         var drain = DrainAsync();
         async Task DrainAsync()
         {
-            await _runtime.DrainRefreshAsync();
-            if (_engineClient is not null) await _engineClient.DrainStateRequestsAsync();
+            await _engineLifetime.CloseAsync(
+                () => _engineClient!.DrainStateRequestsAsync(), ShutdownMemoryCaps, () =>
+                {
+                    _exitRequested = true;
+                    _engineClient?.Dispose();
+                    _memoryTimer.Stop();
+                    _actionCountdownTimer.Stop();
+                    StopResponsivenessMonitoring();
+                });
         }
         if (!drain.IsCompleted)
         {
@@ -9792,17 +9799,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
         if (_preparedForExit) return;
         _preparedForExit = true;
         DrainRuntimeRefresh();
-        _runtime.BeginShutdown();
-        ShutdownMemoryCaps();
-        _runtime.SaveShutdownState();
-        _exitRequested = true;
-        _engineClient?.Dispose();
-        _protocolServer?.Dispose();
-        _runtime.StopMonitoring();
-        _memoryTimer.Stop();
-        _actionCountdownTimer.Stop();
-        StopResponsivenessMonitoring();
-        _runtime.CompleteShutdown();
         SystemEvents.UserPreferenceChanged -= SystemEvents_OnUserPreferenceChanged;
         _trayMenu.IsOpen = false;
         _trayFlyout?.Close();

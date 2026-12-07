@@ -10,6 +10,7 @@ public sealed class LoopbackEngineChannel(SynchronizationContext hostContext) : 
     public bool IsClosed => _closed;
     public event Action<EngineDecodeResult>? HostReceived;
     public event Action? HostClosed;
+    internal event Action<EngineMessage, int>? ClientFrameEncoded;
 
     public void Connect(SynchronizationContext clientContext, Action<EngineDecodeResult> handler, Action closed)
     {
@@ -35,6 +36,7 @@ public sealed class LoopbackEngineChannel(SynchronizationContext hostContext) : 
     {
         if (_closed || _clientContext is null) return false;
         var frame = EngineMessageCodec.Encode(message);
+        ClientFrameEncoded?.Invoke(message, frame.Length);
         var decoded = EngineMessageCodec.Decode(frame, out _);
         _clientContext.Post(_ => { if (!_closed) _clientHandler?.Invoke(decoded); }, null);
         return true;

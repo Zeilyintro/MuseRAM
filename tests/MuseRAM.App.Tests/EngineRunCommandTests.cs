@@ -383,7 +383,7 @@ public sealed class EngineRunCommandTests
         var (engine, unusedRuntime) = Create(context, () => new[] { process });
         unusedRuntime.Dispose();
         var yields = 0;
-        using var runtime = new EngineRuntime(engine, context, new ObservationHooks(), yieldForRender: () =>
+        using var runtime = new EngineRuntime(engine, context, yieldForRender: () =>
             new UiYield(continuation => context.Post(_ => { yields++; continuation(); }, null)));
         using var channel = new LoopbackEngineChannel(context);
         using var server = new EngineProtocolServer(engine, runtime, channel);
@@ -426,7 +426,7 @@ public sealed class EngineRunCommandTests
             Assert.Equal(EngineRunResultCode.TargetGone, (await runtime.OptimizeAsync(new(identity with
                 { FamilyKey = "gone", ProtectedExecutablePaths = new[] { @"C:\gone.exe" } }))).Code);
         }
-        using var failingRuntime = new EngineRuntime(engine, context, new ObservationHooks(),
+        using var failingRuntime = new EngineRuntime(engine, context,
             yieldForRender: () => throw new InvalidOperationException("host yield failed"));
         Assert.Equal(EngineRunResultCode.Failed, (await failingRuntime.OptimizeAsync(new())).Code);
         Assert.False(failingRuntime.IsBusy);
@@ -448,7 +448,7 @@ public sealed class EngineRunCommandTests
         engine.Settings.GlobalReclaimStartupDelayEnabled = false;
         engine.Settings.LongIdleOptimizationEnabled = false;
         engine.Settings.EnhancedSafety = false;
-        var runtime = new EngineRuntime(engine, context, new ObservationHooks());
+        var runtime = new EngineRuntime(engine, context);
         return (engine, runtime);
     }
 

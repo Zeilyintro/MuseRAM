@@ -165,7 +165,17 @@ public sealed class EngineRuntimeTests
         engine.Settings.DiagnosticDataCollectionEnabled = false;
         engine.Settings.RuntimeProgressPersistenceEnabled = true;
         var hooks = new Hooks();
-        using var runtime = new EngineRuntime(engine, context, hooks, hooks);
+        using var runtime = new EngineRuntime(engine, context);
+        engine.ObservationAdvanced += phase =>
+        {
+            switch (phase)
+            {
+                case "rules": hooks.AfterRuleStatesObserved(); break;
+                case "rebound": hooks.AfterReboundHistoryObserved(); break;
+                case "learning": hooks.AfterBenefitLearningObserved(); break;
+                case "retry": hooks.AfterLongTermRetryPermissionsUpdated(engine.CurrentMemory); break;
+            }
+        };
         hooks.Runtime = runtime;
         var process = new ProcessSnapshot(42, "app", @"C:\Apps\App\app.exe", null,
             300 * 1024 * 1024, 0, 0, false, false, true, 90, 133_000_000_000_000_042);
@@ -229,7 +239,17 @@ public sealed class EngineRuntimeTests
         engine.Settings.GlobalReclaimStartupDelayEnabled = false;
         engine.Settings.LongIdleOptimizationEnabled = false;
         var hooks = new Hooks();
-        var runtime = new EngineRuntime(engine, context, hooks, hooks) { IsVisible = true };
+        var runtime = new EngineRuntime(engine, context) { IsVisible = true };
+        engine.ObservationAdvanced += phase =>
+        {
+            switch (phase)
+            {
+                case "rules": hooks.AfterRuleStatesObserved(); break;
+                case "rebound": hooks.AfterReboundHistoryObserved(); break;
+                case "learning": hooks.AfterBenefitLearningObserved(); break;
+                case "retry": hooks.AfterLongTermRetryPermissionsUpdated(engine.CurrentMemory); break;
+            }
+        };
         hooks.Runtime = runtime;
         return (engine, hooks, runtime);
     }

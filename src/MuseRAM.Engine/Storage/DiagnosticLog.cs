@@ -9,7 +9,7 @@ using MuseRAM.Core;
 
 namespace MuseRAM.Engine;
 
-public class DiagnosticLog
+public class DiagnosticLog : IDiagnosticWriter
 {
     private const long MaximumBytes = 2L * 1024 * 1024;
     private readonly object _gate = new();

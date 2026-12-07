@@ -8,7 +8,6 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
 {
     private readonly EngineHost _engine;
     private readonly SynchronizationContext _context;
-    private readonly IEngineObservationHooks _observationHooks;
     private readonly Func<UiYield> _yieldForRender;
     private readonly string _currentBuildId;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
@@ -23,15 +22,12 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
     private bool _shutdownPrepared;
     private bool _disposed;
 
-    // scheduleHooks is retained only for pre-B3 test fixture source compatibility. It is never stored or called.
     public EngineRuntime(EngineHost engine, SynchronizationContext context,
-        IEngineObservationHooks observationHooks, IEngineScheduleHooks? scheduleHooks = null,
         Func<UiYield>? yieldForRender = null, string? currentBuildId = null)
     {
         _engine = engine;
         _context = context;
         engine.PostToOwner = action => context.Post(_ => action(), null);
-        _observationHooks = observationHooks;
         _yieldForRender = yieldForRender ?? (() => default);
         engine.YieldForRender = _yieldForRender;
         engine.ApplicationRuleStartedAt = ApplicationRuleMuseRamStartedAt;
@@ -169,11 +165,6 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
         if (!_shutdownRequested) _monitorTimer?.Change(desired, desired);
     }
 
-    void IEngineObservationHooks.AfterRuleStatesObserved() => _observationHooks.AfterRuleStatesObserved();
-    void IEngineObservationHooks.AfterReboundHistoryObserved() => _observationHooks.AfterReboundHistoryObserved();
-    void IEngineObservationHooks.AfterBenefitLearningObserved() => _observationHooks.AfterBenefitLearningObserved();
-    void IEngineObservationHooks.AfterLongTermRetryPermissionsUpdated(MemorySnapshot memory) =>
-        _observationHooks.AfterLongTermRetryPermissionsUpdated(memory);
     bool IEngineObservationHooks.TryUpdateSettings(Action<LocalSettings> mutate) => _engine.TryUpdateSettings(mutate).Succeeded;
     IEngineObservationHooks IEngineScheduleHooks.ObservationHooks => this;
     IEngineRunHooks IEngineScheduleHooks.CreateRunHooks() => new RuntimeRunHooks(this);

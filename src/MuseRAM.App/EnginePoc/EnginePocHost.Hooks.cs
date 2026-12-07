@@ -10,7 +10,6 @@ internal sealed partial class EnginePocHost
         return new UiYield(continuation => context.Post(_ => continuation(), null));
     }
 
-    public TimeSpan CurrentSessionUptime() => _runtime.CurrentSessionUptime();
     public string Text(string key, params object?[] args)
     {
         var texts = UiTextCatalog.For(UiLanguageCatalog.FromCode(_engine.Settings.LanguageCode));
@@ -18,15 +17,6 @@ internal sealed partial class EnginePocHost
         return args.Length == 0 ? text : string.Format(text, args);
     }
 
-    public bool TryUpdateSettings(Action<LocalSettings> mutate)
-    {
-        var result = _engine.TryUpdateSettings(mutate);
-        if (result.Succeeded) return true;
-        Log.Error("Unable to save settings.", result.Error!);
-        return false;
-    }
-
-    public void AfterLongTermRetryPermissionsUpdated(MemorySnapshot memory) => UpdateMetricsIfDue(memory);
     // These two observations were embedded in the window's metric rendering. They mutate
     // tracker state, so the headless version must keep them even though it renders no text.
     public void UpdateMetrics(MemorySnapshot memory)

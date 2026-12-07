@@ -201,7 +201,7 @@ public sealed class EngineStateCommandTests
     public Task RealChannelQueriesAreIndependentCopiesAndEventsAreLazy() => OnOwner(async context =>
     {
         var (host, directory) = Host();
-        using var runtime = new EngineRuntime(host, context, new Hooks());
+        using var runtime = new EngineRuntime(host, context);
         using var channel = new LoopbackEngineChannel(context);
         using var server = new EngineProtocolServer(host, runtime, channel);
         host.NotifyStateEvent(EngineEventKind.RuleStatesChanged);
@@ -250,7 +250,7 @@ public sealed class EngineStateCommandTests
     public Task RuntimeCommandsAndUiLogRunOnOwnerAndKeepExceptionText() => OnOwner(async context =>
     {
         var (host, _) = Host(false);
-        using var runtime = new EngineRuntime(host, context, new Hooks());
+        using var runtime = new EngineRuntime(host, context);
         using var channel = new LoopbackEngineChannel(context);
         using var server = new EngineProtocolServer(host, runtime, channel);
         using var client = new EngineClient(channel, context);
@@ -279,7 +279,7 @@ public sealed class EngineStateCommandTests
     public Task HealthEventsFollowStoredHourAndUseOwnerThread() => OnOwner(async context =>
     {
         var (host, _) = Host(false);
-        using var runtime = new EngineRuntime(host, context, new Hooks());
+        using var runtime = new EngineRuntime(host, context);
         using var channel = new LoopbackEngineChannel(context);
         using var server = new EngineProtocolServer(host, runtime, channel);
         using var client = new EngineClient(channel, context);
@@ -357,7 +357,7 @@ public sealed class EngineStateCommandTests
     public Task BackgroundUiLoggingPostsToClientContextAndShutdownDrainsWrites() => OnOwner(async context =>
     {
         var (host, _) = Host(false);
-        using var runtime = new EngineRuntime(host, context, new Hooks());
+        using var runtime = new EngineRuntime(host, context);
         using var channel = new LoopbackEngineChannel(context);
         using var server = new EngineProtocolServer(host, runtime, channel);
         using var client = new EngineClient(channel, context);
@@ -388,7 +388,7 @@ public sealed class EngineStateCommandTests
     public Task OverlappingDiagnosticClearsAreRejectedAcrossActualChannel() => OnOwner(async context =>
     {
         var (host, _) = Host(false);
-        using var runtime = new EngineRuntime(host, context, new Hooks());
+        using var runtime = new EngineRuntime(host, context);
         using var channel = new LoopbackEngineChannel(context);
         using var server = new EngineProtocolServer(host, runtime, channel);
         using var client = new EngineClient(channel, context);

@@ -5,6 +5,8 @@ namespace MuseRAM.Engine;
 
 public sealed partial class EngineHost
 {
+    internal event Action<string>? ObservationAdvanced;
+
     public async Task<EngineObservationOutcome> ObserveAsync(IEngineObservationHooks hooks)
     {
         PruneLastTrimHistory(Array.Empty<ProcessSnapshot>(), DateTimeOffset.UtcNow);
@@ -57,7 +59,7 @@ public sealed partial class EngineHost
         _candidateIdleReadiness = _candidateIdleTracker.Observe(_families, candidateIdleSettings, candidateObservedAt);
         _taskActivityTracker.Observe(_families, candidateObservedAt);
         NotifyStateEvent(Protocol.EngineEventKind.RuleStatesChanged);
-        hooks.AfterRuleStatesObserved();
+        ObservationAdvanced?.Invoke("rules");
         var learningRevision = _applicationBackoffTracker.LearningRevision;
         _applicationBackoffTracker.Observe(
             _families,
@@ -78,7 +80,7 @@ public sealed partial class EngineHost
         SynchronizeGlobalReclaimRunHistory(reboundObservedAt);
         SaveReboundHistoryIfDue(reboundObservedAt);
         NotifyStateEvent(Protocol.EngineEventKind.ReboundHistoryChanged);
-        hooks.AfterReboundHistoryObserved();
+        ObservationAdvanced?.Invoke("rebound");
         var activityProtection = CurrentProtectionRules();
         var activityProtectionContext = activityProtection.CreateContext(
             _families.SelectMany(family => family.Processes));
@@ -156,7 +158,7 @@ public sealed partial class EngineHost
         if (_applicationBackoffTracker.LearningRevision != learningRevision)
             SaveBenefitLearning();
         NotifyStateEvent(Protocol.EngineEventKind.BenefitLearningChanged);
-        hooks.AfterBenefitLearningObserved();
+        ObservationAdvanced?.Invoke("learning");
         _applicationBackoffTracker.UpdateLongTermRetryPermissions(
             _families,
             severeMemoryPressure,
@@ -165,7 +167,7 @@ public sealed partial class EngineHost
             DateTimeOffset.Now);
         ObservationRevision++;
         ProcessObservedAt = DateTimeOffset.Now;
-        hooks.AfterLongTermRetryPermissionsUpdated(_currentMemory);
+        ObservationAdvanced?.Invoke("retry");
         return new EngineObservationOutcome(true, applicationRules);
     }
 

@@ -1,0 +1,108 @@
+using MuseRAM.Core;
+using MuseRAM.Engine.Protocol;
+
+namespace MuseRAM.Engine;
+
+// The owner context is supplied by the executable's composition root, never by the UI client.
+public enum EngineStartupStage { Progress, History, Subsystems }
+
+public sealed class EngineHostRole : IDisposable
+{
+    internal EngineHost Engine { get; }
+    internal EngineRuntime Runtime { get; }
+    private readonly SynchronizationContext _context;
+    private EngineProtocolServer? _server;
+    private LoopbackEngineChannel? _channel;
+    private int _preparedStages;
+    private Task? _close;
+    internal Action<string>? LifecycleStep { get; set; }
+
+    public EngineHostRole(string version, SynchronizationContext context, Func<UiYield>? yieldForRender = null,
+        string? buildId = null, string? dataDirectory = null)
+        : this(new EngineHost(version, dataDirectory), context, yieldForRender, buildId) { }
+
+    internal EngineHostRole(EngineHost engine, SynchronizationContext context, Func<UiYield>? yieldForRender = null,
+        string? buildId = null)
+    {
+        Engine = engine;
+        _context = context;
+        Runtime = new(engine, context, yieldForRender: yieldForRender, currentBuildId: buildId);
+    }
+
+    public void Prepare(Action? afterHistory = null, Action? afterCaps = null, Action? afterFreezes = null,
+        Action? beforeHistory = null, Action<string, long>? reportMetric = null)
+    {
+        PrepareStage(EngineStartupStage.Progress, reportMetric: reportMetric);
+        PrepareStage(EngineStartupStage.History, beforeHistory: beforeHistory);
+        afterHistory?.Invoke();
+        PrepareStage(EngineStartupStage.Subsystems, afterCaps, afterFreezes);
+    }
+
+    public void PrepareStage(EngineStartupStage stage, Action? afterCaps = null, Action? afterFreezes = null,
+        Action<string, long>? reportMetric = null, Action? beforeHistory = null)
+    {
+        var bit = 1 << (int)stage;
+        if ((_preparedStages & bit) != 0) return;
+        _preparedStages |= bit;
+        switch (stage)
+        {
+            case EngineStartupStage.Progress:
+                Step("LoadProgressAndReboundHistory", () => Runtime.LoadProgressAndReboundHistory(reportMetric ?? ((metric, bytes) =>
+                    Runtime.PublishRunEvent(() => new(EngineEventKind.Metric, metric, Bytes: bytes)))));
+                Engine.NotifyCoreSnapshot(EngineSnapshotReason.StateChanged);
+                break;
+            case EngineStartupStage.History:
+                if (Engine.SettingsLoad.Migrated) Engine.DiagnosticLog.Info("Migrated settings.json to schema version 1.");
+                if (Engine.BenefitLearningLoad.Migrated)
+                    Engine.DiagnosticLog.Info($"Migrated benefit-learning.json to schema version {BenefitLearningStore.CurrentSchemaVersion}.");
+                beforeHistory?.Invoke();
+                Step("LoadActivityHistory", Runtime.LoadActivityHistory);
+                break;
+            case EngineStartupStage.Subsystems:
+                Step("LiftCapsLeftByPreviousRun", Runtime.LiftCapsLeftByPreviousRun);
+                afterCaps?.Invoke();
+                Step("ResumeFreezesLeftByPreviousRun", Runtime.ResumeFreezesLeftByPreviousRun);
+                afterFreezes?.Invoke();
+                Step("PruneHealth", Runtime.PruneHealth);
+                break;
+        }
+    }
+
+    // Must be called on the owner thread. Closing the previous endpoint clears leases before
+    // a replacement server starts accepting commands, including asynchronous deep-release cleanup.
+    public async Task<LoopbackEngineChannel> OpenConnectionAsync()
+    {
+        _server?.Dispose();
+        _channel?.Dispose();
+        await Runtime.ClientDisconnectedAsync();
+        _channel = new(_context);
+        _server = new(Engine, Runtime, _channel);
+        return _channel;
+    }
+
+    public Task StartAsync()
+    {
+        Prepare();
+        LifecycleStep?.Invoke("StartAsync");
+        return Runtime.StartAsync();
+    }
+
+    public Task CloseAsync(Func<Task>? drainClient = null, Action? removeForegroundHook = null,
+        Action? stopInterface = null) => _close ??= CloseCoreAsync(drainClient, removeForegroundHook, stopInterface);
+
+    private async Task CloseCoreAsync(Func<Task>? drainClient, Action? removeForegroundHook, Action? stopInterface)
+    {
+        LifecycleStep?.Invoke("DrainRefreshAsync");
+        await Runtime.DrainRefreshAsync();
+        if (drainClient is not null) await drainClient();
+        Step("BeginShutdown", Runtime.BeginShutdown);
+        removeForegroundHook?.Invoke();
+        Step("SaveShutdownState", Runtime.SaveShutdownState);
+        Step("StopMonitoring", Runtime.StopMonitoring);
+        stopInterface?.Invoke();
+        Step("CompleteShutdown", Runtime.CompleteShutdown);
+    }
+
+    private void Step(string name, Action action) { LifecycleStep?.Invoke(name); action(); }
+    public void Dispose() { _server?.Dispose(); Runtime.Dispose(); }
+}

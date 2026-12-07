@@ -4,7 +4,7 @@ using System.Reflection;
 namespace MuseRAM.Engine.Protocol;
 
 public enum EngineMessageKind { Hello, Snapshot, Event, Request, Response, ProcessSnapshot }
-public enum EngineRequestKind { GetCoreSnapshot, Optimize, GlobalReclaim, SetProcessSubscription, RefreshPreview, AcquireBusyLease, ReleaseBusyLease, PrepareDeepRelease, ExecuteDeepRelease, CompleteDeepRelease, CheckFreeze, Freeze, Thaw, ThawAll, UpdateSettings, SetStartWithWindows, ReplaceSettings, GetLongIdleStatus, SynchronizeStartupRegistration, ChangeLearning, ClearDiagnosticData, ClearHealthData, GetLearning, GetHealthHours, GetActivityHistory, AddActivityHistory, RecordUiCalibration, GetRuleStates, GetReboundData, ObserveReboundRate, WriteUiLog, SetHealthWindowVisible, RefreshObservation, SampleMemory, ForegroundProcessChanged, SessionEnding }
+public enum EngineRequestKind { GetCoreSnapshot, Optimize, GlobalReclaim, SetProcessSubscription, RefreshPreview, AcquireBusyLease, ReleaseBusyLease, PrepareDeepRelease, ExecuteDeepRelease, CompleteDeepRelease, CheckFreeze, Freeze, Thaw, ThawAll, UpdateSettings, SetStartWithWindows, ReplaceSettings, GetLongIdleStatus, SynchronizeStartupRegistration, ChangeLearning, ClearDiagnosticData, ClearHealthData, GetLearning, GetHealthHours, GetActivityHistory, AddActivityHistory, RecordUiCalibration, GetRuleStates, GetReboundData, ObserveReboundRate, WriteUiLog, SetHealthWindowVisible, RefreshObservation, SampleMemory, ForegroundProcessChanged, SessionEnding, SetWindowVisible }
 public enum EngineResponseStatus { Success, Timeout, ChannelClosed, ProtocolMismatch, InvalidMessage }
 public enum EngineSnapshotReason { Connected, Observation, MemorySample, Optimization, OptimizationCompleted, StateChanged }
 public enum EngineEventKind { ConnectionClosing, RunStarted, RunCompleted, Status, Plan, ResultFallback, Metric, Result, ApplicationReboundSummary, HistoryAdded, Thawed, BenefitLearningChanged, RuleStatesChanged, ReboundHistoryChanged, HealthStored, HealthSampled }
@@ -35,7 +35,7 @@ public sealed record EngineEvent(EngineEventKind Code, string? Detail = null,
 public sealed record EngineRequest(EngineRequestKind Command, OptimizeCommand? Optimize = null, ProcessSubscription? ProcessSubscription = null, bool RecordPreviewTransitions = true, BusyLeaseRequest? BusyLease = null, string? LeaseId = null,
     ExecuteDeepReleaseCommand? DeepRelease = null, bool Force = false, EngineApplicationIdentity? Identity = null,
     UpdateSettingsCommand? SettingsUpdate = null, bool? StartWithWindows = null, ReplaceSettingsCommand? SettingsReplacement = null, LearningCommand? Learning = null, DateTimeOffset? QueryTime = null,
-    ActivityHistoryEntry? HistoryEntry = null, string? HistoryLogText = null, UiCalibrationCommand? UiCalibration = null, bool IncludeGlobalReclaim = false, ReboundRateCommand? ReboundRate = null, UiLogCommand? UiLog = null, bool? HealthWindowVisible = null, int? ProcessId = null, bool WaitForRefresh = false);
+    ActivityHistoryEntry? HistoryEntry = null, string? HistoryLogText = null, UiCalibrationCommand? UiCalibration = null, bool IncludeGlobalReclaim = false, ReboundRateCommand? ReboundRate = null, UiLogCommand? UiLog = null, bool? HealthWindowVisible = null, int? ProcessId = null, bool WaitForRefresh = false, bool? WindowVisible = null);
 public sealed record EngineResponse(EngineResponseStatus Status, EngineCoreSnapshot? Snapshot = null, EngineRunResult? Run = null, EngineProcessSnapshot? ProcessSnapshot = null, BusyLeaseResult? BusyLease = null,
     DeepReleaseResult? DeepRelease = null, EngineFreezeResult? Freeze = null, SettingsCommandResult? SettingsResult = null, LongIdleStatusResult? LongIdleStatus = null, StateCommandResult? StateResult = null,
     LearningData? Learning = null, HealthHour[]? HealthHours = null, ActivityHistoryEntry[]? History = null, RuleDisplayState[]? Rules = null, ReboundData? Rebound = null, ReboundRateResult? Rate = null);
@@ -63,7 +63,8 @@ public sealed class EngineCoreSnapshot
     public long? RecentNetGainBytes { get; init; }
     public long CumulativeTrimBytes { get; init; }
     public long CumulativeNetGainBytes { get; init; }
-    public LocalSettings Settings { get; init; } = new();
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LocalSettings? Settings { get; set; }
     public long SettingsRevision { get; init; }
     public string? SettingsLoadError { get; init; }
     public bool SettingsMigrated { get; init; }

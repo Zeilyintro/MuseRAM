@@ -77,9 +77,6 @@ public sealed partial class EngineHost
     private long? _recentNetGainBytes;
     private readonly FrozenProcessStore _frozenProcessStore = new();
     private readonly MemoryCapStore _memoryCapStore = new();
-    private IEngineSubsystemHooks? _subsystemHooks;
-
-    public void AttachSubsystemHooks(IEngineSubsystemHooks hooks) => _subsystemHooks = hooks;
 
     private readonly string _currentAppVersion;
     private readonly Func<IReadOnlyList<ProcessSnapshot>>? _captureProcesses;
@@ -134,20 +131,15 @@ public sealed partial class EngineHost
 
     internal LocalSettingsLoadResult SettingsLoad { get; }
     internal BenefitLearningLoadResult BenefitLearningLoad { get; }
-    internal ref int CalibrationWriteGenerationReference() => ref _calibrationWriteGeneration;
-    internal ref int DiagnosticClearInProgressReference() => ref _diagnosticClearInProgress;
 
     internal MemoryStatusService MemoryStatus => _memoryStatus;
     internal ProcessSampler ProcessSampler => _processSampler;
     internal OptimizationPlanner Planner => _planner;
     internal OptimizationReboundTracker ReboundTracker => _reboundTracker;
     internal ApplicationReboundDetailTracker ApplicationReboundDetailTracker => _applicationReboundDetailTracker;
-    internal ApplicationReboundDetailTracker GlobalReclaimDetailTracker => _globalReclaimDetailTracker;
     internal ApplicationReboundBackoffTracker ApplicationBackoffTracker => _applicationBackoffTracker;
     internal ApplicationOptimizationRuleRuntime ApplicationRuleRuntime => _applicationRuleRuntime;
-    internal Dictionary<ApplicationRuleOutcomeAttributionKey, HashSet<ApplicationRuleTargetReference>> ApplicationRuleOutcomeAttributions => _applicationRuleOutcomeAttributions;
     internal BackgroundActivityTracker ActivityTracker => _activityTracker;
-    internal BackgroundActivityTracker StrictActivityTracker => _strictActivityTracker;
     internal CandidateIdleTracker CandidateIdleTracker => _candidateIdleTracker;
     internal LocalSettingsStore SettingsStore => _settingsStore;
     internal ActivityHistoryStore HistoryStore => _historyStore;
@@ -164,8 +156,6 @@ public sealed partial class EngineHost
     internal ProcessCpuCalibrationTracker ProcessCpuCalibrationTracker => _processCpuCalibrationTracker;
     internal ActivityThresholdShadowTracker ActivityThresholdShadowTracker => _activityThresholdShadowTracker;
     internal DiagnosticLog DiagnosticLog => _diagnosticLog;
-    internal IReadOnlyList<ApplicationOptimizationRuleTargetProgress> PendingApplicationRuleProgress { get => _pendingApplicationRuleProgress; set => _pendingApplicationRuleProgress = value; }
-    internal object CalibrationWriteQueueGate => _calibrationWriteQueueGate;
     internal Dictionary<int, DateTimeOffset> LastTrimTimes => _lastTrimTimes;
     internal Dictionary<int, long> LastTrimProcessStartTimes => _lastTrimProcessStartTimes;
     public LocalSettings Settings
@@ -190,16 +180,8 @@ public sealed partial class EngineHost
     internal int CalibrationWriteGeneration { get => _calibrationWriteGeneration; set => _calibrationWriteGeneration = value; }
     internal int DiagnosticClearInProgress { get => _diagnosticClearInProgress; set => _diagnosticClearInProgress = value; }
     internal List<RuntimeActivityProgress> PendingRuntimeActivities { get => _pendingRuntimeActivities; set => _pendingRuntimeActivities = value; }
-    internal List<RuntimeTrimProgress> PendingRuntimeTrimHistory { get => _pendingRuntimeTrimHistory; set => _pendingRuntimeTrimHistory = value; }
     internal List<ReboundHistoryRun> ReboundRunHistory => _reboundRunHistory;
     internal Dictionary<string, ApplicationOptimizationRuleExecutionState> ApplicationRuleStates => _applicationRuleStates;
-    internal OptimizationRunKind PendingReboundRunKind { get => _pendingReboundRunKind; set => _pendingReboundRunKind = value; }
-    internal int NextReboundRunSequence { get => _nextReboundRunSequence; set => _nextReboundRunSequence = value; }
-    internal int? ActiveReboundRunSequence { get => _activeReboundRunSequence; set => _activeReboundRunSequence = value; }
-    internal int? ActiveGlobalReclaimRunSequence { get => _activeGlobalReclaimRunSequence; set => _activeGlobalReclaimRunSequence = value; }
-    internal DateTimeOffset? LastReboundHistorySaveAt { get => _lastReboundHistorySaveAt; set => _lastReboundHistorySaveAt = value; }
-    internal HashSet<string> FirstBootAnchorExceededScopeKeys => _firstBootAnchorExceededScopeKeys;
-    internal Dictionary<string, string> FirstBootAnchorPendingLaunchesByScope => _firstBootAnchorPendingLaunchesByScope;
     internal DateTimeOffset ScheduledOptimizationAnchor { get => _scheduledOptimizationAnchor; set => _scheduledOptimizationAnchor = value; }
     internal DateTimeOffset LastSuccessfulOptimizationAt { get => _lastSuccessfulOptimizationAt; set => _lastSuccessfulOptimizationAt = value; }
     internal DateTimeOffset? AutomaticOptimizationSafetyAnchor { get => _automaticOptimizationSafetyAnchor; set => _automaticOptimizationSafetyAnchor = value; }

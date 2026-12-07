@@ -31,7 +31,6 @@
     <None Include="..\..\src\MuseRAM.Engine\EngineHost*.cs" Link="Fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.Engine\EngineProtocolServer*.cs" Link="Fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.Engine\DeepRelease*.cs" Link="Fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\src\MuseRAM.Engine\IEngineSubsystemHooks.cs" Link="Fixtures\IEngineSubsystemHooks.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.Engine\IEngineRunHooks.cs" Link="Fixtures\IEngineRunHooks.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.Engine\IEngineScheduleHooks.cs" Link="Fixtures\IEngineScheduleHooks.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.Engine\IEngineObservationHooks.cs" Link="Fixtures\IEngineObservationHooks.cs" CopyToOutputDirectory="PreserveNewest" />
@@ -41,6 +40,7 @@
     <None Include="..\..\src\MuseRAM.App\MainWindow.xaml.cs" Link="Fixtures\MainWindow.xaml.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\ExpansionMotion.cs" Link="Fixtures\ExpansionMotion.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\AppState.cs" Link="Fixtures\AppState.cs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\MuseRAM.App\AppEngineConnection.cs" Link="Fixtures\AppEngineConnection.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\App.xaml.cs" Link="Fixtures\App.xaml.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\StartupThemedDialog.cs" Link="Fixtures\StartupThemedDialog.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\TrayMemoryIcon.cs" Link="Fixtures\TrayMemoryIcon.cs" CopyToOutputDirectory="PreserveNewest" />

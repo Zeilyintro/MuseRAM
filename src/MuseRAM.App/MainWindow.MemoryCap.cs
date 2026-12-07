@@ -18,7 +18,6 @@ public partial class MainWindow
 
     private void InitializeMemoryCaps()
     {
-        LiftCapsLeftByPreviousRun();
         _foregroundHookProc = OnForegroundChanged;
         _foregroundHook = SetWinEventHook(EventSystemForeground, EventSystemForeground, IntPtr.Zero,
             _foregroundHookProc, 0, 0, WinEventOutOfContext);
@@ -60,7 +59,6 @@ public partial class MainWindow
 
 
     /// <summary>A crash or kill must not leave a cap behind: lift whatever the last run recorded.</summary>
-    private void LiftCapsLeftByPreviousRun() => _runtime.LiftCapsLeftByPreviousRun();
 
     private delegate void WinEventDelegate(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId,
         uint threadId, uint time);

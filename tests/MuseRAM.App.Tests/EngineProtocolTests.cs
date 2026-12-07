@@ -110,6 +110,9 @@ public sealed class EngineProtocolTests(ITestOutputHelper output)
             engine.CumulativeNetGainBytes = -89;
             engine.ActiveOptimizationRunId = "运行-42";
             runtime.RestoredSessionUptime = TimeSpan.FromHours(2);
+            // Server-side record of every core snapshot frame actually encoded; the client may coalesce.
+            var published = new List<EngineCoreSnapshot>();
+            channel.ClientFrameEncoded += (message, _) => { if (message.Snapshot is { } encoded) published.Add(encoded); };
             using var client = new EngineClient(channel, context);
             var snapshots = new List<EngineCoreSnapshot>();
             var first = new TaskCompletionSource<EngineCoreSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -154,9 +157,10 @@ public sealed class EngineProtocolTests(ITestOutputHelper output)
             Assert.True(final.Snapshot!.IsBusy);
             Assert.Equal(snapshots.Select(s => s.Revision).Distinct().Count(), snapshots.Count);
             Assert.True(snapshots.Zip(snapshots.Skip(1)).All(pair => pair.First.Revision < pair.Second.Revision));
-            Assert.Contains(snapshots, s => s.Reason == EngineSnapshotReason.Observation);
-            Assert.Contains(snapshots, s => s.Reason == EngineSnapshotReason.MemorySample);
-            Assert.Contains(snapshots, s => s.Reason == EngineSnapshotReason.OptimizationCompleted && !s.IsBusy);
+            Assert.Contains(published, s => s.Reason == EngineSnapshotReason.Observation);
+            Assert.Contains(published, s => s.Reason == EngineSnapshotReason.MemorySample);
+            Assert.Contains(published, s => s.Reason == EngineSnapshotReason.OptimizationCompleted && !s.IsBusy);
+            Assert.True(published.Zip(published.Skip(1)).All(pair => pair.First.Revision < pair.Second.Revision));
             var bytes = EngineMessageCodec.Encode(new() { Kind = EngineMessageKind.Snapshot,
                 Revision = final.Snapshot.Revision, Snapshot = final.Snapshot });
             output.WriteLine($"Representative snapshot: {bytes.Length} framed bytes; {bytes.Length - 4} UTF-8 JSON bytes.");
@@ -231,12 +235,20 @@ public sealed class EngineProtocolTests(ITestOutputHelper output)
         channel.HostReceived += decoded =>
         {
             Assert.Equal(context.OwnerThread, Environment.CurrentManagedThreadId);
+            if (decoded.Message!.Kind == EngineMessageKind.Hello)
+            {
+                channel.SendToClient(new() { Kind = EngineMessageKind.Hello, Hello = new() });
+                channel.SendToClient(new() { Kind = EngineMessageKind.Snapshot, Revision = 0,
+                    Snapshot = new() { Revision = 0, Reason = EngineSnapshotReason.Connected, Settings = new() } });
+                return;
+            }
             requests.Add(decoded.Message!);
             if (requests.Count != 2) return;
             foreach (var request in requests.AsEnumerable().Reverse())
                 channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = request.RequestId,
                     Revision = request.RequestId!.Value, Response = new(EngineResponseStatus.Success, new() { Revision = request.RequestId!.Value }) });
         };
+        await client.ConnectAsync();
         var a = client.GetCoreSnapshotAsync();
         var b = client.GetCoreSnapshotAsync();
         Assert.Equal(1, (await a).Snapshot!.Revision);
@@ -385,7 +397,17 @@ public sealed class EngineProtocolTests(ITestOutputHelper output)
         engine.Settings.GlobalReclaimStartupDelayEnabled = false;
         engine.Settings.LongIdleOptimizationEnabled = false;
         var hooks = new Hooks();
-        var runtime = new EngineRuntime(engine, context, hooks, hooks) { IsVisible = true };
+        var runtime = new EngineRuntime(engine, context) { IsVisible = true };
+        engine.ObservationAdvanced += phase =>
+        {
+            switch (phase)
+            {
+                case "rules": hooks.AfterRuleStatesObserved(); break;
+                case "rebound": hooks.AfterReboundHistoryObserved(); break;
+                case "learning": hooks.AfterBenefitLearningObserved(); break;
+                case "retry": hooks.AfterLongTermRetryPermissionsUpdated(engine.CurrentMemory); break;
+            }
+        };
         hooks.Runtime = runtime;
         return (engine, hooks, runtime);
     }

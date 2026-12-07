@@ -1,4 +1,3 @@
-using System.Windows.Threading;
 using MuseRAM.Core;
 using MuseRAM.Engine.Protocol;
 
@@ -7,25 +6,61 @@ namespace MuseRAM.App;
 public partial class MainWindow
 {
     private EngineClient? _engineClient;
-    private EngineProtocolServer? _protocolServer;
     private bool _coreSnapshotRestored;
 
     private void InitializeEngineClient()
     {
-        var context = new DispatcherSynchronizationContext(Dispatcher, DispatcherPriority.Background);
-        var channel = new LoopbackEngineChannel(context);
-        _protocolServer = new EngineProtocolServer(_engine, _runtime, channel);
-        _engineClient = new EngineClient(channel, context);
-        _engineClient.SnapshotReceived += ApplyCoreSnapshot;
+        _engineClient!.SnapshotReceived += ApplyCoreSnapshot;
         _engineClient.EventReceived += ApplyEngineEvent;
         _engineClient.ProcessSnapshotReceived += ApplyProcessSnapshot;
-        _engineClient.Connect();
+        _engineClient.ConnectionChanged += ApplyConnectionStatus;
     }
+
+    private void ApplyConnectionStatus(EngineResponseStatus status)
+    {
+        if (_exitRequested) return;
+        var connected = status == EngineResponseStatus.Success;
+        ApplyBusyState(!connected || _engineClient!.LatestSnapshot?.IsBusy == true);
+        if (!connected)
+        {
+            _connectionStatusBeforeDisconnect ??= _state.Status;
+            _coreSnapshotRestored = false;
+            _processSubscription = new();
+            _state.Status = T(status == EngineResponseStatus.ProtocolMismatch ? "EngineVersionMismatch" : "EngineDisconnected");
+        }
+        else
+        {
+            _state.Status = _connectionStatusBeforeDisconnect ?? _state.Status;
+            _connectionStatusBeforeDisconnect = null;
+            AcceptSettings(_engineClient!.SettingsRevision, _engineClient.CurrentSettings);
+            _uiLanguage = UiLanguageCatalog.FromCode(_settings.LanguageCode);
+            ApplyLanguage(_uiLanguage);
+            LoadSettingsIntoControls();
+            _processSnapshot = new();
+            UpdateProcessSubscription();
+            _ = _engineClient.SetWindowVisibleAsync(IsVisible);
+            _ = _engineClient.SetHealthWindowVisibleAsync(IsVisible && WindowState != System.Windows.WindowState.Minimized);
+            RefreshLearningData();
+            RefreshHistoryData();
+            if (_currentPageName == "HistoryPage" && _historyAnalysisTab == "Rebound") RefreshReboundAnalysis();
+            RefreshProtectedList();
+            RefreshApplicationRuleList();
+            if (_currentPageName == "HealthPage") RefreshHealthReport();
+        }
+    }
+
+    private string? _connectionStatusBeforeDisconnect;
 
     private void ApplyCoreSnapshot(EngineCoreSnapshot snapshot)
     {
         if (_exitRequested) return;
-        AcceptSettings(snapshot.SettingsRevision, snapshot.Settings);
+        if (snapshot.Reason == EngineSnapshotReason.Connected)
+        {
+            _settingsView.Reset();
+            _previousAvailablePhysicalBytes = null;
+            _lastMemoryMetricsAt = null;
+        }
+        AcceptSettings(_engineClient!.SettingsRevision, _engineClient.CurrentSettings);
         ApplyBusyState(snapshot.IsBusy);
         if (!_coreSnapshotRestored)
         {
@@ -53,11 +88,7 @@ public partial class MainWindow
         }
     }
 
-    private void ApplyInitialSettings(EngineCoreSnapshot snapshot)
-    {
-        _engineClient!.AcceptInitialSnapshot(snapshot);
-        AcceptSettings(snapshot.SettingsRevision, snapshot.Settings);
-    }
+    private void ApplyInitialSettings() => AcceptSettings(_engineClient!.SettingsRevision, _engineClient.CurrentSettings);
 
     private void AcceptSettings(long revision, LocalSettings settings) => _settingsView.Accept(revision, settings);
 

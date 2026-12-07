@@ -7,6 +7,7 @@ public sealed partial class EngineClient
 {
     internal async Task DrainStateRequestsAsync()
     {
+        await _settingsTail;
         await _stateQueue;
         // A round trip also drains previously posted telemetry and UI log messages.
         await GetCoreSnapshotAsync();
@@ -23,11 +24,11 @@ public sealed partial class EngineClient
     public Task<EngineResponse> SetHealthWindowVisibleAsync(bool visible) =>
         SendAsync(new(EngineRequestKind.SetHealthWindowVisible, HealthWindowVisible: visible), Timeout.InfiniteTimeSpan);
     public UiLogWriter DiagnosticLog => new(this);
-    public sealed class UiLogWriter(EngineClient client) : MuseRAM.Engine.DiagnosticLog
+    public sealed class UiLogWriter(EngineClient client) : IDiagnosticWriter
     {
-        public override void Info(string message) => Write(UiLogLevel.Info, message, null);
-        public override void Warning(string message, Exception? exception = null) => Write(UiLogLevel.Warning, message, exception);
-        public override void Error(string message, Exception? exception = null) => Write(UiLogLevel.Error, message, exception);
+        public void Info(string message) => Write(UiLogLevel.Info, message, null);
+        public void Warning(string message, Exception? exception = null) => Write(UiLogLevel.Warning, message, exception);
+        public void Error(string message, Exception? exception = null) => Write(UiLogLevel.Error, message, exception);
         private void Write(UiLogLevel level, string message, Exception? exception) =>
             _ = client.SendAsync(new(EngineRequestKind.WriteUiLog,
                 UiLog: new(level, message, exception?.GetType().Name, exception?.Message)), Timeout.InfiniteTimeSpan);
@@ -36,6 +37,7 @@ public sealed partial class EngineClient
     private Task _stateQueue = Task.CompletedTask;
     private Task<EngineResponse> QueueStateAsync(EngineRequest request)
     {
+        var generation = _generation;
         var previous = _stateQueue;
         var next = ExecuteAsync();
         _stateQueue = next;
@@ -43,6 +45,7 @@ public sealed partial class EngineClient
         async Task<EngineResponse> ExecuteAsync()
         {
             try { await previous; } catch { /* A failed transport must not stall later requests. */ }
+            if (generation != _generation) return new(EngineResponseStatus.ChannelClosed);
             return await SendAsync(request, Timeout.InfiniteTimeSpan);
         }
     }

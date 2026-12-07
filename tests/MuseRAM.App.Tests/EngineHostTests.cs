@@ -246,8 +246,23 @@ public sealed class EngineHostTests
         public void UpdateMetrics(MemorySnapshot memory) => throw new InvalidOperationException("No trim.");
     }
 
-    private sealed class RecordingHooks(EngineHost host) : IEngineObservationHooks
+    private sealed class RecordingHooks : IEngineObservationHooks
     {
+        private readonly EngineHost host;
+        internal RecordingHooks(EngineHost host)
+        {
+            this.host = host;
+            host.ObservationAdvanced += phase =>
+            {
+                switch (phase)
+                {
+                    case "rules": AfterRuleStatesObserved(); break;
+                    case "rebound": AfterReboundHistoryObserved(); break;
+                    case "learning": AfterBenefitLearningObserved(); break;
+                    case "retry": AfterLongTermRetryPermissionsUpdated(host.CurrentMemory); break;
+                }
+            };
+        }
         public List<string> Calls { get; } = new();
         public void AfterRuleStatesObserved() => Calls.Add("rules");
         public void AfterReboundHistoryObserved() => Calls.Add("rebound");
@@ -338,7 +353,6 @@ public sealed class EngineHostTests
         var directory = Path.Combine(Path.GetTempPath(), "museram-health-" + Guid.NewGuid().ToString("N"));
         var host = new EngineHost("test", directory);
         host.Settings.DiagnosticDataCollectionEnabled = false;
-        host.AttachSubsystemHooks(new RecordingSubsystemHooks());
 
         host.FlushHealth();
 
@@ -356,24 +370,21 @@ public sealed class EngineHostTests
         var previous = DateTimeOffset.Now.AddHours(-1);
         host.HealthAccumulator.Observe(previous, host.CurrentMemory, Array.Empty<ProcessFamilySnapshot>());
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        host.AttachSubsystemHooks(new RecordingSubsystemHooks
+        host.ReadHealthCompositionForTest = () => null;
+        host.HealthPersistedForTest = () =>
         {
-            HealthCalls = new List<string>(),
-            Stored = () =>
+            try
             {
-                try
-                {
-                    Assert.True(Thread.CurrentThread.IsThreadPoolThread);
-                    var hours = host.LoadHealthHours(DateTimeOffset.Now, live: null);
-                    Assert.Contains(hours, hour => hour.Start == HealthRecordingPolicy.HourStart(previous));
-                    completed.SetResult();
-                }
-                catch (Exception exception)
-                {
-                    completed.SetException(exception);
-                }
+                Assert.True(Thread.CurrentThread.IsThreadPoolThread);
+                var hours = host.LoadHealthHours(DateTimeOffset.Now, live: null);
+                Assert.Contains(hours, hour => hour.Start == HealthRecordingPolicy.HourStart(previous));
+                completed.SetResult();
             }
-        });
+            catch (Exception exception)
+            {
+                completed.SetException(exception);
+            }
+        };
 
         try
         {
@@ -405,37 +416,13 @@ public sealed class EngineHostTests
         Assert.True(outcome.MemorySnapshotAvailable);
         Assert.NotNull(host.HealthAccumulator.Snapshot());
         Assert.False(Directory.Exists(directory));
-        // After attachment the same observation invokes UI reads synchronously in order.
+        // The test seam records the same sampling points in their original synchronous order.
         var calls = new List<string>();
-        host.AttachSubsystemHooks(new RecordingSubsystemHooks { HealthCalls = calls });
+        host.HealthSamplingStep = calls.Add;
+        host.ReadHealthCompositionForTest = () => null;
         await host.ObserveAsync(new RecordingHooks(host));
         Assert.Equal(new[] { "keep", "composition", "visible" }, calls);
         Assert.False(Directory.Exists(directory));
     }
 
-    private sealed class RecordingSubsystemHooks : IEngineSubsystemHooks
-    {
-        public Action<IReadOnlyList<ThawResult>, bool>? Thawed { get; init; }
-        public Action? Stored { get; init; }
-        public List<string>? HealthCalls { get; init; }
-        public void AfterThaw(IReadOnlyList<ThawResult> results, bool announce) =>
-            (Thawed ?? throw new InvalidOperationException("Unexpected thaw callback."))(results, announce);
-        public void KeepHealthSelfReading() =>
-            (HealthCalls ?? throw new InvalidOperationException("Unexpected self reading.")).Add("keep");
-        public MemoryComposition? ReadComposition()
-        {
-            (HealthCalls ?? throw new InvalidOperationException("Unexpected composition read.")).Add("composition");
-            return null;
-        }
-        public bool IsHealthWindowVisible
-        {
-            get
-            {
-                (HealthCalls ?? throw new InvalidOperationException("Unexpected visibility read.")).Add("visible");
-                return false;
-            }
-        }
-        public void AfterHealthStored() =>
-            (Stored ?? throw new InvalidOperationException("No hour should finish."))();
-    }
 }

@@ -7,19 +7,23 @@ public partial class MainWindow
 {
     private EngineProcessSnapshot _processSnapshot = new();
     private ProcessSubscription _processSubscription = new();
-    private LocalSettings ProcessDisplaySettings => _processSnapshot.Settings ?? _engineClient?.LatestSnapshot?.Settings ?? new();
+    private LocalSettings ProcessDisplaySettings => _processSnapshot.Settings ?? _engineClient?.CurrentSettings ?? new();
 
     private void UpdateProcessSubscription(bool recordTransitions = true)
     {
         if (_engineClient is null) return;
-        // Protection/rules/history/health also inspect running families; Custom does not.
-        var subscription = new ProcessSubscription(IsVisible && _currentPageName != "CustomPage",
-            IsVisible && _currentPageName == "OverviewPage",
-            IsVisible && _currentPageName is "ProcessesPage" or "OverviewPage",
-            IsVisible && SmoothScroll.IsGliding);
+        var subscription = ProcessSubscriptionForPage(IsVisible, _currentPageName, _historyAnalysisTab, SmoothScroll.IsGliding);
         if (subscription == _processSubscription) return;
         _processSubscription = subscription;
         _ = _engineClient.SetProcessSubscriptionAsync(subscription, recordTransitions);
+    }
+
+    internal static ProcessSubscription ProcessSubscriptionForPage(bool visible, string page, string historyTab, bool gliding = false)
+    {
+        var processes = visible && (page is "OverviewPage" or "ProcessesPage" or "ProtectionPage" or
+            "ApplicationRulesPage" or "HealthPage" || page == "HistoryPage" && historyTab == "Learning");
+        return new(processes, visible && page == "OverviewPage",
+            visible && page is "ProcessesPage" or "OverviewPage", processes && gliding);
     }
 
     private void RequestProcessRefresh()

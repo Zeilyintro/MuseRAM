@@ -10,7 +10,7 @@ namespace MuseRAM.App.Tests;
 public sealed class SettingsProtocolTests
 {
     private static EngineHost Host() => new("test", Path.Combine(Path.GetTempPath(), "museram-b4a-" + Guid.NewGuid().ToString("N")), () => []);
-    private static EngineRuntime Runtime(EngineHost host) => new(host, SynchronizationContext.Current ?? new SynchronizationContext(), new Hooks());
+    private static EngineRuntime Runtime(EngineHost host) => new(host, SynchronizationContext.Current ?? new SynchronizationContext());
     private static UpdateSettingsCommand Command(EngineHost host, Action<LocalSettings> mutate, params SettingsEffect[] effects)
     {
         var before = host.Settings.DeepClone();
@@ -225,7 +225,7 @@ public sealed class SettingsProtocolTests
         var registered = false;
         host.ApplyStartupPreference = enabled => registered = enabled;
         host.ReadStartupPreference = () => registered;
-        using var runtime = new EngineRuntime(host, context, new Hooks());
+        using var runtime = new EngineRuntime(host, context);
         using var channel = new LoopbackEngineChannel(context);
         using var server = new EngineProtocolServer(host, runtime, channel);
         using var client = new EngineClient(channel, context);
@@ -293,7 +293,7 @@ public sealed class SettingsProtocolTests
         var host = Host();
         var attempts = 0;
         host.PersistSettingsOverride = _ => { if (++attempts == 1) throw new IOException("first fails"); };
-        using var runtime = new EngineRuntime(host, context, new Hooks());
+        using var runtime = new EngineRuntime(host, context);
         using var channel = new LoopbackEngineChannel(context);
         using var server = new EngineProtocolServer(host, runtime, channel);
         using var client = new EngineClient(channel, context);
@@ -342,7 +342,7 @@ public sealed class SettingsProtocolTests
     {
         var host = Host();
         host.PersistSettingsOverride = _ => { };
-        using var runtime = new EngineRuntime(host, context, new Hooks());
+        using var runtime = new EngineRuntime(host, context);
         using var channel = new LoopbackEngineChannel(context);
         using var server = new EngineProtocolServer(host, runtime, channel);
         using var client = new EngineClient(channel, context);
@@ -362,7 +362,7 @@ public sealed class SettingsProtocolTests
         var host = Host();
         host.Settings.DiagnosticDataCollectionEnabled = true;
         host.PersistSettingsOverride = _ => throw new IOException("read-only");
-        using var runtime = new EngineRuntime(host, context, new Hooks());
+        using var runtime = new EngineRuntime(host, context);
         using var channel = new LoopbackEngineChannel(context);
         using var server = new EngineProtocolServer(host, runtime, channel);
         using var client = new EngineClient(channel, context);
@@ -384,7 +384,7 @@ public sealed class SettingsProtocolTests
         var host = Host();
         var states = new List<bool>();
         host.PersistSettingsOverride = settings => states.Add(settings.TrayClickOpensMainWindow);
-        using var runtime = new EngineRuntime(host, context, new Hooks());
+        using var runtime = new EngineRuntime(host, context);
         using var channel = new LoopbackEngineChannel(context);
         using var server = new EngineProtocolServer(host, runtime, channel);
         using var client = new EngineClient(channel, context);

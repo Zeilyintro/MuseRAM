@@ -10,10 +10,10 @@ internal sealed class TrayIconHost : IDisposable
     private readonly TrayMemoryIconController _trayMemoryIconController = new();
     // Borrowed from MainWindow; the window disposes it after this host.
     private readonly Icon _applicationIcon;
-    private readonly DiagnosticLog _diagnosticLog;
+    private readonly IDiagnosticWriter _diagnosticLog;
     private bool _trayMemoryIconFailureLogged;
 
-    public TrayIconHost(Icon applicationIcon, DiagnosticLog diagnosticLog)
+    public TrayIconHost(Icon applicationIcon, IDiagnosticWriter diagnosticLog)
     {
         _applicationIcon = applicationIcon;
         _diagnosticLog = diagnosticLog;

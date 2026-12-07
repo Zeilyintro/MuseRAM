@@ -77,7 +77,6 @@ public partial class MainWindow
 
     private void InitializeHealth()
     {
-        _runtime.PruneHealth();
         _ = _engineClient!.SetHealthWindowVisibleAsync(IsVisible && WindowState != WindowState.Minimized);
         StateChanged += (_, _) => _ = _engineClient!.SetHealthWindowVisibleAsync(IsVisible && WindowState != WindowState.Minimized);
         var timer = new DispatcherTimer { Interval = HealthBadgeStartupDelay };
