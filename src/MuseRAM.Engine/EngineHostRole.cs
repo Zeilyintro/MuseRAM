@@ -16,6 +16,19 @@ public sealed class EngineHostRole : IDisposable
     private readonly IEngineSystemEvents? _systemEvents;
     private int _preparedStages;
     private Task? _close;
+    public event Action? ExitRequested;
+    public event Action? InterfaceReady;
+    public event Action<EngineNotification>? NotificationRequested;
+    public bool HasInterface => _server?.IsConnected == true;
+    public void NotifyInterface(EngineEvent notification) => _server?.SendEvent(notification);
+    public Task DisconnectInterfaceAsync()
+    {
+        _server?.Dispose();
+        _server = null;
+        _channel?.Dispose();
+        _channel = null;
+        return Runtime.ClientDisconnectedAsync();
+    }
     internal Action<string>? LifecycleStep { get; set; }
 
     public EngineHostRole(string version, SynchronizationContext context, Func<UiYield>? yieldForRender = null,
@@ -88,6 +101,9 @@ public sealed class EngineHostRole : IDisposable
         await Runtime.ClientDisconnectedAsync();
         _channel = transport;
         _server = new(Engine, Runtime, _channel);
+        _server.ExitRequested += () => ExitRequested?.Invoke();
+        _server.InterfaceReady += () => InterfaceReady?.Invoke();
+        _server.NotificationRequested += notification => NotificationRequested?.Invoke(notification);
     }
 
     public Task StartAsync()

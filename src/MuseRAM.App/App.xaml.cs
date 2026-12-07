@@ -6,9 +6,7 @@ namespace MuseRAM.App;
 
 public partial class App : System.Windows.Application
 {
-    private const string SingleInstanceActivationName = @"Local\MuseRAM.Activate.9F099702-2E27-47BE-93A8-B538DC2E57F4";
     private SingleInstanceGuard? _singleInstance;
-    private SingleInstanceActivation? _singleInstanceActivation;
 
     static App()
     {
@@ -20,9 +18,9 @@ public partial class App : System.Windows.Application
         HoverTip.Install();
         SmoothScroll.Install();
         base.OnStartup(e);
-        AppDataPaths.MigrateLegacyAuxiliaryFiles();
         if (UpdateCompletionService.IsRequested(e.Args))
         {
+            AppDataPaths.MigrateLegacyAuxiliaryFiles();
             try
             {
                 if (!await UpdateCompletionService.TryCompleteAsync(e.Args))
@@ -46,58 +44,34 @@ public partial class App : System.Windows.Application
             }
         }
 
-        _singleInstance = new SingleInstanceGuard(ProcessInstanceNames.SingleInstanceMutexName);
-        using var currentProcess = Process.GetCurrentProcess();
-        var processName = Path.GetFileNameWithoutExtension(Environment.ProcessPath) ?? currentProcess.ProcessName;
-        var currentProcessStartedAtUtc = currentProcess.StartTime.ToUniversalTime();
-        if (!_singleInstance.IsPrimary || SingleInstanceGuard.HasOlderProcess(
-                processName,
-                Environment.ProcessId,
-                currentProcessStartedAtUtc))
+        _singleInstance = new SingleInstanceGuard(ProcessInstanceNames.InterfaceMutexName);
+        if (!_singleInstance.IsPrimary) { Shutdown(); return; }
+        try
         {
-            var activationSignaled = SingleInstanceActivation.TrySignal(SingleInstanceActivationName);
-            var settings = new LocalSettingsStore().Load();
-            if (settings.DiagnosticDataCollectionEnabled)
-            {
-                new DiagnosticLog().Info(
-                    $"[DEBUG-MYDOCK] duplicate-instance-startup; ActivationSignaled={activationSignaled}");
-            }
-            if (activationSignaled)
-            {
-                Shutdown();
-                return;
-            }
-            var language = UiLanguageCatalog.FromCode(settings.LanguageCode);
-            var text = UiTextCatalog.For(language);
-            StartupThemedDialog.Show(
-                text["AlreadyRunningTitle"],
-                text["AlreadyRunningMessage"],
-                text["DialogOk"],
-                SystemThemeService.IsLightTheme(),
-                family: ThemePalette.Parse(settings.ColorTheme));
-            Shutdown();
-            return;
-        }
-
-        var connection = await AppEngineConnection.CreateAsync(Dispatcher);
-        var mainWindow = new MainWindow(connection.Client, connection.Lifetime);
-        MainWindow = mainWindow;
-        _singleInstanceActivation = new SingleInstanceActivation(
-            SingleInstanceActivationName,
-            () => Dispatcher.BeginInvoke(mainWindow.RestoreFromExternalActivation));
-        if (mainWindow.StartsHidden)
-        {
-            await mainWindow.InitializeAsync();
-        }
-        else
-        {
+            var pipeIndex = Array.IndexOf(e.Args, "--pipe");
+            var pipeName = pipeIndex >= 0 && pipeIndex + 1 < e.Args.Length
+                ? e.Args[pipeIndex + 1] : MuseRAM.Engine.Protocol.NamedPipeEngineListener.CreatePipeName();
+            var connection = await AppEngineConnection.ConnectInterfaceAsync(Dispatcher, pipeName);
+            var mainWindow = new MainWindow(connection.Client, connection.Lifetime);
+            MainWindow = mainWindow;
             mainWindow.Show();
+            await mainWindow.InitializeAsync();
+            await connection.Client.InterfaceReadyAsync();
+        }
+        catch (Exception exception)
+        {
+            var settings = new LocalSettingsStore().Load();
+            var text = UiTextCatalog.For(UiLanguageCatalog.FromCode(settings.LanguageCode));
+            StartupThemedDialog.Show(text["EngineStartupFailureTitle"],
+                text["EngineStartupFailureMessage"] + "\n" + exception.Message,
+                text["DialogOk"], SystemThemeService.IsLightTheme(), error: true,
+                family: ThemePalette.Parse(settings.ColorTheme));
+            Shutdown(1);
         }
     }
 
     protected override void OnExit(ExitEventArgs e)
     {
-        _singleInstanceActivation?.Dispose();
         _singleInstance?.Dispose();
         base.OnExit(e);
     }

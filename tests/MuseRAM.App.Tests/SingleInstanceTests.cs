@@ -18,11 +18,14 @@ public sealed class SingleInstanceTests
     [Fact]
     public void PrimaryInstanceFallbackChecksOnlyProcessesThatStartedEarlier()
     {
-        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "App.xaml.cs"));
-
-        Assert.Contains("SingleInstanceGuard.HasOlderProcess(", source);
-        Assert.Contains("currentProcess.StartTime.ToUniversalTime()", source);
-        Assert.DoesNotContain("SingleInstanceGuard.HasOtherProcess(", source);
+        // Two-process split: the engine role owns the instance mutex. The name-based "older process"
+        // fallback is deliberately not used any more, because interface processes share the exe name
+        // and an interface left behind by a crashed engine would block every restart. The helper's own
+        // behaviour is still covered below.
+        var role = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "EngineRole", "EngineRoleHost.cs"));
+        Assert.Contains("using var instance = new SingleInstanceGuard(ProcessInstanceNames.SingleInstanceMutexName);", role);
+        Assert.DoesNotContain("SingleInstanceGuard.HasOtherProcess(", role);
+        Assert.DoesNotContain("SingleInstanceGuard.HasOlderProcess(", role);
     }
 
     [Fact]
@@ -50,14 +53,19 @@ public sealed class SingleInstanceTests
     [Fact]
     public void DuplicateInstanceSignalsPrimaryBeforeFallingBackToADialog()
     {
-        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "App.xaml.cs"));
-        var duplicate = source.IndexOf("if (!_singleInstance.IsPrimary", StringComparison.Ordinal);
-        var signal = source.IndexOf("SingleInstanceActivation.TrySignal", duplicate, StringComparison.Ordinal);
-        var dialog = source.IndexOf("StartupThemedDialog.Show(", signal, StringComparison.Ordinal);
-
+        // A duplicate engine launch signals the running engine to open its window (unless it is a
+        // background start) and exits; the engine role loads no WPF, so there is no dialog fallback.
+        // A duplicate interface process exits quietly: only the engine starts interfaces.
+        var role = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "EngineRole", "EngineRoleHost.cs"));
+        var duplicate = role.IndexOf("if (!instance.IsPrimary)", StringComparison.Ordinal);
+        var signal = role.IndexOf("SingleInstanceActivation.TrySignal(ProcessInstanceNames.ActivationName);", duplicate, StringComparison.Ordinal);
+        var hidden = role.IndexOf("if (!StartupLaunchPolicy.ShouldStartHidden(args))", duplicate, StringComparison.Ordinal);
         Assert.True(duplicate >= 0);
-        Assert.True(signal > duplicate);
-        Assert.True(dialog > signal);
+        Assert.True(hidden > duplicate && signal > hidden);
+        Assert.DoesNotContain("StartupThemedDialog", role);
+        var app = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "App.xaml.cs"));
+        Assert.Contains("_singleInstance = new SingleInstanceGuard(ProcessInstanceNames.InterfaceMutexName);", app);
+        Assert.Contains("if (!_singleInstance.IsPrimary) { Shutdown(); return; }", app);
     }
 
     [Theory]

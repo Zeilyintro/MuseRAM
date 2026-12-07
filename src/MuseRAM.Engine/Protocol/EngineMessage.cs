@@ -3,10 +3,10 @@ using MuseRAM.Core;
 namespace MuseRAM.Engine.Protocol;
 
 public enum EngineMessageKind { Hello, Snapshot, Event, Request, Response, ProcessSnapshot }
-public enum EngineRequestKind { GetCoreSnapshot, Optimize, GlobalReclaim, SetProcessSubscription, RefreshPreview, AcquireBusyLease, ReleaseBusyLease, PrepareDeepRelease, ExecuteDeepRelease, CompleteDeepRelease, CheckFreeze, Freeze, Thaw, ThawAll, UpdateSettings, SetStartWithWindows, ReplaceSettings, GetLongIdleStatus, SynchronizeStartupRegistration, ChangeLearning, ClearDiagnosticData, ClearHealthData, GetLearning, GetHealthHours, GetActivityHistory, AddActivityHistory, RecordUiCalibration, GetRuleStates, GetReboundData, ObserveReboundRate, WriteUiLog, SetHealthWindowVisible, RefreshObservation, SampleMemory, ForegroundProcessChanged, SessionEnding, SetWindowVisible, TransferConfiguration }
+public enum EngineRequestKind { GetCoreSnapshot, Optimize, GlobalReclaim, SetProcessSubscription, RefreshPreview, AcquireBusyLease, ReleaseBusyLease, PrepareDeepRelease, ExecuteDeepRelease, CompleteDeepRelease, CheckFreeze, Freeze, Thaw, ThawAll, UpdateSettings, SetStartWithWindows, ReplaceSettings, GetLongIdleStatus, SynchronizeStartupRegistration, ChangeLearning, ClearDiagnosticData, ClearHealthData, GetLearning, GetHealthHours, GetActivityHistory, AddActivityHistory, RecordUiCalibration, GetRuleStates, GetReboundData, ObserveReboundRate, WriteUiLog, SetHealthWindowVisible, RefreshObservation, SampleMemory, ForegroundProcessChanged, SessionEnding, SetWindowVisible, TransferConfiguration, ExitEngine, ShowNotification, InterfaceReady }
 public enum EngineResponseStatus { Success, Timeout, ChannelClosed, ProtocolMismatch, InvalidMessage }
 public enum EngineSnapshotReason { Connected, Observation, MemorySample, Optimization, OptimizationCompleted, StateChanged }
-public enum EngineEventKind { ConnectionClosing, RunStarted, RunCompleted, Status, Plan, ResultFallback, Metric, Result, ApplicationReboundSummary, HistoryAdded, Thawed, BenefitLearningChanged, RuleStatesChanged, ReboundHistoryChanged, HealthStored, HealthSampled }
+public enum EngineEventKind { ConnectionClosing, RunStarted, RunCompleted, Status, Plan, ResultFallback, Metric, Result, ApplicationReboundSummary, HistoryAdded, Thawed, BenefitLearningChanged, RuleStatesChanged, ReboundHistoryChanged, HealthStored, HealthSampled, ActivateInterface, ContinueOptimization }
 
 public sealed class EngineMessage
 {
@@ -25,6 +25,8 @@ public sealed class EngineMessage
     public EngineResponse? Response { get; init; }
 }
 
+public sealed record EngineNotification(string Title, string Message, bool Warning = false, bool Error = false);
+
 public sealed record EngineHello(EngineResponseStatus Status = EngineResponseStatus.Success);
 public sealed record EngineEvent(EngineEventKind Code, string? Detail = null,
     EngineTextArgument[]? Arguments = null, EnginePlanSummary? Plan = null,
@@ -33,7 +35,7 @@ public sealed record EngineEvent(EngineEventKind Code, string? Detail = null,
 public sealed record EngineRequest(EngineRequestKind Command, OptimizeCommand? Optimize = null, ProcessSubscription? ProcessSubscription = null, bool RecordPreviewTransitions = true, BusyLeaseRequest? BusyLease = null, string? LeaseId = null,
     ExecuteDeepReleaseCommand? DeepRelease = null, bool Force = false, EngineApplicationIdentity? Identity = null,
     UpdateSettingsCommand? SettingsUpdate = null, bool? StartWithWindows = null, ReplaceSettingsCommand? SettingsReplacement = null, LearningCommand? Learning = null, DateTimeOffset? QueryTime = null,
-    ActivityHistoryEntry? HistoryEntry = null, string? HistoryLogText = null, UiCalibrationCommand? UiCalibration = null, bool IncludeGlobalReclaim = false, ReboundRateCommand? ReboundRate = null, UiLogCommand? UiLog = null, bool? HealthWindowVisible = null, int? ProcessId = null, bool WaitForRefresh = false, bool? WindowVisible = null, ConfigTransferCommand? ConfigTransfer = null);
+    ActivityHistoryEntry? HistoryEntry = null, string? HistoryLogText = null, UiCalibrationCommand? UiCalibration = null, bool IncludeGlobalReclaim = false, ReboundRateCommand? ReboundRate = null, UiLogCommand? UiLog = null, bool? HealthWindowVisible = null, int? ProcessId = null, bool WaitForRefresh = false, bool? WindowVisible = null, ConfigTransferCommand? ConfigTransfer = null, EngineNotification? Notification = null);
 public sealed record EngineResponse(EngineResponseStatus Status, EngineCoreSnapshot? Snapshot = null, EngineRunResult? Run = null, EngineProcessSnapshot? ProcessSnapshot = null, BusyLeaseResult? BusyLease = null,
     DeepReleaseResult? DeepRelease = null, EngineFreezeResult? Freeze = null, SettingsCommandResult? SettingsResult = null, LongIdleStatusResult? LongIdleStatus = null, StateCommandResult? StateResult = null,
     LearningData? Learning = null, HealthHour[]? HealthHours = null, ActivityHistoryEntry[]? History = null, RuleDisplayState[]? Rules = null, ReboundData? Rebound = null, ReboundRateResult? Rate = null, ConfigTransferResult? ConfigTransfer = null);
@@ -43,6 +45,8 @@ public sealed class EngineCoreSnapshot
 {
     public DateTimeOffset SampledAt { get; init; }
     public long Revision { get; init; }
+    public long EnginePrivateWorkingSetBytes { get; init; }
+    public AppOverheadSnapshot? EngineOverhead { get; init; }
     public EngineSnapshotReason Reason { get; init; }
     public ulong AvailablePhysicalBytes { get; init; }
     public ulong UsedPhysicalBytes { get; init; }
@@ -67,6 +71,7 @@ public sealed class EngineCoreSnapshot
     public string? SettingsLoadError { get; init; }
     public bool SettingsMigrated { get; init; }
     public bool SettingsWriteAvailable { get; init; }
+    public string? StartupRegistrationError { get; init; }
     public bool ScheduledOptimizationUnavailable { get; init; }
     public bool CanRunUnattendedOptimization { get; init; }
     public DateTimeOffset ScheduledOptimizationAnchor { get; init; }

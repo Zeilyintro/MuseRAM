@@ -8,7 +8,7 @@ internal sealed class TrayIconHost : IDisposable
 {
     private readonly Forms.NotifyIcon _trayIcon;
     private readonly TrayMemoryIconController _trayMemoryIconController = new();
-    // Borrowed from MainWindow; the window disposes it after this host.
+    // Borrowed from the role owner, which disposes it after this host.
     private readonly Icon _applicationIcon;
     private readonly IDiagnosticWriter _diagnosticLog;
     private bool _trayMemoryIconFailureLogged;

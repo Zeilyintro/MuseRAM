@@ -1,0 +1,316 @@
+using System.Drawing;
+using MuseRAM.Core;
+using MuseRAM.Engine.Protocol;
+using Forms = System.Windows.Forms;
+
+namespace MuseRAM.App;
+
+internal sealed class EngineRoleHost : Forms.ApplicationContext
+{
+    private readonly EngineHostRole _role;
+    private EngineHost Engine => _role.Engine;
+    private EngineRuntime Runtime => _role.Runtime;
+    private readonly SynchronizationContext _context;
+    private readonly InterfaceProcessController _interface;
+    private readonly Forms.Timer _memoryTimer = new() { Interval = 3000 };
+    private readonly Forms.Timer _trimTimer = new() { Interval = 20_000 };
+    internal const int InterfaceExitTrimDelayMilliseconds = 5_000;
+    private readonly Forms.ContextMenuStrip _menu = new();
+    private readonly Forms.ToolStripMenuItem _open = new();
+    private readonly Forms.ToolStripMenuItem _optimize = new();
+    private readonly Forms.ToolStripMenuItem _thaw = new();
+    private readonly Forms.ToolStripMenuItem _exit = new();
+    private NamedPipeEngineListener? _listener;
+    private SingleInstanceActivation? _activation;
+    private TrayIconHost? _tray;
+    private Icon? _icon;
+    private bool _ready;
+    private bool _interfaceReady;
+    private bool _openWhenReady;
+    private bool _continueOptimization;
+    private int _interfaceGeneration;
+    private Task? _shutdown;
+
+    internal static int Run(string[] args)
+    {
+        using var instance = new SingleInstanceGuard(ProcessInstanceNames.SingleInstanceMutexName);
+        if (!instance.IsPrimary)
+        {
+            if (!StartupLaunchPolicy.ShouldStartHidden(args))
+                SingleInstanceActivation.TrySignal(ProcessInstanceNames.ActivationName);
+            return 0;
+        }
+        Forms.Application.SetHighDpiMode(Forms.HighDpiMode.PerMonitorV2);
+        Forms.Application.EnableVisualStyles();
+        Forms.Application.SetCompatibleTextRenderingDefault(false);
+        using var context = new Forms.WindowsFormsSynchronizationContext();
+        SynchronizationContext.SetSynchronizationContext(context);
+        using var host = new EngineRoleHost(context);
+        context.Post(async _ =>
+        {
+            try { await host.InitializeAsync(!StartupLaunchPolicy.ShouldStartHidden(args)); }
+            catch (Exception exception)
+            {
+                host.Engine.DiagnosticLog.Error("Engine startup failed.", exception);
+                Environment.ExitCode = 1;
+                await host.RequestExitAsync();
+            }
+        }, null);
+        Forms.Application.Run(host);
+        return Environment.ExitCode;
+    }
+
+    internal EngineRoleHost(SynchronizationContext context) : this(context, CreateRole(context), true) { }
+
+    private static EngineHostRole CreateRole(SynchronizationContext context)
+    {
+        AppDataPaths.MigrateLegacyAuxiliaryFiles();
+        var assembly = typeof(EngineRoleHost).Assembly;
+        return new EngineHostRole(assembly.GetName().Version?.ToString() ?? "unknown", context,
+            yieldForRender: () => default, buildId: assembly.ManifestModule.ModuleVersionId.ToString("N"));
+    }
+
+    internal EngineRoleHost(SynchronizationContext context, EngineHostRole role, bool registerActivation = false)
+    {
+        _context = context;
+        _role = role;
+        _interface = new(() =>
+        {
+            _interfaceReady = false;
+            _ = _role.DisconnectInterfaceAsync();
+            var generation = ++_interfaceGeneration;
+            return InterfaceProcessController.Start(_listener!.PipeName, context, () => OnInterfaceExited(generation));
+        },
+            () => _role.NotifyInterface(new(EngineEventKind.ActivateInterface)));
+        _role.ExitRequested += () => _ = RequestExitAsync();
+        _role.NotificationRequested += ShowNotification;
+        _role.InterfaceReady += () =>
+        {
+            _interfaceReady = true;
+            _interface.Connected = true;
+            if (_continueOptimization)
+            {
+                _continueOptimization = false;
+                _role.NotifyInterface(new(EngineEventKind.ContinueOptimization));
+            }
+        };
+        Engine.CoreSnapshotChanged += _ => UpdateTray();
+        Engine.FreezeEvent += OnEngineEvent;
+        Engine.ObservationAdvanced += phase =>
+        {
+            if (phase != "retry") return;
+            if (Engine.ReboundTracker.HasResult) Engine.ReboundTracker.Observe(Engine.CurrentMemory, DateTimeOffset.Now);
+            Engine.ObserveLongIdlePresence();
+        };
+        _memoryTimer.Tick += (_, _) => { Runtime.SampleMemory(); UpdateTray(); };
+        _trimTimer.Tick += (_, _) =>
+        {
+            // A connected window will trigger another trim when it goes away.
+            if (_shutdown is not null || _role.HasInterface) { _trimTimer.Stop(); return; }
+            if (Runtime.IsBusy) return;
+            _trimTimer.Stop();
+            SelfMemoryTrim.Run(Engine.DiagnosticLog);
+        };
+        if (registerActivation)
+            _activation = new(ProcessInstanceNames.ActivationName, () => context.Post(_ => OpenInterface(), null));
+    }
+
+    private async Task InitializeAsync(bool openInterface)
+    {
+        PrepareStartup(CreateTray);
+        if (Engine.SettingsLoad.ErrorMessage is null)
+        {
+            var registration = Engine.SynchronizeStartupRegistration();
+            if (registration.Code != SettingsResultCode.Success)
+            {
+                Engine.StartupRegistrationError = registration.Error ?? registration.Code.ToString();
+                Engine.DiagnosticLog.Warning(Text("StartupFailureFormat", registration.Error ?? registration.Code.ToString()));
+            }
+        }
+        await _role.StartAsync();
+        if (_shutdown is not null) return;
+        _listener = new(_context, transport => _role.OpenConnectionAsync(transport),
+            log: message => Engine.DiagnosticLog.Warning(message));
+        _ready = true;
+        UpdateTray();
+        _memoryTimer.Start();
+        _trimTimer.Start();
+        if (openInterface || _openWhenReady) OpenInterface();
+        if (Engine.SettingsLoad.ErrorMessage is { } settingsError)
+            ShowNotification(new(Text("LocalDataLoadWarningTitle"), Text("SettingsLoadFailureFormat", settingsError), Warning: true));
+        else if (Engine.BenefitLearningLoad.ErrorMessage is { } learningError)
+            ShowNotification(new(Text("LocalDataLoadWarningTitle"), Text("BenefitLearningLoadFailureFormat", learningError), Warning: true));
+    }
+
+    internal void PrepareStartup(Action initializeTray)
+    {
+        _role.Prepare(beforeHistory: () =>
+        {
+            if (Engine.SettingsLoad.ErrorMessage is { } settingsError)
+                Engine.DiagnosticLog.Warning(Text("SettingsLoadFailureFormat", settingsError));
+            else if (Engine.BenefitLearningLoad.ErrorMessage is { } learningError)
+                Engine.DiagnosticLog.Warning(Text("BenefitLearningLoadFailureFormat", learningError));
+        }, afterHistory: initializeTray);
+        Engine.InitializeGlobalReclaimStartupDelayEligibility(Runtime.MuseRamStartedAt);
+    }
+
+    private void CreateTray()
+    {
+        _icon = !string.IsNullOrWhiteSpace(Environment.ProcessPath) &&
+            Icon.ExtractAssociatedIcon(Environment.ProcessPath) is { } icon
+                ? icon : (Icon)SystemIcons.Application.Clone();
+        _tray = new(_icon, Engine.DiagnosticLog);
+        _menu.Items.AddRange(new Forms.ToolStripItem[] { _open, _optimize, _thaw, _exit });
+        _open.Click += (_, _) => OpenInterface();
+        _optimize.Click += async (_, _) => await OptimizeAsync();
+        _thaw.Click += (_, _) => Engine.ReportThaw(Engine.Freezes.ThawAll(ThawReason.User), announce: true);
+        _exit.Click += async (_, _) => await RequestExitAsync();
+        _menu.Opening += (_, _) => UpdateTray();
+        _tray.Clicked += (_, e) =>
+        {
+            if (e.Button == Forms.MouseButtons.Left) OpenInterface();
+            else if (e.Button == Forms.MouseButtons.Right) _menu.Show(Forms.Cursor.Position);
+        };
+        _tray.DoubleClicked += (_, _) => OpenInterface();
+        UpdateTray();
+    }
+
+    internal static (string Open, string Optimize, string Thaw, string Exit, bool ThawVisible) MenuState(
+        string languageCode, int frozenCount)
+    {
+        var texts = UiTextCatalog.For(UiLanguageCatalog.FromCode(languageCode));
+        return (texts["TrayOpen"], texts["TrayOptimize"], texts["ThawAllApplications"], texts["TrayExit"], frozenCount > 0);
+    }
+
+    private void UpdateTray()
+    {
+        if (_tray is null) return;
+        var state = MenuState(Engine.Settings.LanguageCode, Engine.Freezes.FrozenApplications.Count);
+        _open.Text = state.Open;
+        _optimize.Text = state.Optimize;
+        _thaw.Text = state.Thaw;
+        _exit.Text = state.Exit;
+        _thaw.Visible = state.ThawVisible;
+        _optimize.Enabled = _ready && !Runtime.IsBusy && _shutdown is null;
+        _thaw.Enabled = _ready && _shutdown is null;
+        var percent = Engine.CurrentMemory.TotalPhysicalBytes > 0 ? (int?)Engine.CurrentMemory.LoadPercent : null;
+        var tooltip = Engine.Settings.ShowMemoryUsageInTrayIcon && percent.HasValue
+            ? Text("TrayMemoryUsageFormat", percent.Value) : "MuseRAM";
+        _tray.UpdateTrayMemoryIcon(Engine.Settings.ShowMemoryUsageInTrayIcon, percent, tooltip[..Math.Min(63, tooltip.Length)]);
+    }
+
+    private async Task OptimizeAsync()
+    {
+        if (!_ready || _shutdown is not null) return;
+        var result = await Runtime.OptimizeAsync(new());
+        if (result.Code == EngineRunResultCode.NeedsForegroundConfirmation)
+        {
+            _continueOptimization = true;
+            OpenInterface();
+            if (_role.HasInterface && _interface.Connected)
+            {
+                _continueOptimization = false;
+                _role.NotifyInterface(new(EngineEventKind.ContinueOptimization));
+            }
+        }
+        else if (result.Code == EngineRunResultCode.NoCandidates)
+            ShowNotification(new(Text("TrayOptimize"), Text("PlanNoCandidates")));
+    }
+
+    private void OpenInterface()
+    {
+        if (_shutdown is not null) return;
+        if (!_ready) { _openWhenReady = true; return; }
+        // Connection alone precedes window construction; activation is safe after InterfaceReady.
+        _interface.Connected = _interfaceReady && _role.HasInterface;
+        try
+        {
+            _interface.Open();
+            Engine.InterfaceProcessId = _interface.ProcessId;
+        }
+        catch (Exception exception)
+        {
+            Engine.DiagnosticLog.Warning("Unable to open interface.", exception);
+            ShowNotification(new(Text("EngineStartupFailureTitle"), Text("EngineStartupFailureMessage"), Error: true));
+        }
+    }
+
+    private void OnInterfaceExited(int generation)
+    {
+        if (generation != _interfaceGeneration) return;
+        // Disconnect synchronously before exposing the not-running state. Cleanup may await a
+        // deep-release tail, but it must not later dispose a replacement connection.
+        _ = _role.DisconnectInterfaceAsync();
+        _interfaceReady = false;
+        Engine.InterfaceProcessId = null;
+        _interface.ProcessExited();
+        // Serving a window (process snapshots, history and health queries) grows the managed heap;
+        // give it back once the window is gone, as the single-process build did after hiding.
+        if (_shutdown is null)
+        {
+            _trimTimer.Stop();
+            _trimTimer.Interval = InterfaceExitTrimDelayMilliseconds;
+            _trimTimer.Start();
+        }
+    }
+
+    private void OnEngineEvent(Func<EngineEvent> create)
+    {
+        if (_role.HasInterface || create().Thawed is not { NeedsPrompt: true } thawed) return;
+        var results = thawed.Results.Where(result => result.Reason != ThawReason.ProcessGone).ToArray();
+        if (results.Length == 0) return;
+        var failures = results.Sum(result => result.ResumeFailures);
+        var names = string.Join(", ", results.Select(result => result.DisplayName).Distinct());
+        ShowNotification(new("MuseRAM", failures > 0 ? Text("ThawPartialFormat", names, failures)
+            : Text("ThawDoneFormat", names), Warning: failures > 0));
+    }
+
+    private string Text(string key, params object?[] args)
+    {
+        var text = UiTextCatalog.For(UiLanguageCatalog.FromCode(Engine.Settings.LanguageCode))[key];
+        return args.Length == 0 ? text : string.Format(text, args);
+    }
+
+    private void ShowNotification(EngineNotification notification) => _tray?.ShowBalloonTip(5000,
+        notification.Title, string.IsNullOrWhiteSpace(notification.Message) ? notification.Title : notification.Message,
+        notification.Error ? Forms.ToolTipIcon.Error : notification.Warning ? Forms.ToolTipIcon.Warning : Forms.ToolTipIcon.Info);
+
+    internal Task RequestExitAsync() => _shutdown ??= ShutdownAsync();
+
+    private async Task ShutdownAsync()
+    {
+        _ready = false;
+        // Send while the pipe is still open. The client acknowledges by disconnecting itself.
+        _role.NotifyInterface(new(EngineEventKind.ConnectionClosing));
+        await _role.CloseAsync(stopInterface: () => { _memoryTimer.Stop(); _trimTimer.Stop(); });
+        // Do not cancel the pipe writer before it has delivered the ordered closing event.
+        if (_role.HasInterface)
+        {
+            var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(2);
+            while (_role.HasInterface && DateTimeOffset.UtcNow < deadline) await Task.Delay(25);
+        }
+        if (_listener is not null) await _listener.DisposeAsync();
+        _tray?.Dispose();
+        _tray = null;
+        ExitThread();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            // Covers startup exceptions and an externally ended message loop too.
+            var close = RequestExitAsync();
+            while (!close.IsCompleted) Forms.Application.DoEvents();
+            close.GetAwaiter().GetResult();
+            _activation?.Dispose();
+            _interface.Dispose();
+            _role.Dispose();
+            _icon?.Dispose();
+            _menu.Dispose();
+            _memoryTimer.Dispose();
+            _trimTimer.Dispose();
+        }
+        base.Dispose(disposing);
+    }
+}

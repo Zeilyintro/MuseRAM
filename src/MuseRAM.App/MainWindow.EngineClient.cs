@@ -8,6 +8,9 @@ public partial class MainWindow
     private EngineClient? _engineClient;
     private bool _coreSnapshotRestored;
 
+    private string FormatRoleMemory(long engineBytes, long interfaceBytes) =>
+        TF("RoleMemoryFormat", DisplayFormat.Bytes(engineBytes), DisplayFormat.Bytes(interfaceBytes));
+
     private void InitializeEngineClient()
     {
         _engineClient!.SnapshotReceived += ApplyCoreSnapshot;
@@ -18,7 +21,7 @@ public partial class MainWindow
 
     private void ApplyConnectionStatus(EngineResponseStatus status)
     {
-        if (_exitRequested) return;
+        if (_exitRequested || _engineClosing) return;
         var connected = status == EngineResponseStatus.Success;
         ApplyBusyState(!connected || _engineClient!.LatestSnapshot?.IsBusy == true);
         if (!connected)

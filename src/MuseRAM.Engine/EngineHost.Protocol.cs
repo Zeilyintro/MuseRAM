@@ -8,6 +8,7 @@ public sealed partial class EngineHost
     internal event Action<EngineSnapshotReason>? CoreSnapshotChanged;
     internal MemorySnapshot ProtocolMemory { get; private set; }
     internal DateTimeOffset MemorySampledAt { get; private set; }
+    internal string? StartupRegistrationError { get; set; }
     private long _settingsCommandRevision;
     public long SettingsRevision => _settingsStore.WriteRevision + _settingsCommandRevision;
 

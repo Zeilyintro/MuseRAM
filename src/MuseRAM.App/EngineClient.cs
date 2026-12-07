@@ -197,6 +197,13 @@ public sealed partial class EngineClient : IDisposable
         finally { if (generation == _generation) _queryingSettings = false; }
     }
 
+    public Task<EngineResponse> ExitEngineAsync() =>
+        SendAsync(new(EngineRequestKind.ExitEngine), TimeSpan.FromSeconds(5));
+    public Task<EngineResponse> InterfaceReadyAsync() =>
+        SendAsync(new(EngineRequestKind.InterfaceReady), TimeSpan.FromSeconds(5));
+    public Task<EngineResponse> ShowNotificationAsync(EngineNotification notification) =>
+        SendAsync(new(EngineRequestKind.ShowNotification, Notification: notification), TimeSpan.FromSeconds(5));
+
     public Task<EngineResponse> SetWindowVisibleAsync(bool visible) =>
         SendAsync(new(EngineRequestKind.SetWindowVisible, WindowVisible: visible), Timeout.InfiniteTimeSpan);
 

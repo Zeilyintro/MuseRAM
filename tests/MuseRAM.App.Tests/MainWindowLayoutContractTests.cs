@@ -910,6 +910,19 @@ public sealed class MainWindowLayoutContractTests
     }
 
     [Fact]
+    public void EngineTrimsItselfAfterTheWindowProcessExits()
+    {
+        // Measured 2026-12-07: the engine idles at ~28 MB, grows to ~65 MB while serving a window and
+        // stayed there after the window closed until this trim was added.
+        var role = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "EngineRole", "EngineRoleHost.cs"));
+        var exited = MethodBody(role, "private void OnInterfaceExited(int generation)", "private void OnEngineEvent(");
+        Assert.Contains("_trimTimer.Interval = InterfaceExitTrimDelayMilliseconds;", exited);
+        Assert.Contains("_trimTimer.Start();", exited);
+        Assert.Contains("if (_shutdown is not null || _role.HasInterface) { _trimTimer.Stop(); return; }", role);
+        Assert.Contains("SelfMemoryTrim.Run(Engine.DiagnosticLog);", role);
+    }
+
+    [Fact]
     public void PerObservationStateQueriesWaitWhileTheWindowIsHidden()
     {
         // Each observation (~3 s) announces rule, rebound and learning changes; answering them with
@@ -3508,10 +3521,18 @@ public sealed class MainWindowLayoutContractTests
         var startupHandler = MethodBody(code, "private async void StartupCheckBox_OnChanged", "private async void CloseBehaviorBox_OnSelectionChanged");
 
         Assert.Contains("_settingsLoadedSafely = settingsLoad.ErrorMessage is null;", constructor);
-        var guard = loadedHandler.IndexOf("if (_settingsLoadedSafely && _engineClient is not null)", StringComparison.Ordinal);
+        var guard = loadedHandler.IndexOf("if (!IsInterfaceRole && _settingsLoadedSafely && _engineClient is not null)", StringComparison.Ordinal);
         var synchronization = loadedHandler.IndexOf("SynchronizeStartupRegistrationAsync()", StringComparison.Ordinal);
         Assert.True(guard >= 0);
         Assert.True(synchronization > guard);
+        // In the two-process build the engine role synchronizes, only after a safe settings load and
+        // before monitoring starts.
+        var role = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "EngineRole", "EngineRoleHost.cs"));
+        var roleInit = MethodBody(role, "private async Task InitializeAsync(bool openInterface)", "internal void PrepareStartup(");
+        var roleGuard = roleInit.IndexOf("if (Engine.SettingsLoad.ErrorMessage is null)", StringComparison.Ordinal);
+        var roleSync = roleInit.IndexOf("Engine.SynchronizeStartupRegistration();", StringComparison.Ordinal);
+        Assert.True(roleGuard >= 0 && roleSync > roleGuard);
+        Assert.True(roleSync < roleInit.IndexOf("await _role.StartAsync();", StringComparison.Ordinal));
         Assert.DoesNotContain("StartupRegistration.", loadedHandler);
         Assert.DoesNotContain("settings.StartWithWindows = false", loadedHandler);
         // The engine re-checks the load guard before touching the registration.
@@ -3537,7 +3558,7 @@ public sealed class MainWindowLayoutContractTests
         var constructor = MethodBody(code, "internal MainWindow(EngineClient client, IEngineLifetime lifetime)", "private async void MainWindow_OnLoaded");
         var initialization = MethodBody(code, "private async Task InitializeCoreAsync", "private void LoadSettingsIntoControls");
         var hideToTray = MethodBody(code, "private void HideToTray()", "private void RestoreFromTray");
-        var restore = MethodBody(code, "private void RestoreFromTray", "private void ExitApplication");
+        var restore = MethodBody(code, "private void RestoreFromTray", "private async void ExitApplication");
 
         Assert.Contains("ShowActivated = false", constructor);
         Assert.Contains("ShowInTaskbar = false", constructor);
@@ -3549,12 +3570,13 @@ public sealed class MainWindowLayoutContractTests
         Assert.DoesNotContain("WindowState.Minimized", hideToTray);
         Assert.DoesNotContain("MinimizeAnimation", hideToTray);
         Assert.DoesNotContain("Task.Delay", hideToTray);
-        Assert.Contains("if (mainWindow.StartsHidden)", app);
+        // A background (startup) launch runs only the engine role and never starts the WPF interface;
+        // an interface process is always started to be shown.
+        var role = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "EngineRole", "EngineRoleHost.cs"));
+        Assert.Contains("await host.InitializeAsync(!StartupLaunchPolicy.ShouldStartHidden(args));", role);
+        Assert.Contains("if (openInterface || _openWhenReady) OpenInterface();", role);
         Assert.Contains("await mainWindow.InitializeAsync();", app);
         Assert.Contains("mainWindow.Show();", app);
-        Assert.True(
-            app.IndexOf("await mainWindow.InitializeAsync();", StringComparison.Ordinal) <
-            app.IndexOf("mainWindow.Show();", StringComparison.Ordinal));
         Assert.Contains("Opacity = 1", restore);
         Assert.Contains("ShowInTaskbar = true", restore);
     }
@@ -3566,7 +3588,7 @@ public sealed class MainWindowLayoutContractTests
         var restore = MethodBody(
             code,
             "private void RestoreFromTray",
-            "private void ExitApplication");
+            "private async void ExitApplication");
 
         var show = restore.IndexOf("Show();", StringComparison.Ordinal);
         var normal = restore.IndexOf("WindowState = WindowState.Normal", StringComparison.Ordinal);

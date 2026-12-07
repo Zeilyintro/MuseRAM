@@ -9,6 +9,11 @@ public sealed class EngineProtocolServer : IDisposable
     private readonly EngineRuntime _runtime;
     private readonly IEngineHostTransport _channel;
     private bool _subscribed;
+    public bool IsConnected => _subscribed && !_channel.IsClosed;
+    public event Action? ExitRequested;
+    public event Action? InterfaceReady;
+    public event Action<EngineNotification>? NotificationRequested;
+    public void SendEvent(EngineEvent notification) => PublishEvent(() => notification);
     private long _sentSettingsRevision = -1;
     private long _revision;
     private long _processRevision;
@@ -64,7 +69,15 @@ public sealed class EngineProtocolServer : IDisposable
                     Response = new(EngineResponseStatus.InvalidMessage) });
                 return;
             }
-            if (message.Request is { Command: EngineRequestKind.TransferConfiguration, ConfigTransfer: { } transfer })
+            if (message.Request?.Command is EngineRequestKind.ExitEngine or EngineRequestKind.ShowNotification or EngineRequestKind.InterfaceReady)
+            {
+                _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
+                    Response = new(EngineResponseStatus.Success) });
+                if (message.Request.Command == EngineRequestKind.ExitEngine) ExitRequested?.Invoke();
+                else if (message.Request.Command == EngineRequestKind.InterfaceReady) InterfaceReady?.Invoke();
+                else if (message.Request.Notification is { } notification) NotificationRequested?.Invoke(notification);
+            }
+            else if (message.Request is { Command: EngineRequestKind.TransferConfiguration, ConfigTransfer: { } transfer })
             {
                 _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
                     Response = new(EngineResponseStatus.Success, ConfigTransfer: _engine.TransferConfiguration(transfer)) });
@@ -284,6 +297,8 @@ public sealed class EngineProtocolServer : IDisposable
             SampledAt = _engine.MemorySampledAt,
             Revision = ++_revision,
             Reason = reason,
+            EnginePrivateWorkingSetBytes = _engine.ProcessSampler.LastSelfPrivateWorkingSetBytes,
+            EngineOverhead = _engine.ProtocolOverhead,
             AvailablePhysicalBytes = memory.AvailablePhysicalBytes,
             UsedPhysicalBytes = memory.UsedPhysicalBytes,
             TotalPhysicalBytes = memory.TotalPhysicalBytes,
@@ -306,6 +321,7 @@ public sealed class EngineProtocolServer : IDisposable
             SettingsLoadError = _engine.SettingsLoad.ErrorMessage,
             SettingsMigrated = _engine.SettingsLoad.Migrated,
             SettingsWriteAvailable = _engine.SettingsWriteAvailable,
+            StartupRegistrationError = _engine.StartupRegistrationError,
             ScheduledOptimizationUnavailable = _engine.IsScheduledOptimizationUnavailable(),
             CanRunUnattendedOptimization = _engine.CanRunUnattendedOptimization(),
             ScheduledOptimizationAnchor = _engine.ScheduledOptimizationAnchor,

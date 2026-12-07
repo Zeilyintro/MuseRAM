@@ -7,10 +7,12 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args.Contains("--engine-poc", StringComparer.Ordinal))
-            return EnginePocHost.Run(args);
-        return RunWpf();
+        return SelectRole(args) == ProcessRole.Engine ? EngineRoleHost.Run(args) : RunWpf();
     }
+
+    internal static ProcessRole SelectRole(string[] args) => UpdateCompletionService.IsRequested(args)
+        ? ProcessRole.UpdateCompletion : args.Contains("--ui", StringComparer.Ordinal)
+            ? ProcessRole.Interface : ProcessRole.Engine;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static int RunWpf()
@@ -23,3 +25,5 @@ internal static class Program
         return Environment.ExitCode;
     }
 }
+
+internal enum ProcessRole { Engine, Interface, UpdateCompletion }

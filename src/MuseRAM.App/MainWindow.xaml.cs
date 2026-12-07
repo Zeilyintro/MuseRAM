@@ -45,7 +45,9 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _uiResponsivenessTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private CancellationTokenSource? _responsivenessCancellation;
     private readonly System.Drawing.Icon _applicationIcon;
-    private readonly TrayIconHost _trayIcon;
+    private readonly TrayIconHost? _trayIcon;
+    private bool IsInterfaceRole => _engineLifetime is InterfaceEngineLifetime;
+    private bool _engineClosing;
     private System.Windows.Controls.ContextMenu _trayMenu = null!;
     private MenuItem _trayOpenMenuItem = null!;
     private MenuItem _trayOptimizeMenuItem = null!;
@@ -135,7 +137,7 @@ public partial class MainWindow : Window
         _settingsLoadedSafely = settingsLoad.ErrorMessage is null;
         _engineLifetime.Prepare(EngineStartupStage.Progress);
         var commandLineArguments = Environment.GetCommandLineArgs();
-        _startHidden = StartupLaunchPolicy.ShouldStartHidden(commandLineArguments);
+        _startHidden = !IsInterfaceRole && StartupLaunchPolicy.ShouldStartHidden(commandLineArguments);
         if (_startHidden)
         {
             ShowActivated = false;
@@ -152,7 +154,7 @@ public partial class MainWindow : Window
         RefreshActivityHistory();
         ApplyTheme(IsLightThemeActive());
         _applicationIcon = LoadApplicationIcon();
-        _trayIcon = CreateTrayIcon();
+        if (!IsInterfaceRole) _trayIcon = CreateTrayIcon();
         UpdateTrayMemoryIcon();
         SystemEvents.UserPreferenceChanged += SystemEvents_OnUserPreferenceChanged;
         _memoryTimer.Tick += (_, _) => RefreshMemoryMetrics();
@@ -170,9 +172,9 @@ public partial class MainWindow : Window
         };
         Closed += (_, _) => MotionPolicy.Current.SetWindowVisible(false);
         InitializeNavigationChrome();
-        InitializeTrayFlyout();
+        if (!IsInterfaceRole) InitializeTrayFlyout();
         InitializeCustomTitleBar();
-        InitializeSelfTrim();
+        if (!IsInterfaceRole) InitializeSelfTrim();
         _engineLifetime.Prepare(EngineStartupStage.Subsystems);
         InitializeHealth();
         InitializePageTiming();
@@ -199,7 +201,15 @@ public partial class MainWindow : Window
     private async Task InitializeCoreAsync()
     {
         LoadSettingsIntoControls();
-        if (_settingsLoadedSafely && _engineClient is not null)
+        if (IsInterfaceRole && _engineClient?.LatestSnapshot?.StartupRegistrationError is { } registrationError)
+        {
+            _state.Status = TF("StartupFailureFormat", registrationError);
+            _syncingControls = true;
+            StartupCheckBox.IsThreeState = true;
+            StartupCheckBox.IsChecked = null;
+            _syncingControls = false;
+        }
+        if (!IsInterfaceRole && _settingsLoadedSafely && _engineClient is not null)
         {
             var startup = (await _engineClient.SynchronizeStartupRegistrationAsync()).SettingsResult;
             if (startup is not { Code: SettingsResultCode.Success })
@@ -9153,8 +9163,8 @@ public partial class MainWindow : Window
         AccountMenuExportItem.IsEnabled = !disconnected;
         AccountMenuImportItem.IsEnabled = !disconnected;
         HelpCheckUpdatesItem.IsEnabled = !disconnected;
-        _trayOptimizeMenuItem.IsEnabled = !disconnected;
-        _trayThawAllMenuItem.IsEnabled = !disconnected;
+        if (_trayOptimizeMenuItem is not null) _trayOptimizeMenuItem.IsEnabled = !disconnected;
+        if (_trayThawAllMenuItem is not null) _trayThawAllMenuItem.IsEnabled = !disconnected;
         _state.IsBusy = isBusy;
         OptimizeNowButton.IsEnabled = !isBusy;
         CompactOptimizeNowButton.IsEnabled = !isBusy;
@@ -9288,6 +9298,8 @@ public partial class MainWindow : Window
             DisplayFormat.Bytes(overhead.PrivateMemoryBytes),
             overhead.HandleCount,
             overhead.ThreadCount);
+        if (IsInterfaceRole) _state.SelfOverhead = TF("RoleMemoryFormat",
+            DisplayFormat.Bytes(_engineClient!.LatestSnapshot?.EnginePrivateWorkingSetBytes ?? 0), _state.SelfOverhead);
         RecordMonitoringCalibration(overhead);
     }
 
@@ -9302,6 +9314,7 @@ public partial class MainWindow : Window
             return;
         }
 
+        var engine = _engineClient?.LatestSnapshot;
         var metric = new MonitoringCalibrationMetric(
             now,
             _lastProcessCaptureDuration.TotalMilliseconds,
@@ -9330,6 +9343,15 @@ public partial class MainWindow : Window
             ProcessLoopMilliseconds = _lastProcessCaptureDiagnostics.ProcessLoopMilliseconds,
             OtherMilliseconds = _lastProcessCaptureDiagnostics.OtherMilliseconds
         };
+        if (IsInterfaceRole)
+        {
+            metric = metric with
+            {
+                EnginePrivateWorkingSetBytes = engine?.EnginePrivateWorkingSetBytes,
+                EngineOverhead = engine?.EngineOverhead,
+                InterfacePrivateWorkingSetBytes = SelfMemory.Read()?.PrivateWorkingSet
+            };
+        }
         _lastMonitoringCalibrationAt = now;
         _ = _engineClient!.RecordUiCalibrationAsync(new(Monitoring: metric));
     }
@@ -9539,7 +9561,7 @@ public partial class MainWindow : Window
         var tooltip = _settings.ShowMemoryUsageInTrayIcon && percent.HasValue
             ? TF("TrayMemoryUsageFormat", percent.Value)
             : "MuseRAM";
-        _trayIcon.UpdateTrayMemoryIcon(_settings.ShowMemoryUsageInTrayIcon, percent, tooltip);
+        _trayIcon?.UpdateTrayMemoryIcon(_settings.ShowMemoryUsageInTrayIcon, percent, tooltip);
     }
 
     private bool _settingsClosePending;
@@ -9581,6 +9603,15 @@ public partial class MainWindow : Window
                     finally { _syncingControls = false; }
                 }
             }
+        }
+
+        if (IsInterfaceRole)
+        {
+            e.Cancel = true;
+            // WPF rejects Close() reentrantly inside its Closing event. Finish this cancelled
+            // close first, then drain/dispose and close on the next dispatcher turn.
+            _ = Dispatcher.BeginInvoke(() => InterfaceEngineLifetime.Close(behavior, CloseInterface, ExitApplication));
+            return;
         }
 
         if (behavior == CloseButtonBehavior.MinimizeToTray)
@@ -9759,10 +9790,35 @@ public partial class MainWindow : Window
             WindowThemeService.DescribeNativeWindowState(this));
     }
 
-    private void ExitApplication()
+    private async void ExitApplication()
     {
+        if (IsInterfaceRole)
+        {
+            if (_exitRequested || _settingsClosePending) return;
+            _settingsClosePending = true;
+            try
+            {
+                await _engineClient!.DrainStateRequestsAsync();
+                await _engineClient.ExitEngineAsync();
+            }
+            finally
+            {
+                _settingsClosePending = false;
+                if (!_preparedForExit) CloseInterface();
+            }
+            return;
+        }
         _diagnosticLog.Info("MuseRAM exited.");
         PrepareForExit();
+        Close();
+    }
+
+    private void CloseInterface()
+    {
+        _exitRequested = true;
+        PrepareForExit();
+        _healthSelfTimer?.Stop();
+        _windowSizeSaveTimer?.Stop();
         Close();
     }
 
@@ -9802,9 +9858,9 @@ public partial class MainWindow : Window
         _preparedForExit = true;
         DrainRuntimeRefresh();
         SystemEvents.UserPreferenceChanged -= SystemEvents_OnUserPreferenceChanged;
-        _trayMenu.IsOpen = false;
+        if (_trayMenu is not null) _trayMenu.IsOpen = false;
         _trayFlyout?.Close();
-        _trayIcon.Dispose();
+        _trayIcon?.Dispose();
         _applicationIcon.Dispose();
     }
 

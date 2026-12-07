@@ -51,8 +51,12 @@ public sealed class EnginePocTests
         Assert.Contains("return Environment.ExitCode;", code);
         Assert.Contains("GetMethod(\"Main\"", code);
         var app = File.ReadAllText(Path.Combine(Fixtures, "App.xaml.cs"));
-        var names = File.ReadAllText(Path.Combine(Fixtures, "EnginePoc", "ProcessInstanceNames.cs"));
-        Assert.Contains("new SingleInstanceGuard(ProcessInstanceNames.SingleInstanceMutexName)", app);
+        var names = File.ReadAllText(Path.Combine(Fixtures, "EngineRole", "ProcessInstanceNames.cs"));
+        var role = File.ReadAllText(Path.Combine(Fixtures, "EngineRole", "EngineRoleHost.cs"));
+        // The engine role keeps the original mutex name, so it also excludes older single-process builds;
+        // the interface uses its own derived mutex.
+        Assert.Contains("new SingleInstanceGuard(ProcessInstanceNames.SingleInstanceMutexName)", role);
+        Assert.Contains("new SingleInstanceGuard(ProcessInstanceNames.InterfaceMutexName)", app);
         Assert.Contains(@"Local\MuseRAM.9F099702-2E27-47BE-93A8-B538DC2E57F4", names);
     }
 

@@ -6,6 +6,9 @@ namespace MuseRAM.Engine;
 public sealed partial class EngineHost
 {
     internal event Action<string>? ObservationAdvanced;
+    private readonly AppOverheadSampler _overheadSampler = new();
+    internal AppOverheadSnapshot? ProtocolOverhead { get; private set; }
+    internal int? InterfaceProcessId { get; set; }
 
     public async Task<EngineObservationOutcome> ObserveAsync(IEngineObservationHooks hooks)
     {
@@ -16,16 +19,22 @@ public sealed partial class EngineHost
             pair => pair.Value);
         var capture = await Task.Run(() =>
         {
+            var overhead = _overheadSampler.Capture();
             var started = Stopwatch.GetTimestamp();
             var snapshots = _captureProcesses is null ? _processSampler.Capture(
                 lastTrimTimes,
                 lastTrimProcessStartTimes) : _captureProcesses();
             return (
                 Snapshots: snapshots,
+                Overhead: overhead,
                 Elapsed: Stopwatch.GetElapsedTime(started),
                 Diagnostics: _processSampler.LastCaptureDiagnostics);
         });
-        var processes = capture.Snapshots;
+        ProtocolOverhead = capture.Overhead;
+        // The native sampler already excludes the current PID. Keep synthetic capture fixtures
+        // able to exercise the lower-level self-protection refusal with that PID.
+        var processes = capture.Snapshots.Where(process => process.ProcessId != InterfaceProcessId && !MuseRamProcessIdentity.IsInterfaceProcess(
+            process.ProcessId, process.ExecutablePath, Environment.ProcessId, Environment.ProcessPath)).ToArray();
         _lastProcessCaptureDuration = capture.Elapsed;
         _lastProcessCaptureDiagnostics = capture.Diagnostics;
         PruneLastTrimHistory(processes, DateTimeOffset.UtcNow);

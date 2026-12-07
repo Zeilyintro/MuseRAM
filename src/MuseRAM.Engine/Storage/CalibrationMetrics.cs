@@ -1748,6 +1748,9 @@ public sealed record MonitoringCalibrationMetric(
     bool HasReliableAppCpuSample,
     bool HasReliableAppIoSample)
 {
+    public long? EnginePrivateWorkingSetBytes { get; init; }
+    public AppOverheadSnapshot? EngineOverhead { get; init; }
+    public long? InterfacePrivateWorkingSetBytes { get; init; }
     public double RelationshipSnapshotMilliseconds { get; init; }
     public double WindowEnumerationMilliseconds { get; init; }
     public double PathReadMilliseconds { get; init; }

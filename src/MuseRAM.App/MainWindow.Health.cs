@@ -458,9 +458,14 @@ public partial class MainWindow
             HealthSelfPanel.Visibility = Visibility.Collapsed;
             return;
         }
-        HealthSelfLive.Add(DateTimeOffset.UtcNow, reading.PrivateWorkingSet, reading.Reclaimable);
-        HealthSelfValue.Text = DisplayFormat.Bytes(reading.PrivateWorkingSet);
-        HealthSelfReclaimable.Text = TF("HealthSelfReclaimableFormat", DisplayFormat.Bytes(reading.Reclaimable));
+        var engineBytes = _engineClient?.LatestSnapshot?.EnginePrivateWorkingSetBytes ?? 0;
+        HealthSelfLive.Add(DateTimeOffset.UtcNow, IsInterfaceRole ? engineBytes : reading.PrivateWorkingSet,
+            IsInterfaceRole ? double.NaN : reading.Reclaimable);
+        HealthSelfValue.Text = IsInterfaceRole ? FormatRoleMemory(engineBytes, reading.PrivateWorkingSet)
+            : DisplayFormat.Bytes(reading.PrivateWorkingSet);
+        HealthSelfReclaimable.Text = IsInterfaceRole
+            ? TF("InterfaceReclaimableFormat", DisplayFormat.Bytes(reading.Reclaimable))
+            : TF("HealthSelfReclaimableFormat", DisplayFormat.Bytes(reading.Reclaimable));
         HealthSelfPanel.Visibility = Visibility.Visible;
     }
 

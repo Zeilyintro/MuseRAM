@@ -180,7 +180,12 @@ public partial class MainWindow
 
     private void ShowSystemNotification(string title, string? message, ToastKind kind)
     {
-        if (_trayIcon is null) return;
+        if (_trayIcon is null)
+        {
+            _ = _engineClient!.ShowNotificationAsync(new(title, message ?? title,
+                Warning: kind == ToastKind.Warning, Error: kind == ToastKind.Error));
+            return;
+        }
         var icon = kind switch
         {
             ToastKind.Error => Forms.ToolTipIcon.Error,

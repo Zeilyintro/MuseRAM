@@ -10,6 +10,17 @@ public partial class MainWindow
         if (_exitRequested) return;
         switch (notification.Code)
         {
+            case EngineEventKind.ConnectionClosing:
+                _engineClosing = true;
+                if (IsInterfaceRole) CloseInterface();
+                break;
+            case EngineEventKind.ActivateInterface:
+                RestoreFromExternalActivation();
+                break;
+            case EngineEventKind.ContinueOptimization:
+                RestoreFromExternalActivation();
+                _ = SendOptimizationAsync(null, null);
+                break;
             case EngineEventKind.HealthSampled:
                 ApplyHealthSample(notification.HealthSample!);
                 break;

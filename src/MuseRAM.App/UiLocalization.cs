@@ -4,6 +4,10 @@ public static class UiTextCatalog
 {
     private static readonly IReadOnlyDictionary<string, string> ChineseSimplified = new Dictionary<string, string>
     {
+        ["EngineStartupFailureTitle"] = "MuseRAM 引擎连接失败",
+        ["EngineStartupFailureMessage"] = "无法连接引擎，或版本不一致。请重新启动 MuseRAM。",
+        ["RoleMemoryFormat"] = "引擎 {0} · 界面 {1}",
+        ["InterfaceReclaimableFormat"] = "界面可回收 {0}",
         ["AppTitle"] = "MuseRAM",
         ["ApplicationRulePlanCandidatesFormat"] = "应用优化规则找到 {0} 个目标。",
         ["ApplicationRulePlanNoCandidates"] = "应用优化规则当前没有可处理目标。",
@@ -990,6 +994,10 @@ public static class UiTextCatalog
         ["LongIdleStatusDoneThisAway"] = "Already ran during this absence; restarts when you return",
         ["BenefitLearningProgressWithLegacyFormat"] = "Learned {0} apps · {1} valid component samples · {2} legacy records should be cleaned",
         ["Apply"] = "Apply",
+        ["EngineStartupFailureTitle"] = "MuseRAM engine connection failed",
+        ["EngineStartupFailureMessage"] = "The engine is unavailable or its version differs. Please restart MuseRAM.",
+        ["RoleMemoryFormat"] = "Engine {0} · Interface {1}",
+        ["InterfaceReclaimableFormat"] = "Interface reclaimable {0}",
         ["AppTitle"] = "MuseRAM",
         ["ApplicationRulePlanCandidatesFormat"] = "Application optimization rules found {0} targets.",
         ["ApplicationRulePlanNoCandidates"] = "Application optimization rules currently have no eligible targets.", ["Overview"] = "Overview", ["Processes"] = "Processes", ["Protection"] = "Protection",

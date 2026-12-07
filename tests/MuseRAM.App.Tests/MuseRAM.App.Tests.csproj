@@ -22,7 +22,8 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\src\MuseRAM.App\Program.cs" Link="Fixtures\Program.cs" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\src\MuseRAM.App\EnginePoc\*.cs" Link="Fixtures\EnginePoc\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\MuseRAM.App\EngineRole\*.cs" Link="Fixtures\EnginePoc\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\MuseRAM.App\EngineRole\*.cs" Link="Fixtures\EngineRole\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\UiLocalization.cs" Link="Fixtures\UiLocalization.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\ActivityHistoryText.cs" Link="Fixtures\ActivityHistoryText.cs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
