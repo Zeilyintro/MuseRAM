@@ -3321,7 +3321,9 @@ public sealed class MainWindowLayoutContractTests
         Assert.True(install.IndexOf("await _engineClient.ReleaseBusyLeaseAsync(leaseId);", StringComparison.Ordinal) > install.LastIndexOf("finally", StringComparison.Ordinal));
         Assert.True(guard >= 0);
         Assert.True(setBusy > guard);
-        Assert.Contains("UpdateLauncher.LaunchReplacement(package);", install);
+        // C2b: the engine launches the updater with its own PID and exits as a whole.
+        Assert.Contains("InstallUpdateAsync(package)", install);
+        Assert.DoesNotContain("LaunchReplacement", install);
         Assert.True(finallyBlock > setBusy);
         Assert.True(clearBusy > finallyBlock);
         Assert.Contains("settings.SuppressedUpdateVersion = string.Empty", update);

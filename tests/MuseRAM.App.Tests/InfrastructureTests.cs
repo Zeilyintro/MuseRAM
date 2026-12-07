@@ -2180,6 +2180,10 @@ public sealed class UpdateServicesTests
 
     private static void DeleteReplacementFiles(ReplacementPaths paths)
     {
+        var diagnostics = Path.Combine(paths.Root, "diagnostics");
+        var updateLog = Path.Combine(diagnostics, "update.log");
+        if (File.Exists(updateLog)) File.Delete(updateLog);
+        if (Directory.Exists(diagnostics)) Directory.Delete(diagnostics);
         var replacement = paths.Target + ".new";
         if (File.Exists(replacement)) File.Delete(replacement);
         if (File.Exists(paths.Staged)) File.Delete(paths.Staged);

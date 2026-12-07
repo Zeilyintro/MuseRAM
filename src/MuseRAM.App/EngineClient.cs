@@ -199,6 +199,8 @@ public sealed partial class EngineClient : IDisposable
 
     public Task<EngineResponse> ExitEngineAsync() =>
         SendAsync(new(EngineRequestKind.ExitEngine), TimeSpan.FromSeconds(5));
+    public Task<EngineResponse> InstallUpdateAsync(string stagedExecutable) =>
+        SendAsync(new(EngineRequestKind.InstallUpdate, StagedExecutable: stagedExecutable), TimeSpan.FromSeconds(30));
     public Task<EngineResponse> RequestInterfaceOpenAsync() =>
         SendAsync(new(EngineRequestKind.OpenInterface), TimeSpan.FromSeconds(5));
     public Task<EngineResponse> FlyoutHiddenAsync() =>

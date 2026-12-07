@@ -33,6 +33,29 @@ public sealed class EngineHostRole : IDisposable
         return Runtime.ClientDisconnectedAsync();
     }
     internal Action<string>? LifecycleStep { get; set; }
+    internal Action<string, int> LaunchUpdate { get; set; } = UpdateLauncher.LaunchReplacement;
+    private bool _installingUpdate;
+
+    private StateCommandResult InstallUpdate(string? stagedExecutable)
+    {
+        if (_close is not null || _installingUpdate || Runtime.IsShutdownRequested)
+            return new(StateResultCode.InProgress);
+        var errorKey = "UpdateStagedPathInvalid";
+        try
+        {
+            var staged = UpdateStorage.ValidateStagedExecutable(stagedExecutable, UpdateStorage.Resolve(Engine.Settings.UpdateDirectory));
+            Engine.DiagnosticLog.Info($"InstallUpdate received; launching updater for engine PID {Environment.ProcessId}.");
+            errorKey = "UpdateInstallerLaunchFailed";
+            LaunchUpdate(staged, Environment.ProcessId);
+            _installingUpdate = true;
+            return new(StateResultCode.Success);
+        }
+        catch (Exception exception)
+        {
+            Engine.DiagnosticLog.Warning("Unable to install update.", exception);
+            return new(StateResultCode.Failed, Error: errorKey);
+        }
+    }
 
     public EngineHostRole(string version, SynchronizationContext context, Func<UiYield>? yieldForRender = null,
         string? buildId = null, string? dataDirectory = null)
@@ -103,7 +126,7 @@ public sealed class EngineHostRole : IDisposable
         _channel?.Dispose();
         await Runtime.ClientDisconnectedAsync();
         _channel = transport;
-        _server = new(Engine, Runtime, _channel);
+        _server = new(Engine, Runtime, _channel, InstallUpdate);
         _server.ExitRequested += () => ExitRequested?.Invoke();
         _server.InterfaceReady += () => InterfaceReady?.Invoke();
         _server.InterfaceOpened += report => InterfaceOpened?.Invoke(report);

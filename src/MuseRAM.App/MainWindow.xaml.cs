@@ -8722,8 +8722,9 @@ public partial class MainWindow : Window
             using var downloadClient = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
             var package = await new UpdatePackageDownloader(downloadClient)
                 .DownloadAsync(asset, directory, downloadCancellation.Token);
-            UpdateLauncher.LaunchReplacement(package);
-            ExitApplication();
+            var installation = await _engineClient.InstallUpdateAsync(package);
+            if (installation.Status != EngineResponseStatus.Success || installation.StateResult?.Code != StateResultCode.Success)
+                throw new InvalidOperationException(T(installation.StateResult?.Error ?? "UpdateInstallRejected"));
         }
         catch (OperationCanceledException) when (downloadCancellation.IsCancellationRequested)
         {

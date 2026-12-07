@@ -72,6 +72,10 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
     }
 
     internal EngineRoleHost(SynchronizationContext context, EngineHostRole role, bool registerActivation = false)
+        : this(context, role, registerActivation, null) { }
+
+    internal EngineRoleHost(SynchronizationContext context, EngineHostRole role, bool registerActivation,
+        Func<InterfaceOpenRequest?, Action, IInterfaceProcess>? startInterface)
     {
         _context = context;
         _role = role;
@@ -80,7 +84,8 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
             _interfaceReady = false;
             _ = _role.DisconnectInterfaceAsync();
             var generation = ++_interfaceGeneration;
-            return InterfaceProcessController.Start(_listener!.PipeName, context, () => OnInterfaceExited(generation), request);
+            return startInterface is not null ? startInterface(request, () => OnInterfaceExited(generation))
+                : InterfaceProcessController.Start(_listener!.PipeName, context, () => OnInterfaceExited(generation), request);
         },
             request => _role.NotifyInterface(new(request?.Flyout == true ? EngineEventKind.ToggleFlyout : EngineEventKind.ActivateInterface, InterfaceOpen: request)));
         _role.ExitRequested += () => _ = RequestExitAsync();

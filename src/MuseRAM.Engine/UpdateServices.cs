@@ -195,6 +195,26 @@ public static class UpdateUriPolicy
 
 public static class UpdateStorage
 {
+    public static string ValidateStagedExecutable(string? path, string directory)
+    {
+        EnsureAllowed(directory);
+        if (string.IsNullOrWhiteSpace(path) || !Path.IsPathFullyQualified(path))
+            throw new InvalidDataException("Invalid staged update path.");
+        var fullPath = Path.GetFullPath(path);
+        var relative = Path.GetRelativePath(Path.GetFullPath(directory), fullPath);
+        if (Path.IsPathRooted(relative) || relative == ".." ||
+            relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+            !Path.GetExtension(fullPath).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Invalid staged update path.");
+        if (!File.Exists(fullPath)) throw new FileNotFoundException("Staged update not found.", fullPath);
+        // Do not allow a junction or symbolic link to escape the configured update directory.
+        for (FileSystemInfo? entry = new FileInfo(fullPath); entry is not null;
+            entry = entry is FileInfo file ? file.Directory : ((DirectoryInfo)entry).Parent)
+            if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException("Linked update paths are not supported.");
+        return fullPath;
+    }
+
     public static string Resolve(string? configuredDirectory)
     {
         if (!string.IsNullOrWhiteSpace(configuredDirectory))
@@ -279,7 +299,7 @@ public static class UpdateLauncher
         }
     }
 
-    public static void LaunchReplacement(string stagedExecutable)
+    public static void LaunchReplacement(string stagedExecutable, int engineProcessId)
     {
         EnsureSupportedCurrentDistribution();
         var target = Environment.ProcessPath ?? throw new InvalidOperationException("无法确定当前程序路径。");
@@ -288,13 +308,20 @@ public static class UpdateLauncher
         var updateDirectory = Path.GetDirectoryName(staged) ?? throw new InvalidOperationException("无法确定更新暂存目录。");
         UpdateStorage.EnsureAllowed(updateDirectory);
 
+        _ = Process.Start(CreateReplacementStartInfo(staged, target, updateDirectory, engineProcessId))
+            ?? throw new InvalidOperationException("无法启动更新替换进程。");
+    }
+
+    internal static ProcessStartInfo CreateReplacementStartInfo(string staged, string target, string updateDirectory, int engineProcessId)
+    {
+        if (engineProcessId <= 0) throw new ArgumentOutOfRangeException(nameof(engineProcessId));
         var startInfo = new ProcessStartInfo(staged) { UseShellExecute = false };
         startInfo.ArgumentList.Add("--apply-update");
-        startInfo.ArgumentList.Add(Environment.ProcessId.ToString());
+        startInfo.ArgumentList.Add(engineProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
         startInfo.ArgumentList.Add(target);
         startInfo.ArgumentList.Add(target + ".rollback");
         startInfo.ArgumentList.Add(updateDirectory);
-        _ = Process.Start(startInfo) ?? throw new InvalidOperationException("无法启动更新替换进程。");
+        return startInfo;
     }
 
     private static bool PathsEqual(string left, string right)
@@ -319,6 +346,9 @@ public sealed record UpdateCompletionRequest(
 
 public static class UpdateCompletionService
 {
+    internal static readonly TimeSpan EngineExitTimeout = TimeSpan.FromSeconds(120);
+    internal static readonly TimeSpan ReplacementRetryTimeout = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan ReplacementRetryInterval = TimeSpan.FromMilliseconds(500);
     public static bool IsRequested(IReadOnlyList<string> arguments) =>
         arguments.Count > 0 &&
         arguments[0].Equals("--apply-update", StringComparison.OrdinalIgnoreCase);
@@ -369,46 +399,73 @@ public static class UpdateCompletionService
         var staged = Environment.ProcessPath ?? throw new InvalidOperationException("无法确定更新程序路径。");
         if (!TryParseArguments(arguments, staged, out var request) || request is null) return false;
 
-        try
-        {
-            using var oldProcess = Process.GetProcessById(request.OldProcessId);
-            await oldProcess.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-        }
-        catch (ArgumentException)
-        {
-            // The old process has already exited.
-        }
-
-        ReplaceAndRestart(request, target =>
+        await CompleteAsync(request, target =>
         {
             _ = Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })
                 ?? throw new InvalidOperationException("更新后无法重新启动 MuseRAM。");
-        });
+        }, new UpdateCompletionOperations()).ConfigureAwait(false);
         return true;
     }
 
+    internal static async Task CompleteAsync(UpdateCompletionRequest request, Action<string> restart, UpdateCompletionOperations operations)
+    {
+        operations.Log(request, $"Waiting for engine PID {request.OldProcessId}; timeout={EngineExitTimeout.TotalSeconds}s.");
+        try
+        {
+            await operations.WaitForExitAsync(request.OldProcessId, EngineExitTimeout).ConfigureAwait(false);
+            operations.Log(request, "Engine exited; starting replacement.");
+            await ReplaceAndRestartAsync(request, restart, operations).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            operations.Log(request, $"Update failed: {exception}");
+            throw;
+        }
+    }
+
     public static void ReplaceAndRestart(UpdateCompletionRequest request, Action<string> restart)
+        => ReplaceAndRestartAsync(request, restart, new UpdateCompletionOperations()).GetAwaiter().GetResult();
+
+    internal static async Task ReplaceAndRestartAsync(UpdateCompletionRequest request, Action<string> restart, UpdateCompletionOperations operations)
     {
         ArgumentNullException.ThrowIfNull(restart);
         var replacement = request.TargetExecutable + ".new";
         try
         {
-            File.Copy(request.StagedExecutable, replacement, true);
-            File.Replace(replacement, request.TargetExecutable, request.BackupExecutable, true);
-            restart(request.TargetExecutable);
-        }
-        catch
-        {
-            if (File.Exists(request.BackupExecutable))
+            operations.Copy(request.StagedExecutable, replacement);
+            var started = operations.Timestamp;
+            while (true)
             {
-                File.Copy(request.BackupExecutable, replacement, true);
-                File.Replace(replacement, request.TargetExecutable, null, true);
+                try
+                {
+                    operations.Replace(replacement, request.TargetExecutable, request.BackupExecutable);
+                    break;
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    if (operations.ElapsedSince(started) >= ReplacementRetryTimeout) throw;
+                    operations.Log(request, $"Replacement busy ({exception.GetType().Name}); retry in 500ms.");
+                    await operations.DelayAsync(ReplacementRetryInterval).ConfigureAwait(false);
+                }
+            }
+            operations.Log(request, "Replacement succeeded; restarting without arguments.");
+            restart(request.TargetExecutable);
+            operations.Log(request, "Restart launched.");
+        }
+        catch (Exception exception)
+        {
+            operations.Log(request, $"Replacement/restart failed; attempting rollback: {exception}");
+            if (operations.Exists(request.BackupExecutable))
+            {
+                operations.Copy(request.BackupExecutable, replacement);
+                operations.Replace(replacement, request.TargetExecutable, null);
+                operations.Log(request, "Rollback completed.");
             }
             throw;
         }
         finally
         {
-            if (File.Exists(replacement)) File.Delete(replacement);
+            if (operations.Exists(replacement)) operations.Delete(replacement);
         }
     }
 
@@ -422,4 +479,33 @@ public static class UpdateCompletionService
 
     private static bool PathsEqual(string left, string right) =>
         string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), StringComparison.OrdinalIgnoreCase);
+}
+
+internal class UpdateCompletionOperations
+{
+    internal virtual async Task WaitForExitAsync(int processId, TimeSpan timeout)
+    {
+        Process process;
+        try { process = Process.GetProcessById(processId); }
+        catch (ArgumentException) { return; } // Already exited.
+        using (process)
+            await process.WaitForExitAsync().WaitAsync(timeout).ConfigureAwait(false);
+    }
+    internal virtual long Timestamp => Stopwatch.GetTimestamp();
+    internal virtual TimeSpan ElapsedSince(long timestamp) => Stopwatch.GetElapsedTime(timestamp);
+    internal virtual Task DelayAsync(TimeSpan interval) => Task.Delay(interval);
+    internal virtual void Copy(string source, string target) => File.Copy(source, target, true);
+    internal virtual void Replace(string source, string target, string? backup) => File.Replace(source, target, backup, true);
+    internal virtual bool Exists(string path) => File.Exists(path);
+    internal virtual void Delete(string path) => File.Delete(path);
+    internal virtual void Log(UpdateCompletionRequest request, string message)
+    {
+        try
+        {
+            var directory = Path.Combine(Path.GetDirectoryName(request.TargetExecutable)!, "diagnostics");
+            Directory.CreateDirectory(directory);
+            File.AppendAllText(Path.Combine(directory, "update.log"), $"{DateTimeOffset.Now:O} {message}\n");
+        }
+        catch { } // Update diagnostics must never prevent installation.
+    }
 }

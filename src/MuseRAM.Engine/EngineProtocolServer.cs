@@ -8,6 +8,7 @@ public sealed class EngineProtocolServer : IDisposable
     private readonly EngineHost _engine;
     private readonly EngineRuntime _runtime;
     private readonly IEngineHostTransport _channel;
+    private readonly Func<string?, StateCommandResult>? _installUpdate;
     private bool _subscribed;
     public bool IsConnected => _subscribed && !_channel.IsClosed;
     public event Action? ExitRequested;
@@ -25,11 +26,13 @@ public sealed class EngineProtocolServer : IDisposable
     public long ProcessSnapshotsEncoded { get; private set; }
     public long SnapshotsBuilt { get; private set; }
 
-    public EngineProtocolServer(EngineHost engine, EngineRuntime runtime, IEngineHostTransport channel)
+    public EngineProtocolServer(EngineHost engine, EngineRuntime runtime, IEngineHostTransport channel,
+        Func<string?, StateCommandResult>? installUpdate = null)
     {
         _engine = engine;
         _runtime = runtime;
         _channel = channel;
+        _installUpdate = installUpdate;
         channel.HostReceived += Receive;
         channel.HostClosed += OnClosed;
         engine.CoreSnapshotChanged += Publish;
@@ -72,7 +75,15 @@ public sealed class EngineProtocolServer : IDisposable
                     Response = new(EngineResponseStatus.InvalidMessage) });
                 return;
             }
-            if (message.Request?.Command is EngineRequestKind.ExitEngine or EngineRequestKind.ShowNotification or EngineRequestKind.InterfaceReady or EngineRequestKind.InterfaceOpened or EngineRequestKind.OpenInterface or EngineRequestKind.FlyoutHidden)
+            if (message.Request?.Command == EngineRequestKind.InstallUpdate)
+            {
+                var result = _installUpdate?.Invoke(message.Request.StagedExecutable) ?? new(StateResultCode.InvalidRequest);
+                // Queue the response before ConnectionClosing so the ordered writer delivers both.
+                _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
+                    Response = new(EngineResponseStatus.Success, StateResult: result) });
+                if (result.Code == StateResultCode.Success) ExitRequested?.Invoke();
+            }
+            else if (message.Request?.Command is EngineRequestKind.ExitEngine or EngineRequestKind.ShowNotification or EngineRequestKind.InterfaceReady or EngineRequestKind.InterfaceOpened or EngineRequestKind.OpenInterface or EngineRequestKind.FlyoutHidden)
             {
                 _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
                     Response = new(EngineResponseStatus.Success) });

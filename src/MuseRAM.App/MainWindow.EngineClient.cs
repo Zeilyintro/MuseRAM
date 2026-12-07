@@ -7,6 +7,8 @@ public partial class MainWindow
 {
     private EngineClient? _engineClient;
     private bool _coreSnapshotRestored;
+    private readonly EngineDisconnectRecovery _disconnectRecovery = new();
+    private bool _disconnectQueued;
 
     private string FormatRoleMemory(long engineBytes, long interfaceBytes) =>
         TF("RoleMemoryFormat", DisplayFormat.Bytes(engineBytes), DisplayFormat.Bytes(interfaceBytes));
@@ -30,6 +32,20 @@ public partial class MainWindow
             _coreSnapshotRestored = false;
             _processSubscription = new();
             _state.Status = T(status == EngineResponseStatus.ProtocolMismatch ? "EngineRestartRequired" : "EngineDisconnected");
+            if (IsInterfaceRole && !_disconnectQueued)
+            {
+                _disconnectQueued = true;
+                // Let EngineClient finish failing pending requests before entering a modal dialog.
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (_exitRequested || _engineClosing) return;
+                    _disconnectRecovery.Handle(_engineClosing, IsVisible, ShowEngineStoppedDialog,
+                        () => ((App)System.Windows.Application.Current).ReleaseInterfaceInstance(),
+                        info => _ = System.Diagnostics.Process.Start(info)
+                            ?? throw new InvalidOperationException(T("EngineStartupFailureMessage")),
+                        CloseInterface, exception => ShowToast(T("EngineStartupFailureTitle"), exception.Message));
+                });
+            }
         }
         else
         {
@@ -53,6 +69,24 @@ public partial class MainWindow
     }
 
     private string? _connectionStatusBeforeDisconnect;
+
+    private bool ShowEngineStoppedDialog()
+    {
+        var restart = false;
+        var dialog = CreateUpdateDialogWindow(T("EngineStoppedTitle"));
+        var panel = (System.Windows.Controls.StackPanel)dialog.Content;
+        panel.Children.Add(new System.Windows.Controls.TextBlock
+        {
+            Text = T("EngineStoppedMessage"), TextWrapping = System.Windows.TextWrapping.Wrap, FontSize = 15
+        });
+        var buttons = CreateUpdateDialogButtons();
+        AddUpdateDialogButton(buttons, T("EngineRestart"), true, () => { restart = true; dialog.Close(); });
+        AddUpdateDialogButton(buttons, T("TrayExit"), false, () => dialog.Close());
+        panel.Children.Add(buttons);
+        ApplyDialogTheme(dialog);
+        _ = dialog.ShowDialog();
+        return restart;
+    }
 
     private void ApplyCoreSnapshot(EngineCoreSnapshot snapshot)
     {

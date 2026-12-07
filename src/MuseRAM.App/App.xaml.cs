@@ -77,4 +77,10 @@ public partial class App : System.Windows.Application
         _singleInstance?.Dispose();
         base.OnExit(e);
     }
+
+    internal void ReleaseInterfaceInstance()
+    {
+        _singleInstance?.Dispose();
+        _singleInstance = null;
+    }
 }
