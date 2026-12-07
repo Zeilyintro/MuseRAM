@@ -70,7 +70,7 @@ public sealed class EngineMemoryRound3Tests(ITestOutputHelper output)
             var info = context.GetTypeInfo(type)!;
             var expected = JsonSerializer.SerializeToUtf8Bytes(value, type, original);
             using var stream = new MemoryStream();
-            StreamingJson.Write(stream, value, context.Options);
+            StreamingJson.Write(stream, value, info);
             Assert.Equal(expected, stream.ToArray());
             var old = JsonSerializer.Deserialize(expected, type, original);
             var current = JsonSerializer.Deserialize(expected, info);

@@ -1,32 +1,35 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 
 namespace MuseRAM.Core;
 
-internal sealed class VirtualDesktopWindowQuery : IDisposable
+internal sealed partial class VirtualDesktopWindowQuery : IDisposable
 {
     private static readonly Guid ManagerClassId = new("AA509086-5CA9-4C25-8F95-589D3C07B48A");
     private readonly object _comObject;
+    private readonly NativeCom.Apartment? _apartment;
     private readonly IVirtualDesktopManager _manager;
 
-    private VirtualDesktopWindowQuery(object comObject, IVirtualDesktopManager manager)
+    internal VirtualDesktopWindowQuery(object comObject, IVirtualDesktopManager manager, NativeCom.Apartment? apartment = null)
     {
         _comObject = comObject;
+        _apartment = apartment;
         _manager = manager;
     }
 
     internal static VirtualDesktopWindowQuery? TryCreate()
     {
         if (!OperatingSystem.IsWindows()) return null;
+        NativeCom.Apartment? apartment = null;
         try
         {
-            var managerType = Type.GetTypeFromCLSID(ManagerClassId, throwOnError: false);
-            var instance = managerType is null ? null : Activator.CreateInstance(managerType);
-            return instance is IVirtualDesktopManager manager
-                ? new VirtualDesktopWindowQuery(instance, manager)
-                : null;
+            apartment = new NativeCom.Apartment();
+            var manager = NativeCom.Create<IVirtualDesktopManager>(ManagerClassId, typeof(IVirtualDesktopManager).GUID);
+            return new VirtualDesktopWindowQuery(manager, manager, apartment);
         }
         catch
         {
+            apartment?.Dispose();
             return null;
         }
     }
@@ -49,18 +52,18 @@ internal sealed class VirtualDesktopWindowQuery : IDisposable
         if (!OperatingSystem.IsWindows()) return;
         try
         {
-            if (Marshal.IsComObject(_comObject)) Marshal.FinalReleaseComObject(_comObject);
+            NativeCom.Release(_comObject);
         }
         catch
         {
             // A failed cleanup must not invalidate an otherwise reliable process sample.
         }
+        finally { _apartment?.Dispose(); }
     }
 
-    [ComImport]
+    [GeneratedComInterface(Options = ComInterfaceOptions.ComObjectWrapper)]
     [Guid("A5CD92FF-29BE-454C-8D04-D82879FB3F1B")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IVirtualDesktopManager
+    internal partial interface IVirtualDesktopManager
     {
         [PreserveSig]
         int IsWindowOnCurrentVirtualDesktop(

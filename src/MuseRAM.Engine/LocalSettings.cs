@@ -879,7 +879,7 @@ public sealed class LocalSettingsStore
         var directory = Path.GetDirectoryName(_path)!;
         Directory.CreateDirectory(directory);
         var temporaryPath = _path + ".tmp";
-        StreamingJson.Write(temporaryPath, settings, JsonOptions);
+        StreamingJson.Write(temporaryPath, settings, StorageJsonContext.Indented.LocalSettings);
         File.Move(temporaryPath, _path, true);
         WriteRevision++;
     }
@@ -965,12 +965,12 @@ public sealed class LocalSettingsStore
                     profile[nameof(CustomOptimizationProfile.Id)]?.GetValue<string>(),
                     activeId,
                     StringComparison.OrdinalIgnoreCase))?[nameof(CustomOptimizationProfile.StableStateSuppression)]
-                ?.Deserialize<StableStateSuppressionSettings>(JsonOptions);
+                ?.Deserialize(StorageJsonContext.Indented.StableStateSuppressionSettings);
         }
 
         root[nameof(LocalSettings.CustomStableStateSuppression)] = JsonSerializer.SerializeToNode(
             (migrated ?? StableStateSuppressionSettings.For(OptimizationProfile.Turbo)).Normalize(),
-            JsonOptions);
+            StorageJsonContext.Indented.StableStateSuppressionSettings);
         if (migrated is not null)
             root[nameof(LocalSettings.StableStateSuppressionMode)] = (int)StableStateSuppressionMode.Custom;
     }
@@ -982,7 +982,7 @@ public sealed class LocalSettingsStore
         if (mode != (int)StableStateSuppressionMode.Custom) return;
 
         var settings = root[nameof(LocalSettings.CustomStableStateSuppression)]
-            ?.Deserialize<StableStateSuppressionSettings>(JsonOptions) ??
+            ?.Deserialize(StorageJsonContext.Indented.StableStateSuppressionSettings) ??
             StableStateSuppressionSettings.For(OptimizationProfile.Turbo);
         var languageCode = root[nameof(LocalSettings.LanguageCode)]?.GetValue<string>() ?? "zh-CN";
         var profile = CustomStableStateSuppressionProfilePolicy.Create(
@@ -993,7 +993,7 @@ public sealed class LocalSettingsStore
             0);
         profile.Settings = settings.Normalize();
         root[nameof(LocalSettings.CustomStableStateSuppressionProfiles)] =
-            JsonSerializer.SerializeToNode(new[] { profile }, JsonOptions);
+            JsonSerializer.SerializeToNode(new[] { profile }, StorageJsonContext.Indented.CustomStableStateSuppressionProfileArray);
         root[nameof(LocalSettings.ActiveCustomStableStateSuppressionProfileId)] = profile.Id;
     }
 
@@ -1043,7 +1043,7 @@ public sealed class LocalSettingsStore
         settings[maximumValidationProperty] ??= settings[legacyObservationWindow]?.DeepClone() ??
             JsonSerializer.SerializeToNode(
                 StableStateSuppressionSettings.For(baseProfile).MaximumStableValidationDuration,
-                JsonOptions);
+                StorageJsonContext.Indented.TimeSpan);
         settings.Remove(legacyObservationWindow);
         settings[nameof(StableStateSuppressionSettings.IgnoreRegularObservationUnderSeverePressure)] ??=
             JsonValue.Create(baseProfile == OptimizationProfile.Ultimate);
@@ -1383,6 +1383,8 @@ public static class StartupRegistration
 
     internal static void RegisterTask(StartupTaskSpec spec, Func<ITaskService>? createService = null)
     {
+        using var apartment = new NativeCom.Apartment();
+        using var scope = new NativeComScope();
         ITaskService? service = null;
         ITaskFolder? folder = null;
         ITaskDefinition? definition = null;
@@ -1392,35 +1394,36 @@ public static class StartupRegistration
             service.Connect();
             folder = service.GetFolder("\\");
             definition = service.NewTask(0);
-            definition.RegistrationInfo.Description = "Start MuseRAM in the notification area when this user signs in.";
-            definition.Principal.UserId = spec.UserId;
-            definition.Principal.LogonType = TaskLogonInteractiveToken;
-            definition.Principal.RunLevel = TaskRunLevelHighest;
-            definition.Settings.Enabled = true;
-            definition.Settings.StartWhenAvailable = true;
-            definition.Settings.DisallowStartIfOnBatteries = false;
-            definition.Settings.StopIfGoingOnBatteries = false;
-            definition.Settings.ExecutionTimeLimit = "PT0S";
-            definition.Settings.MultipleInstances = 2;
+            scope.Own(definition.GetRegistrationInfo()).SetDescription("Start MuseRAM in the notification area when this user signs in.");
+            scope.Own(definition.GetPrincipal()).SetUserId(spec.UserId);
+            scope.Own(definition.GetPrincipal()).SetLogonType(TaskLogonInteractiveToken);
+            scope.Own(definition.GetPrincipal()).SetRunLevel(TaskRunLevelHighest);
+            scope.Own(definition.GetSettings()).SetEnabled(true);
+            scope.Own(definition.GetSettings()).SetStartWhenAvailable(true);
+            scope.Own(definition.GetSettings()).SetDisallowStartIfOnBatteries(false);
+            scope.Own(definition.GetSettings()).SetStopIfGoingOnBatteries(false);
+            scope.Own(definition.GetSettings()).SetExecutionTimeLimit("PT0S");
+            scope.Own(definition.GetSettings()).SetMultipleInstances(2);
 
-            var trigger = (ILogonTrigger)definition.Triggers.Create(TaskTriggerLogon);
-            trigger.UserId = spec.UserId;
-            var action = (IExecAction)definition.Actions.Create(TaskActionExecute);
-            action.Path = spec.ExecutablePath;
-            action.Arguments = spec.Arguments;
-            action.WorkingDirectory = spec.WorkingDirectory;
+            var trigger = (ILogonTrigger)scope.Own(scope.Own(definition.GetTriggers()).Create(TaskTriggerLogon));
+            trigger.SetUserId(spec.UserId);
+            var action = (IExecAction)scope.Own(scope.Own(definition.GetActions()).Create(TaskActionExecute));
+            action.SetPath(spec.ExecutablePath);
+            action.SetArguments(spec.Arguments);
+            action.SetWorkingDirectory(spec.WorkingDirectory);
 
-            folder.RegisterTaskDefinition(
+            scope.Own(folder.RegisterTaskDefinition(
                 TaskName,
                 definition,
                 TaskCreateOrUpdate,
                 spec.UserId,
                 null,
                 TaskLogonInteractiveToken,
-                null);
+                null));
         }
         finally
         {
+            scope.Dispose();
             ReleaseComObject(definition);
             ReleaseComObject(folder);
             ReleaseComObject(service);
@@ -1429,6 +1432,8 @@ public static class StartupRegistration
 
     internal static bool IsTaskCurrent(StartupTaskSpec expected, Func<ITaskService>? createService = null)
     {
+        using var apartment = new NativeCom.Apartment();
+        using var scope = new NativeComScope();
         ITaskService? service = null;
         ITaskFolder? folder = null;
         IRegisteredTask? task = null;
@@ -1438,21 +1443,21 @@ public static class StartupRegistration
             service.Connect();
             folder = service.GetFolder("\\");
             task = folder.GetTask(TaskName);
-            var definition = task.Definition;
-            var action = (IExecAction)definition.Actions.GetItem(1);
-            var trigger = definition.Triggers.GetItem(1);
-            return task.Enabled &&
-                string.Equals((string?)action.Path, expected.ExecutablePath, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(((string?)action.Arguments)?.Trim(), expected.Arguments, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals((string?)action.WorkingDirectory, expected.WorkingDirectory, StringComparison.OrdinalIgnoreCase) &&
+            var definition = scope.Own(task.GetDefinition());
+            var action = (IExecAction)scope.Own(scope.Own(definition.GetActions()).GetItem(1));
+            var trigger = scope.Own(scope.Own(definition.GetTriggers()).GetItem(1));
+            return task.GetEnabled() &&
+                string.Equals((string?)action.GetPath(), expected.ExecutablePath, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(((string?)action.GetArguments())?.Trim(), expected.Arguments, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals((string?)action.GetWorkingDirectory(), expected.WorkingDirectory, StringComparison.OrdinalIgnoreCase) &&
                 StartupLaunchPolicy.UserIdsReferToSameAccount(
-                    (string?)definition.Principal.UserId,
+                    (string?)scope.Own(definition.GetPrincipal()).GetUserId(),
                     expected.UserId) &&
-                (int)definition.Principal.LogonType == TaskLogonInteractiveToken &&
-                (int)definition.Principal.RunLevel == TaskRunLevelHighest &&
+                (int)scope.Own(definition.GetPrincipal()).GetLogonType() == TaskLogonInteractiveToken &&
+                (int)scope.Own(definition.GetPrincipal()).GetRunLevel() == TaskRunLevelHighest &&
                 StartupTaskValidationPolicy.IsExpectedLogonTrigger(
-                    (int)trigger.Type,
-                    (string?)((ILogonTrigger)trigger).UserId,
+                    (int)trigger.GetType(),
+                    (string?)((ILogonTrigger)trigger).GetUserId(),
                     expected.UserId);
         }
         catch (COMException exception) when ((uint)exception.HResult == 0x80070002)
@@ -1465,6 +1470,7 @@ public static class StartupRegistration
         }
         finally
         {
+            scope.Dispose();
             ReleaseComObject(task);
             ReleaseComObject(folder);
             ReleaseComObject(service);
@@ -1473,6 +1479,8 @@ public static class StartupRegistration
 
     internal static void DeleteTask(Func<ITaskService>? createService = null)
     {
+        using var apartment = new NativeCom.Apartment();
+        using var scope = new NativeComScope();
         ITaskService? service = null;
         ITaskFolder? folder = null;
         try
@@ -1490,14 +1498,14 @@ public static class StartupRegistration
         }
         finally
         {
+            scope.Dispose();
             ReleaseComObject(folder);
             ReleaseComObject(service);
         }
     }
 
-    private static ITaskService CreateTaskService() =>
-        (ITaskService)Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service") ??
-            throw new PlatformNotSupportedException("Windows Task Scheduler is unavailable."))!;
+    private static ITaskService CreateTaskService() => NativeCom.Create<ITaskService>(
+        new("0F87369F-A4E5-4CFC-BD3E-73E6154572DD"), typeof(ITaskService).GUID);
 
     private static string CurrentUserId()
     {
@@ -1513,7 +1521,7 @@ public static class StartupRegistration
 
     private static void ReleaseComObject(object? value)
     {
-        if (value is not null && Marshal.IsComObject(value)) Marshal.FinalReleaseComObject(value);
+        NativeCom.Release(value);
     }
 }
 

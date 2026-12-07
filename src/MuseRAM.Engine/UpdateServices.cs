@@ -283,12 +283,12 @@ public static class UpdateLauncher
         return PathsEqual(executablePath, entryAssemblyLocation);
     }
 
+    [System.Diagnostics.CodeAnalysis.UnconditionalSuppressMessage("SingleFile", "IL3000",
+        Justification = "Empty Assembly.Location intentionally identifies single-file and Native AOT distributions; the existing validation accepts this value.")]
     public static void EnsureSupportedCurrentDistribution()
     {
         var executablePath = Environment.ProcessPath;
-#pragma warning disable IL3000 // An empty Location is the intended single-file distribution signal.
         var entryAssemblyLocation = Assembly.GetEntryAssembly()?.Location;
-#pragma warning restore IL3000
         if (string.IsNullOrWhiteSpace(executablePath) ||
             !IsSingleExecutableDistribution(executablePath, entryAssemblyLocation))
         {

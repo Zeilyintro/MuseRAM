@@ -2060,7 +2060,6 @@ public sealed class CalibrationMetricsStore
 {
     private const int SchemaVersion = 10;
     private const long MaximumBytes = 64L * 1024 * 1024;
-    private static readonly JsonSerializerOptions JsonOptions = StorageJsonContext.Default.Options;
     private readonly object _gate = new();
     private readonly string _path;
     private readonly string _sessionId = Guid.NewGuid().ToString("N");
@@ -2200,9 +2199,9 @@ public sealed class CalibrationMetricsStore
                     payload);
             // The original string serializer failed before opening the append file.
             // Validate with the same generated converters without retaining a whole line.
-            StreamingJson.Write(Stream.Null, envelope, JsonOptions);
+            StreamingJson.Write(Stream.Null, envelope, StorageJsonContext.Default.CalibrationMetricEnvelope);
             using var stream = new FileStream(_path, FileMode.Append, FileAccess.Write, FileShare.Read);
-            StreamingJson.Write(stream, envelope, JsonOptions);
+            StreamingJson.Write(stream, envelope, StorageJsonContext.Default.CalibrationMetricEnvelope);
             stream.Write(Encoding.UTF8.GetBytes(Environment.NewLine));
         }
     }

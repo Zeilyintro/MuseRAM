@@ -65,20 +65,19 @@ public static class SyncMerge
             if (field is null) continue;
             try
             {
-                var property = typeof(LocalSettings).GetProperty(field.PropertyName)!;
                 if (field.ItemPrefix is null)
                 {
-                    var value = item.Deleted ? property.GetValue(new LocalSettings()) : SyncItemCodec.Parse(field, item, folders);
-                    property.SetValue(result, value);
+                    var value = item.Deleted ? field.Read(new LocalSettings()) : SyncItemCodec.Parse(field, item, folders);
+                    field.Write(result, value);
                 }
                 else
                 {
                     // Parse before removing: a malformed replacement must leave the local entry intact.
                     var value = item.Deleted ? null : SyncItemCodec.Parse(field, item, folders);
-                    var list = (IList?)property.GetValue(result);
+                    var list = (IList?)field.Read(result);
                     if (field.PropertyName == nameof(LocalSettings.ApplicationProtectionRules) && list is null)
                         list = ApplicationProtectionSettings.Resolve(result).ToList();
-                    list ??= (IList)Activator.CreateInstance(property.PropertyType)!;
+                    list ??= field.CreateList!();
                     if (value is not null && plan.Mode == SyncMergeMode.ImportFile &&
                         ProfileConflict(list, value, item.Key, field, folders) is { } conflict)
                     {
@@ -91,7 +90,7 @@ public static class SyncMerge
                         if (field.ItemPrefix + SyncItemCodec.Identity(portable) == item.Key) list.RemoveAt(index);
                     }
                     if (value is not null) list.Add(value);
-                    property.SetValue(result, list);
+                    field.Write(result, list);
                 }
             }
             catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException or NotSupportedException or OverflowException)
@@ -106,9 +105,8 @@ public static class SyncMerge
             // independently of each peer's original list order and SortOrder values.
             foreach (var field in SyncCatalog.Fields.Where(field => field.ItemPrefix is not null))
             {
-                var property = typeof(LocalSettings).GetProperty(field.PropertyName)!;
-                if (property.GetValue(result) is not IList list) continue;
-                var accepted = (IList)Activator.CreateInstance(property.PropertyType)!;
+                if (field.Read(result) is not IList list) continue;
+                var accepted = field.CreateList!();
                 foreach (var candidate in list.Cast<object>().OrderBy(value => SyncItemCodec.Identity(
                              SyncItemCodec.Transform(value, folders, portable: true)), StringComparer.Ordinal))
                 {
@@ -117,7 +115,7 @@ public static class SyncMerge
                         conflicts.Add(new SyncSkippedItem(key, conflict));
                     else accepted.Add(candidate);
                 }
-                property.SetValue(result, accepted);
+                field.Write(result, accepted);
             }
         }
 
@@ -126,9 +124,8 @@ public static class SyncMerge
         var saved = current.DeepClone();
         foreach (var field in SyncCatalog.Fields.Where(field => !field.IsSynced && field.PropertyName != nameof(LocalSettings.ProtectedPaths)))
         {
-            var property = typeof(LocalSettings).GetProperty(field.PropertyName)!;
             // Restore from the original deep clone, avoiding shared mutable local-only lists.
-            property.SetValue(result, property.GetValue(saved));
+            field.Write(result, field.Read(saved));
         }
         // Cross-entry policies can reject otherwise valid entries (duplicate profile names,
         // profile limits, anchor limits). Surface those losses instead of claiming application.

@@ -13,8 +13,7 @@ public static class SyncItems
         var entries = new Dictionary<string, SyncStateEntry>(StringComparer.Ordinal);
         foreach (var field in SyncCatalog.Fields.Where(field => field.IsSynced))
         {
-            var property = typeof(LocalSettings).GetProperty(field.PropertyName)!;
-            var value = property.GetValue(settings);
+            var value = field.Read(settings);
             // With explicit rules, this field is a legacy mirror derived by the saving layer.
             if (field.PropertyName == nameof(LocalSettings.ProtectRelatedProcesses) && settings.ApplicationProtectionRules is not null)
             {
@@ -23,7 +22,7 @@ public static class SyncItems
             }
             if (field.ItemPrefix is null)
                 CaptureValue("setting:" + field.PropertyName, field.Category!.Value,
-                    JsonSerializer.SerializeToElement(value, StorageJsonContext.Default.GetTypeInfo(property.PropertyType)!));
+                    JsonSerializer.SerializeToElement(value, field.TypeInfo));
             else
             {
                 // Resolve the old ProtectedPaths mirror without changing the source settings.
@@ -115,20 +114,19 @@ internal static class SyncItemCodec
 
     internal static object Parse(SyncField field, SyncItem item, KnownFolderMap folders)
     {
-        var property = typeof(LocalSettings).GetProperty(field.PropertyName)!;
-        var type = field.ItemPrefix is null ? property.PropertyType : property.PropertyType.GetGenericArguments()[0];
+        var info = field.ItemPrefix is null ? field.TypeInfo : field.ValueTypeInfo;
         if (item.Value is null) throw new JsonException("Entry has no value.");
-        var value = item.Value.Value.Deserialize(StorageJsonContext.Default.GetTypeInfo(type)!);
+        var value = item.Value.Value.Deserialize(info);
         if (value is null)
         {
             if (field.PropertyName is nameof(LocalSettings.ActiveCustomProfileId) or nameof(LocalSettings.ActiveCustomStableStateSuppressionProfileId))
                 return null!;
             throw new JsonException("Null is not valid for this setting.");
         }
-        if (type.IsEnum && !Enum.IsDefined(type, value)) throw new JsonException("Unknown enum value.");
+        if (!SyncCatalog.ValidEnum(value)) throw new JsonException("Unknown enum value.");
         if (field.ItemPrefix is null) return value;
         if (field.ItemPrefix + Identity(item.Value.Value) != item.Key) throw new JsonException("Entry identity does not match its key.");
-        value = Transform(value, folders, portable: false).Deserialize(StorageJsonContext.Default.GetTypeInfo(type)!)!;
+        value = Transform(value, folders, portable: false).Deserialize(info)!;
         // Validate in isolation using existing policies, so a bad child cannot poison the final Normalize.
         switch (value)
         {

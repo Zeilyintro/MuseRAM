@@ -27,8 +27,7 @@ public static class ConfigSettingsTransfer
             foreach (var field in SyncCatalog.Fields.Where(field =>
                          field.IsSynced || field.PropertyName == nameof(LocalSettings.ProtectedPaths)))
             {
-                var property = typeof(LocalSettings).GetProperty(field.PropertyName)!;
-                property.SetValue(target, property.GetValue(copy));
+                field.Write(target, field.Read(copy));
             }
         }, persist);
 
@@ -65,8 +64,7 @@ public static class ConfigSettingsTransfer
         var local = current.DeepClone();
         foreach (var field in SyncCatalog.Fields.Where(field => !field.IsSynced && field.PropertyName != nameof(LocalSettings.ProtectedPaths)))
         {
-            var property = typeof(LocalSettings).GetProperty(field.PropertyName)!;
-            property.SetValue(restored, property.GetValue(local));
+            field.Write(restored, field.Read(local));
         }
         return LocalSettingsStore.Normalize(restored);
     }

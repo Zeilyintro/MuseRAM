@@ -14,7 +14,6 @@ public sealed class BenefitLearningStore
     private const int MaximumEntries = 250;
     private const int MaximumLearningSamples = 100;
     internal const int CurrentSchemaVersion = 6;
-    private static readonly JsonSerializerOptions JsonOptions = StorageJsonContext.Indented.Options;
     private readonly string _path;
     private bool _writesBlocked;
 
@@ -48,7 +47,7 @@ public sealed class BenefitLearningStore
                 JsonObject root when root["Records"] is JsonArray array => array,
                 _ => throw new InvalidDataException("Benefit-learning data must contain a records array.")
             };
-            var sourceRecords = StreamingJson.ReadArray<ApplicationBenefitLearningRecord>(recordsNode, JsonOptions) ??
+            var sourceRecords = StreamingJson.ReadArray(recordsNode, StorageJsonContext.Indented.ApplicationBenefitLearningRecord) ??
                 new List<ApplicationBenefitLearningRecord>();
             var records = Normalize(sourceRecords);
             if (sourceVersion < 4)
@@ -62,11 +61,11 @@ public sealed class BenefitLearningStore
             }
             var familyStableRecords = node is JsonObject stableRoot &&
                                       stableRoot["FamilyStableRecords"] is JsonArray stableArray
-                ? StreamingJson.ReadArray<ApplicationStableLearningRecord>(stableArray, JsonOptions) ?? new()
+                ? StreamingJson.ReadArray(stableArray, StorageJsonContext.Indented.ApplicationStableLearningRecord) ?? new()
                 : new List<ApplicationStableLearningRecord>();
             var dismissedSuggestionIds = node is JsonObject documentRoot &&
                                          documentRoot["DismissedSuggestionIds"] is JsonArray dismissedArray
-                ? dismissedArray.Deserialize<List<string>>(JsonOptions) ?? new List<string>()
+                ? dismissedArray.Deserialize(StorageJsonContext.Indented.ListString) ?? new List<string>()
                 : new List<string>();
             dismissedSuggestionIds = MigrateSuggestionIds(dismissedSuggestionIds, sourceRecords).ToList();
             var migrated = sourceVersion < CurrentSchemaVersion;
@@ -107,7 +106,7 @@ public sealed class BenefitLearningStore
             DismissedSuggestionIds = NormalizeSuggestionIds(dismissedSuggestionIds),
             FamilyStableRecords = NormalizeFamilyStableRecords(familyStableRecords)
         };
-        StreamingJson.Write(temporaryPath, document, JsonOptions);
+        StreamingJson.Write(temporaryPath, document, StorageJsonContext.Indented.BenefitLearningDocument);
         File.Move(temporaryPath, _path, true);
     }
 

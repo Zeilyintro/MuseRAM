@@ -2,15 +2,19 @@
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <ILLinkTreatWarningsAsErrors>true</ILLinkTreatWarningsAsErrors>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- Same version as MuseRAM.App (the only place it is edited): exported config files record
          typeof(LocalSettings).Assembly's version, and LocalSettings lives here now. -->
     <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../MuseRAM.App/MuseRAM.App.csproj')), '&lt;Version&gt;([^&lt;]+)&lt;/Version&gt;').Groups[1].Value)</Version>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Needed only for Microsoft.Win32.SystemEvents. No UseWPF/UseWindowsForms: the guard tests check
-         that the compiled engine references no UI framework assembly. The executable supplies the runtime. -->
-    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <!-- SystemEvents without a WindowsDesktop framework dependency. -->
+    <PackageReference Include="Microsoft.Win32.SystemEvents" Version="10.0.0" />
     <ProjectReference Include="..\MuseRAM.Core\MuseRAM.Core.csproj" />
     <InternalsVisibleTo Include="MuseRAM" />
     <InternalsVisibleTo Include="MuseRAM.App.Tests" />

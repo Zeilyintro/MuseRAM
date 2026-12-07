@@ -47,7 +47,6 @@ public sealed class ActivityHistoryStore
 {
     private const int MaximumEntries = 30;
     private const int CurrentSchemaVersion = 1;
-    private static readonly JsonSerializerOptions JsonOptions = StorageJsonContext.Indented.Options;
     private readonly string _path;
 
     public ActivityHistoryStore(string? path = null)
@@ -69,7 +68,7 @@ public sealed class ActivityHistoryStore
                     .Select(entry => ActivityHistoryEntry.FromLegacy(entry!)),
                 JsonObject document when document["SchemaVersion"]?.GetValue<int>() <= CurrentSchemaVersion &&
                                          document["Records"] is JsonArray entries =>
-                    entries.Deserialize<List<ActivityHistoryEntry>>(JsonOptions) ?? new List<ActivityHistoryEntry>(),
+                    entries.Deserialize(StorageJsonContext.Indented.ListActivityHistoryEntry) ?? new List<ActivityHistoryEntry>(),
                 _ => Array.Empty<ActivityHistoryEntry>()
             };
             return records
@@ -94,7 +93,7 @@ public sealed class ActivityHistoryStore
                             !string.IsNullOrWhiteSpace(entry.ResourceKey))
             .Take(MaximumEntries)
             .ToArray();
-        StreamingJson.Write(temporaryPath, new ActivityHistoryDocument(CurrentSchemaVersion, values), JsonOptions);
+        StreamingJson.Write(temporaryPath, new ActivityHistoryDocument(CurrentSchemaVersion, values), StorageJsonContext.Indented.ActivityHistoryDocument);
         File.Move(temporaryPath, _path, true);
     }
 }

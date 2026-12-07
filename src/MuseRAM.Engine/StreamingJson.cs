@@ -8,24 +8,38 @@ namespace MuseRAM.Engine;
 
 internal static class StreamingJson
 {
-    internal static void Write<T>(string path, T value, JsonSerializerOptions options)
+    internal static void Write<T>(string path, T value, JsonTypeInfo<T> info)
     {
         // Match the old string serializer's failure boundary: invalid values must
         // fail before the temporary/direct destination is opened or truncated.
-        Write(Stream.Null, value, options);
+        Write(Stream.Null, value, info);
         using var stream = File.Create(path);
-        Write(stream, value, options);
+        Write(stream, value, info);
     }
 
-    internal static void Write<T>(Stream stream, T value, JsonSerializerOptions options)
+    internal static void Write<T>(Stream stream, T value, JsonTypeInfo<T> info)
     {
+        var options = info.Options;
         using var writer = new Utf8JsonWriter(new StreamBuffer(stream), new JsonWriterOptions
         {
             Indented = options.WriteIndented, Encoder = options.Encoder,
             IndentCharacter = options.IndentCharacter, IndentSize = options.IndentSize,
             NewLine = options.NewLine, MaxDepth = options.MaxDepth
         });
-        JsonSerializer.Serialize(writer, value, options);
+        JsonSerializer.Serialize(writer, value, info);
+        writer.Flush();
+    }
+
+    internal static void Write(Stream stream, object? value, JsonTypeInfo info)
+    {
+        var options = info.Options;
+        using var writer = new Utf8JsonWriter(new StreamBuffer(stream), new JsonWriterOptions
+        {
+            Indented = options.WriteIndented, Encoder = options.Encoder,
+            IndentCharacter = options.IndentCharacter, IndentSize = options.IndentSize,
+            NewLine = options.NewLine, MaxDepth = options.MaxDepth
+        });
+        JsonSerializer.Serialize(writer, value, info);
         writer.Flush();
     }
 
@@ -43,10 +57,10 @@ internal static class StreamingJson
         }
     }
 
-    internal static T? Read<T>(string path, JsonSerializerOptions options)
+    internal static T? Read<T>(string path, JsonTypeInfo<T> info)
     {
         using var stream = OpenRead(path);
-        return JsonSerializer.Deserialize<T>(stream, options);
+        return JsonSerializer.Deserialize(stream, info);
     }
 
     internal static Stream OpenRead(string path)
@@ -73,8 +87,8 @@ internal static class StreamingJson
         catch { file.Dispose(); throw; }
     }
 
-    internal static List<T> ReadArray<T>(JsonArray array, JsonSerializerOptions options) =>
-        array.Select(item => item.Deserialize<T>(options)!).ToList();
+    internal static List<T> ReadArray<T>(JsonArray array, JsonTypeInfo<T> info) =>
+        array.Select(item => item.Deserialize(info)!).ToList();
 
     internal static LocalSettings? ReadSettings(JsonObject root, JsonSerializerOptions options)
     {

@@ -64,7 +64,6 @@ public sealed class RuntimeProgressStore
 {
     public const int CurrentSchemaVersion = 5;
     private const int MaximumEntries = 512;
-    private static readonly JsonSerializerOptions JsonOptions = StorageJsonContext.Indented.Options;
     private readonly string _path;
 
     public RuntimeProgressStore(string? path = null)
@@ -79,7 +78,7 @@ public sealed class RuntimeProgressStore
         if (!File.Exists(_path)) return new RuntimeProgressLoadResult(null, null);
         try
         {
-            var progress = StreamingJson.Read<RuntimeProgressDocument>(_path, JsonOptions) ?? throw new InvalidDataException("Runtime progress is empty.");
+            var progress = StreamingJson.Read<RuntimeProgressDocument>(_path, StorageJsonContext.Indented.RuntimeProgressDocument) ?? throw new InvalidDataException("Runtime progress is empty.");
             if (progress.SchemaVersion > CurrentSchemaVersion)
                 throw new InvalidDataException($"Runtime progress version {progress.SchemaVersion} is newer than supported version {CurrentSchemaVersion}.");
             if (progress.SchemaVersion <= 0 || progress.SavedAtUtc == default)
@@ -102,7 +101,7 @@ public sealed class RuntimeProgressStore
         var directory = Path.GetDirectoryName(_path)!;
         Directory.CreateDirectory(directory);
         var temporaryPath = _path + ".tmp";
-        StreamingJson.Write(temporaryPath, Normalize(progress), JsonOptions);
+        StreamingJson.Write(temporaryPath, Normalize(progress), StorageJsonContext.Indented.RuntimeProgressDocument);
         File.Move(temporaryPath, _path, true);
     }
 

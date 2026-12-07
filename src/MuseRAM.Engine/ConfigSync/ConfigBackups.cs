@@ -18,7 +18,7 @@ public static class ConfigBackups
             ApplicationProtectionSettings.Normalize(normalized);
             ApplicationOptimizationRuleSettings.Normalize(normalized);
             normalized.SettingsVersion = SettingsSchema.CurrentVersion;
-            AtomicSyncFile.Write(path, file => StreamingJson.Write(file, normalized, StorageJsonContext.Indented.Options), overwrite: false);
+            AtomicSyncFile.Write(path, file => StreamingJson.Write(file, normalized, StorageJsonContext.Indented.LocalSettings), overwrite: false);
         }, now, reason, cleanupWarning);
 
     private static string Create(string directory, Action<string> write, DateTimeOffset now, string reason,

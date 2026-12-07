@@ -9,7 +9,7 @@ public static class SyncStateStore
     {
         try
         {
-            var state = StreamingJson.Read<SyncState>(Path.Combine(directory, "sync-state.json"), SyncJson.Options());
+            var state = StreamingJson.Read<SyncState>(Path.Combine(directory, "sync-state.json"), SyncJsonContext.Default.SyncState);
             if (state is null || !Guid.TryParse(state.DeviceId, out _) || state.Items is null ||
                 state.Items.Any(pair => pair.Value is null || string.IsNullOrWhiteSpace(pair.Value.ContentHash) || string.IsNullOrWhiteSpace(pair.Value.DeviceId)))
                 return new SyncState();
@@ -26,7 +26,7 @@ public static class SyncStateStore
     {
         try
         {
-            AtomicSyncFile.Write(Path.Combine(directory, "sync-state.json"), file => StreamingJson.Write(file, state, SyncJson.Options()));
+            AtomicSyncFile.Write(Path.Combine(directory, "sync-state.json"), file => StreamingJson.Write(file, state, SyncJsonContext.Default.SyncState));
             return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
