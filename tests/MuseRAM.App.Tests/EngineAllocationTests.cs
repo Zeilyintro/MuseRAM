@@ -18,7 +18,7 @@ public sealed class EngineAllocationTests(ITestOutputHelper output)
         counter.Add(false, 2048);
         Assert.False(counter.TryReport(out _, TimeSpan.FromSeconds(59)));
         Assert.True(counter.TryReport(out var line, TimeSpan.FromSeconds(60)));
-        Assert.Matches(@"^Engine allocation: interval 60 s, observations 1, allocated \d+ KB, observe 4 KB, due work 2 KB, other \d+ KB, gen0/1/2 \+\d+/\+\d+/\+\d+, heap \d+ KB, committed \d+ KB\.$", line);
+        Assert.Matches(@"^Engine allocation: interval 60 s, observations 1, allocated \d+ KB, observe 4 KB, due work 2 KB, other \d+ KB, gen0/1/2 \+\d+/\+\d+/\+\d+, heap \d+ KB, committed \d+ KB, top: none\.$", line);
         counter.Reset();
         Assert.False(counter.TryReport(out _, TimeSpan.FromSeconds(60)));
     }
@@ -39,14 +39,18 @@ public sealed class EngineAllocationTests(ITestOutputHelper output)
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task SixHundredProcessesAllocationBudget(bool backgroundFeatures)
+    [InlineData("default")]
+    [InlineData("low-pressure")]
+    [InlineData("cooldown")]
+    [InlineData("diagnostics-off")]
+    public async Task SixHundredProcessesAllocationBudget(string scenario)
     {
+        var backgroundFeatures = scenario != "default";
         var directory = Path.Combine(Path.GetTempPath(), "MuseRAM-allocation-" + Guid.NewGuid().ToString("N"));
         var processes = CreateProcesses();
         var host = new EngineHost("allocation-test", directory, () => processes);
         host.ReadHealthCompositionForTest = () => null;
+        host.Settings.DiagnosticDataCollectionEnabled = scenario is "low-pressure" or "cooldown";
         host.Settings.AutoOptimization = backgroundFeatures;
         host.Settings.IntelligentCandidateSelection = backgroundFeatures;
         host.Settings.RuntimeProgressPersistenceEnabled = backgroundFeatures;
@@ -58,7 +62,7 @@ public sealed class EngineAllocationTests(ITestOutputHelper output)
             DelayMinutes = 1440,
             Targets = [new() { Path = processes[i * 3].ExecutablePath!, TargetType = ApplicationOptimizationTargetType.ApplicationFamily }]
         }).ToList();
-        var hooks = new Hooks();
+        var hooks = new Hooks(host);
         var phases = new Dictionary<string, long>();
         var previous = 0L;
         host.AllocationPhaseCompleted = phase =>
@@ -71,23 +75,32 @@ public sealed class EngineAllocationTests(ITestOutputHelper output)
         {
             var observation = await host.ObserveAsync(hooks);
             // Exercise automatic planning without ever executing native optimization.
-            host.CurrentMemory = new MemorySnapshot(16UL << 30, 15UL << 30, 6);
-            host.LastRuntimeProgressSaveAt = null;
+            host.CurrentMemory = scenario == "cooldown"
+                ? new MemorySnapshot(16UL << 30, 512UL << 20, 97)
+                : new MemorySnapshot(16UL << 30, 15UL << 30, 6);
+            if (scenario == "cooldown") host.AutomaticOptimizationSafetyAnchor = DateTimeOffset.Now;
             await host.RunDueWorkAsync(observation.ApplicationRules, hooks);
         }
         phases.Clear();
         long observeBytes = 0, dueBytes = 0;
+        var progressSaves = 0;
         for (var i = 0; i < 20; i++)
         {
             previous = GC.GetTotalAllocatedBytes(precise: true);
             var started = previous;
+            // Virtual passage of the normal 3-second monitoring interval; preserve the 30s save throttle.
+            if (host.LastRuntimeProgressSaveAt is { } saved) host.LastRuntimeProgressSaveAt = saved.AddSeconds(-3);
             var observation = await host.ObserveAsync(hooks);
             observeBytes += GC.GetTotalAllocatedBytes(precise: true) - started;
-            host.CurrentMemory = new MemorySnapshot(16UL << 30, 15UL << 30, 6);
-            host.LastRuntimeProgressSaveAt = null;
+            host.CurrentMemory = scenario == "cooldown"
+                ? new MemorySnapshot(16UL << 30, 512UL << 20, 97)
+                : new MemorySnapshot(16UL << 30, 15UL << 30, 6);
+            if (scenario == "cooldown") host.AutomaticOptimizationSafetyAnchor = DateTimeOffset.Now;
             previous = GC.GetTotalAllocatedBytes(precise: true);
             started = previous;
+            var lastSave = host.LastRuntimeProgressSaveAt;
             await host.RunDueWorkAsync(observation.ApplicationRules, hooks);
+            if (host.LastRuntimeProgressSaveAt != lastSave) progressSaves++;
             dueBytes += GC.GetTotalAllocatedBytes(precise: true) - started;
         }
         var now = DateTimeOffset.Now;
@@ -102,11 +115,13 @@ public sealed class EngineAllocationTests(ITestOutputHelper output)
             $"Observe: {observeBytes / 20d / 1024:F3} KB; Due: {dueBytes / 20d / 1024:F3} KB; Total: {(observeBytes + dueBytes) / 20d / 1024:F3} KB",
             $"Preview (separate, not added to total): {previewBytes / 1024d:F3} KB"
         };
+        lines.Add($"Runtime progress saves per 20 observations: {progressSaves}");
+        Assert.Equal(backgroundFeatures ? 2 : 0, progressSaves);
         lines.AddRange(phases.OrderByDescending(p => p.Value).Select(p => $"{p.Key}: {p.Value / 20d / 1024:F3} KB"));
         foreach (var line in lines) output.WriteLine(line);
         var evidence = Environment.GetEnvironmentVariable("MUSERAM_ALLOCATION_REPORT");
-        if (!string.IsNullOrEmpty(evidence)) File.WriteAllLines(evidence + (backgroundFeatures ? ".features" : ".default"), lines);
-        var budget = backgroundFeatures ? 5L * 1024 * 1024 : 1000L * 1024;
+        if (!string.IsNullOrEmpty(evidence)) File.WriteAllLines(evidence + "." + scenario, lines);
+        var budget = backgroundFeatures ? 740L * 1024 : 500L * 1024;
         Assert.True((observeBytes + dueBytes) / 20 < budget, string.Join("\n", lines));
     }
 
@@ -125,9 +140,9 @@ public sealed class EngineAllocationTests(ITestOutputHelper output)
         { PrivateBytes = 180L * 1024 * 1024, PrivateWorkingSetBytes = 50L * 1024 * 1024 };
     }).ToArray();
 
-    private sealed class Hooks : IEngineObservationHooks, IEngineScheduleHooks
+    internal sealed class Hooks(EngineHost? host = null) : IEngineObservationHooks, IEngineScheduleHooks
     {
-        public bool TryUpdateSettings(Action<LocalSettings> mutate) => false;
+        public bool TryUpdateSettings(Action<LocalSettings> mutate) => host?.TryUpdateSettings(mutate).Succeeded ?? false;
         public TimeSpan CurrentSessionUptime() => TimeSpan.FromMinutes(1);
         public bool IsBusy => false;
         public IEngineObservationHooks ObservationHooks => this;
@@ -135,8 +150,12 @@ public sealed class EngineAllocationTests(ITestOutputHelper output)
         public DateTimeOffset ApplicationRuleMuseRamStartedAt() => DateTimeOffset.UtcNow;
     }
 
-    private sealed class PlanningHooks : IEngineRunHooks
+    internal class PlanningHooks : IEngineRunHooks
     {
+        public readonly List<string> Calls = new();
+        public OptimizationPlan? Plan;
+        public void BeginRun(string runId) => Calls.Add("begin");
+        public void EndRun() => Calls.Add("end");
         public bool IsBusy => false;
         public long LongIdleEpisodeId => 0;
         public string CurrentBuildId => "allocation";
@@ -146,8 +165,8 @@ public sealed class EngineAllocationTests(ITestOutputHelper output)
         public ProcessFamilySnapshot[] ResolveTargetFamilies() => [];
         public bool ConfirmForegroundOptimization(string? name) => false;
         public void ReportStatus(string key, params object?[] args) { }
-        public void ReportPlan(OptimizationPlan plan) => Assert.False(plan.ShouldRun);
-        public void ReportResultFallback(string key) { }
+        public virtual void ReportPlan(OptimizationPlan plan) { Assert.False(plan.ShouldRun); Plan = plan; Calls.Add("plan"); }
+        public void ReportResultFallback(string key) => Calls.Add("fallback:" + key);
         public void ReportMetric(string metric, long? bytes) { }
         public void ReportResult(EngineHost.OptimizationResultDisplay result) { }
         public void ShowNoCandidatesDialog(OptimizationPlan plan, ProcessFamilySnapshot[] targets, string? name) { }
@@ -159,6 +178,6 @@ public sealed class EngineAllocationTests(ITestOutputHelper output)
         public void AddOptimizationResultHistory(string key, long reduction, long available) { }
         public void UpdateApplicationReboundSummary() { }
         public void UpdateMetrics(MemorySnapshot memory) { }
-        public void UpdateMonitoringInterval() { }
+        public void UpdateMonitoringInterval() => Calls.Add("interval");
     }
 }

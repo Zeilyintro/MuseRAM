@@ -1011,7 +1011,9 @@ public static class ApplicationOptimizationRulePolicy
         string.Equals(normalized, right, StringComparison.OrdinalIgnoreCase);
 
     private static string NormalizeDirectory(string? path) =>
-        string.IsNullOrWhiteSpace(path) ? string.Empty : path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string.IsNullOrWhiteSpace(path) ? string.Empty : path.TrimEnd(DirectorySeparators);
+
+    private static readonly char[] DirectorySeparators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
 
     private static int NormalizeMinutes(int value) => Math.Clamp(value, 1, 1440);
     private static int NormalizeExecutionCount(int value) => Math.Clamp(value, 1, 10);

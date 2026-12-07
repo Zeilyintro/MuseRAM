@@ -64,6 +64,7 @@ public sealed partial class EngineHost
                     hasExplicitTarget: false, longIdle: false, protectedTarget: null,
                     applicationRule: null, hooks: hooks.CreateRunHooks());
             }
+            allocation.Complete("optimization");
             var automaticSettings = _settings.ResolveOptimizationSettings(manual: false);
             var longIdleNow = DateTimeOffset.UtcNow;
             var presence = ObserveLongIdlePresence();
@@ -90,9 +91,9 @@ public sealed partial class EngineHost
                     applicationRule: null, hooks: hooks.CreateRunHooks());
             }
         }
-        AllocationPhaseCompleted?.Invoke("due scheduling");
+        allocation.Complete("long idle");
         SaveRuntimeProgressIfDue(hooks.ObservationHooks);
-        AllocationPhaseCompleted?.Invoke("due persistence");
+        allocation.Complete("due persistence");
     }
 
     internal bool CanRunUnattendedOptimization()

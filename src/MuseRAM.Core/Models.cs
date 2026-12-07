@@ -1,4 +1,4 @@
-﻿namespace MuseRAM.Core;
+namespace MuseRAM.Core;
 
 public enum OptimizationProfile
 {
@@ -162,13 +162,65 @@ public sealed record ProcessFamilySnapshot(
     string? ExecutableDirectory,
     IReadOnlyList<ProcessSnapshot> Processes)
 {
-    public long WorkingSetBytes => Processes.Sum(process => Math.Max(0, process.WorkingSetBytes));
-    public double CpuPercent => Processes.Sum(process => Math.Max(0, process.CpuPercent));
-    public double IoBytesPerSecond => Processes.Sum(process => Math.Max(0, process.IoBytesPerSecond));
-    public bool HasForegroundProcess => Processes.Any(process => process.IsForeground);
-    public bool HasVisibleWindow => Processes.Any(process => process.HasVisibleWindow);
-    public bool HasMinimizedWindow => Processes.Any(process => process.HasMinimizedWindow);
-    public bool HasReliableActivitySample => Processes.All(process => process.HasReliableActivitySample);
+    public long WorkingSetBytes
+    {
+        get
+        {
+            long total = 0;
+            for (var i = 0; i < Processes.Count; i++) total = checked(total + Math.Max(0, Processes[i].WorkingSetBytes));
+            return total;
+        }
+    }
+    public double CpuPercent
+    {
+        get
+        {
+            double total = 0;
+            for (var i = 0; i < Processes.Count; i++) total += Math.Max(0, Processes[i].CpuPercent);
+            return total;
+        }
+    }
+    public double IoBytesPerSecond
+    {
+        get
+        {
+            double total = 0;
+            for (var i = 0; i < Processes.Count; i++) total += Math.Max(0, Processes[i].IoBytesPerSecond);
+            return total;
+        }
+    }
+    public bool HasForegroundProcess
+    {
+        get
+        {
+            for (var i = 0; i < Processes.Count; i++) if (Processes[i].IsForeground) return true;
+            return false;
+        }
+    }
+    public bool HasVisibleWindow
+    {
+        get
+        {
+            for (var i = 0; i < Processes.Count; i++) if (Processes[i].HasVisibleWindow) return true;
+            return false;
+        }
+    }
+    public bool HasMinimizedWindow
+    {
+        get
+        {
+            for (var i = 0; i < Processes.Count; i++) if (Processes[i].HasMinimizedWindow) return true;
+            return false;
+        }
+    }
+    public bool HasReliableActivitySample
+    {
+        get
+        {
+            for (var i = 0; i < Processes.Count; i++) if (!Processes[i].HasReliableActivitySample) return false;
+            return true;
+        }
+    }
     public double IdleScore => WeightedIdleScore(Processes);
     public double IdleConfidenceScore => Processes.Count == 0
         ? 0

@@ -123,7 +123,10 @@ public sealed partial class EngineHost
                 settings = SelectedApplicationOptimizationPolicy.Apply(settings);
             var reboundSettings = runSettings.ResolveReboundSettings();
             var planNow = DateTimeOffset.Now;
-            var learningFilters = CurrentLearningFilters(planNow);
+            var lowPressurePlan = applicationRule is null && !manual &&
+                                  !planningSettings.IgnoreMemoryPressureThreshold &&
+                                  !OptimizationPlanner.HasMemoryPressure(before, planningSettings);
+            var learningFilters = lowPressurePlan ? default : CurrentLearningFilters(planNow);
             runContext = CreateOptimizationRunContext(
                 runSettings,
                 manual,
@@ -131,7 +134,7 @@ public sealed partial class EngineHost
                 longIdle,
                 applicationRule is not null,
                 runId);
-            var followAutomaticRuleOverrides = applicationRule is null &&
+            var followAutomaticRuleOverrides = !lowPressurePlan && applicationRule is null &&
                                                !manual &&
                                                !scheduled &&
                                                !longIdle
@@ -172,7 +175,7 @@ public sealed partial class EngineHost
             cappedComponents: _memoryCaps.CappedComponentKeys,
             releasePacingFamilies: _releasePacingPolicy.BlockedFamilyKeys(planNow, _sustainedReleaseTracker),
             enforceWindowlessQuietPeriod: true,
-            workingTaskProcessIds: _taskActivityTracker.WorkingTaskProcessIds(_families, planNow),
+            workingTaskProcessIds: lowPressurePlan ? null : _taskActivityTracker.WorkingTaskProcessIds(_families, planNow),
             frozenComponents: _freezes.FrozenComponentKeys,
                     automaticThresholdOverrides: followAutomaticRuleOverrides);
             if (longIdle)
@@ -1039,6 +1042,40 @@ public sealed partial class EngineHost
     {
         if (!_settings.DiagnosticDataCollectionEnabled) return;
         var recordedAt = DateTimeOffset.UtcNow;
+        var reasonCounts = plan.CandidateEvaluations
+            .SelectMany(evaluation => evaluation.ExclusionReasons.Distinct())
+            .GroupBy(reason => reason)
+            .OrderBy(group => group.Key)
+            .Select(group => $"{group.Key}:{group.Count()}");
+        var signature = string.Join(
+            '|',
+            runContext.ProfileKey,
+            plan.Outcome,
+            CandidatePlanCalibrationPolicy.EffectiveTriggerAvailableBytes(memory, settings),
+            settings.MaxApplications,
+            settings.MinimumFamilyWorkingSetBytes,
+            settings.MinimumProcessWorkingSetBytes,
+            settings.MinimumIdleScore,
+            settings.ActiveCpuThresholdPercent,
+            settings.ActiveIoThresholdBytesPerSecond,
+            plan.CandidateEvaluations.Count,
+            plan.CandidateEvaluations.Count(evaluation => evaluation.IsEligible),
+            string.Join(',', reasonCounts));
+        var minimumInterval = plan.Outcome == OptimizationPlanOutcome.LowMemoryPressure
+            ? TimeSpan.FromMinutes(5)
+            : TimeSpan.FromSeconds(30);
+        var throttleRepeatedPlan = runContext.Trigger is
+            OptimizationTriggerKind.Automatic or OptimizationTriggerKind.LongIdle;
+        // Shadow planning and metric construction are read-only. The persisted signature and
+        // timestamp stay unchanged on precisely the same repeated-plan throttle as before.
+        if (throttleRepeatedPlan &&
+            _lastCandidateCalibrations.TryGetValue(runContext.Trigger, out var previous) &&
+            string.Equals(signature, previous.Signature, StringComparison.Ordinal) &&
+            recordedAt - previous.RecordedAt < minimumInterval)
+        {
+            return;
+        }
+
         var protection = CurrentProtectionRules();
         var learningFilters = CurrentLearningFilters(recordedAt);
         OptimizationPlan CreateReadOnlyPlan(OptimizationSettings shadowSettings)
@@ -1094,34 +1131,6 @@ public sealed partial class EngineHost
             _families.Count,
             _activity,
             profileParameterShadows: profileParameterOptions);
-        var signature = string.Join(
-            '|',
-            runContext.ProfileKey,
-            plan.Outcome,
-            metric.EffectiveTriggerAvailableBytes,
-            metric.MaxApplications,
-            metric.MinimumFamilyWorkingSetBytes,
-            metric.MinimumProcessWorkingSetBytes,
-            metric.LegacyIdleThreshold,
-            metric.ActiveCpuThresholdPercent,
-            metric.ActiveIoThresholdBytesPerSecond,
-            metric.EvaluatedFamilyCount,
-            metric.EligibleFamilyCount,
-            string.Join(',', metric.ExclusionReasonCounts.Select(pair => $"{pair.Key}:{pair.Value}")));
-        recordedAt = metric.RecordedAt;
-        var minimumInterval = plan.Outcome == OptimizationPlanOutcome.LowMemoryPressure
-            ? TimeSpan.FromMinutes(5)
-            : TimeSpan.FromSeconds(30);
-        var throttleRepeatedPlan = runContext.Trigger is
-            OptimizationTriggerKind.Automatic or OptimizationTriggerKind.LongIdle;
-        if (throttleRepeatedPlan &&
-            _lastCandidateCalibrations.TryGetValue(runContext.Trigger, out var previous) &&
-            string.Equals(signature, previous.Signature, StringComparison.Ordinal) &&
-            recordedAt - previous.RecordedAt < minimumInterval)
-        {
-            return;
-        }
-
         _lastCandidateCalibrations[runContext.Trigger] = (recordedAt, signature);
         metric = CandidatePlanCalibrationPolicy.AttachActivityThresholdShadows(
             metric,

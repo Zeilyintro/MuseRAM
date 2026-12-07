@@ -32,6 +32,7 @@ public static class SystemProcessPolicy
 
 public static class ExecutablePathIdentity
 {
+    private static readonly BoundedIdentityCache<string, string> NormalizedPaths = new();
     public static string Normalize(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -44,7 +45,9 @@ public static class ExecutablePathIdentity
         if (string.IsNullOrWhiteSpace(path)) return false;
         try
         {
-            normalizedPath = Normalize(path);
+            normalizedPath = IdentityCachePaths.CanCache(path)
+                ? NormalizedPaths.GetOrAdd(path!, static value => Normalize(value))
+                : Normalize(path);
             return true;
         }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)

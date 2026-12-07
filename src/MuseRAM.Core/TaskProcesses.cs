@@ -63,10 +63,12 @@ public sealed class TaskActivityTracker
     public static readonly TimeSpan TaskIdleGrace = TimeSpan.FromMinutes(10);
 
     private readonly Dictionary<int, WorkSample> _lastWorked = new();
+    private readonly HashSet<int> _seen = new();
 
     public void Observe(IReadOnlyList<ProcessFamilySnapshot> families, DateTimeOffset now)
     {
-        var seen = new HashSet<int>();
+        var seen = _seen;
+        seen.Clear();
         foreach (var family in families)
         foreach (var process in family.Processes)
         {

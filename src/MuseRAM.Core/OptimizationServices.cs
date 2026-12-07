@@ -287,7 +287,9 @@ public static class ApplicationFamilyGrouper
         var childDirectory = child.Directory.TrimEnd('\\');
         var parentDirectory = parentIdentity.Value.Directory.TrimEnd('\\');
         return !IsSharedDirectory(parentDirectory) &&
-            childDirectory.StartsWith(parentDirectory + "\\", StringComparison.OrdinalIgnoreCase);
+            childDirectory.Length > parentDirectory.Length &&
+            childDirectory.StartsWith(parentDirectory, StringComparison.OrdinalIgnoreCase) &&
+            childDirectory[parentDirectory.Length] == '\\';
     }
 
     private static readonly BoundedIdentityCache<string, FamilyIdentity?> PathIdentityCache = new();
@@ -380,6 +382,7 @@ public sealed class CandidateIdleTracker
     public const int MinimumReliableLowActivitySamples = 2;
     public static readonly TimeSpan WindowlessQuietPeriod = TimeSpan.FromMinutes(2);
     private readonly Dictionary<int, History> _history = new();
+    private readonly HashSet<int> _seenProcessIds = new();
 
     public IReadOnlyDictionary<int, CandidateIdleReadiness> Observe(
         IReadOnlyList<ProcessFamilySnapshot> families,
@@ -388,9 +391,12 @@ public sealed class CandidateIdleTracker
     {
         var observedAt = now ?? DateTimeOffset.Now;
         var result = new Dictionary<int, CandidateIdleReadiness>(_history.Count);
-        var seenProcessIds = new HashSet<int>();
-        foreach (var process in families.SelectMany(family => family.Processes))
+        var seenProcessIds = _seenProcessIds;
+        seenProcessIds.Clear();
+        for (var familyIndex = 0; familyIndex < families.Count; familyIndex++)
+        for (var processIndex = 0; processIndex < families[familyIndex].Processes.Count; processIndex++)
         {
+            var process = families[familyIndex].Processes[processIndex];
             seenProcessIds.Add(process.ProcessId);
             var hasSameIdentity = _history.TryGetValue(process.ProcessId, out var history) &&
                 HasSameIdentity(history, process);
@@ -507,6 +513,9 @@ public sealed class OptimizationPlanner
         var protectionContext = protection.CreateContext(allProcesses);
         var evaluations = new List<CandidateEvaluation>(families.Count);
         var candidatesByPolicy = new List<OptimizationCandidate>(families.Count);
+        var unprotectedProcessIds = new HashSet<int>();
+        var allowedProcesses = new List<ProcessSnapshot>();
+        var seenComponentKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var originalFamily in families)
         {
             List<AutomaticOptimizationThresholdOverride>? familyOverrides = null;
@@ -519,16 +528,17 @@ public sealed class OptimizationPlanner
                     if (item.BypassProtection) (bypassProcessIds ??= new()).UnionWith(item.ProcessIds);
                 }
             var unprotected = protection.FilterUnprotectedProcesses(originalFamily, protectionContext);
-            var unprotectedProcessIds = new HashSet<int>();
+            unprotectedProcessIds.Clear();
             if (unprotected is not null)
                 foreach (var process in unprotected.Processes) unprotectedProcessIds.Add(process.ProcessId);
-            var allowedProcesses = new List<ProcessSnapshot>(originalFamily.Processes.Count);
+            allowedProcesses.Clear();
             foreach (var process in originalFamily.Processes)
                 if (unprotectedProcessIds.Contains(process.ProcessId) ||
                     bypassProcessIds?.Contains(process.ProcessId) == true) allowedProcesses.Add(process);
             var family = allowedProcesses.Count == 0
                 ? null
-                : originalFamily with { Processes = allowedProcesses.ToArray() };
+                : allowedProcesses.Count == originalFamily.Processes.Count
+                    ? originalFamily : originalFamily with { Processes = allowedProcesses.ToArray() };
             if (family is null)
             {
                 evaluations.Add(new CandidateEvaluation(
@@ -563,7 +573,7 @@ public sealed class OptimizationPlanner
             var hasPendingComponent = false;
             if (automaticBackoffComponents is not null || pendingReboundObservationComponents is not null)
             {
-                var seenComponentKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                seenComponentKeys.Clear();
                 foreach (var process in family.Processes)
                 {
                     var key = ApplicationComponentIdentity.ForProcess(family.Key, process);
@@ -1069,6 +1079,7 @@ public sealed class BackgroundActivityTracker
     public const double DeepReleaseActiveCpuThresholdPercent = 1.5;
     public const double DeepReleaseActiveIoThresholdBytesPerSecond = 256d * 1024;
     private readonly Dictionary<string, History> _history = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _seen = new(StringComparer.OrdinalIgnoreCase);
     private readonly bool _resetIdleOnBackgroundActivity;
     private double? _activeCpuThresholdPercent;
     private double? _activeIoThresholdBytesPerSecond;
@@ -1136,15 +1147,17 @@ public sealed class BackgroundActivityTracker
         _activeIoThresholdBytesPerSecond = activeIoThresholdBytesPerSecond;
 
         var result = new Dictionary<string, BackgroundActivity>(families.Count, StringComparer.OrdinalIgnoreCase);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = _seen;
+        seen.Clear();
         foreach (var family in families)
         {
             seen.Add(family.Key);
             var isForeground = family.HasForegroundProcess;
             var reliableCount = 0;
             double reliableCpu = 0, reliableIo = 0;
-            foreach (var process in family.Processes)
+            for (var processIndex = 0; processIndex < family.Processes.Count; processIndex++)
             {
+                var process = family.Processes[processIndex];
                 if (!process.HasReliableActivitySample) continue;
                 reliableCount++;
                 reliableCpu += Math.Max(0, process.CpuPercent);
@@ -1257,7 +1270,7 @@ public sealed class BackgroundActivityTracker
 
     private static TimeSpan NonNegative(TimeSpan value) => value < TimeSpan.Zero ? TimeSpan.Zero : value;
 
-    private sealed record History(
+    private readonly record struct History(
         DateTimeOffset FirstObserved,
         DateTimeOffset LastIdleReset,
         int Samples,

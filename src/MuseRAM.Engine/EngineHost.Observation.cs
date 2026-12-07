@@ -5,6 +5,7 @@ namespace MuseRAM.Engine;
 
 public sealed partial class EngineHost
 {
+    private IReadOnlyList<NaturalStableStateSnapshot> _previousNaturalSnapshots = Array.Empty<NaturalStableStateSnapshot>();
     internal event Action<string>? ObservationAdvanced;
     private readonly AppOverheadSampler _overheadSampler = new();
     internal AppOverheadSnapshot? ProtocolOverhead { get; private set; }
@@ -31,7 +32,7 @@ public sealed partial class EngineHost
                 Elapsed: Stopwatch.GetElapsedTime(started),
                 Diagnostics: _processSampler.LastCaptureDiagnostics);
         });
-        AllocationPhaseCompleted?.Invoke("capture");
+        allocation.Complete("capture");
         ProtocolOverhead = capture.Overhead;
         // The native sampler already excludes the current PID. Keep synthetic capture fixtures
         // able to exercise the lower-level self-protection refusal with that PID.
@@ -41,14 +42,14 @@ public sealed partial class EngineHost
         _lastProcessCaptureDuration = capture.Elapsed;
         _lastProcessCaptureDiagnostics = capture.Diagnostics;
         PruneLastTrimHistory(processes, DateTimeOffset.UtcNow);
-        AllocationPhaseCompleted?.Invoke("filter and trim history");
+        allocation.Complete("filter and trim history");
         _families = ApplicationFamilyGrouper.Group(processes);
-        AllocationPhaseCompleted?.Invoke("grouping");
+        allocation.Complete("grouping");
         ObserveHealth();
-        AllocationPhaseCompleted?.Invoke("health");
+        allocation.Complete("health");
         UpdateMemoryCaps(processes);
         ReconcileFreezes();
-        AllocationPhaseCompleted?.Invoke("caps and freezes");
+        allocation.Complete("caps and freezes");
         var applicationRules = ApplicationOptimizationRuleSettings.Resolve(_settings);
         SynchronizeApplicationRuleStates(applicationRules);
         if (_pendingApplicationRuleProgress.Count > 0)
@@ -66,7 +67,7 @@ public sealed partial class EngineHost
         foreach (var rule in applicationRules.Where(rule =>
                      rule.TriggerMode == ApplicationOptimizationRuleTriggerMode.Delayed))
             _applicationRuleRuntime.ObserveWorkingSet(rule, _families, ruleProfileThreshold);
-        AllocationPhaseCompleted?.Invoke("rule synchronization");
+        allocation.Complete("rule synchronization");
         var candidateIdleSettings = _settings.ResolveOptimizationSettings(manual: false) with
         {
             EnhancedSafety = _settings.EnhancedSafety,
@@ -74,9 +75,9 @@ public sealed partial class EngineHost
         };
         var candidateObservedAt = DateTimeOffset.Now;
         _candidateIdleReadiness = _candidateIdleTracker.Observe(_families, candidateIdleSettings, candidateObservedAt);
-        AllocationPhaseCompleted?.Invoke("candidate idle");
+        allocation.Complete("candidate idle");
         _taskActivityTracker.Observe(_families, candidateObservedAt);
-        AllocationPhaseCompleted?.Invoke("task activity");
+        allocation.Complete("task activity");
         NotifyStateEvent(Protocol.EngineEventKind.RuleStatesChanged);
         ObservationAdvanced?.Invoke("rules");
         var learningRevision = _applicationBackoffTracker.LearningRevision;
@@ -100,7 +101,7 @@ public sealed partial class EngineHost
         SaveReboundHistoryIfDue(reboundObservedAt);
         NotifyStateEvent(Protocol.EngineEventKind.ReboundHistoryChanged);
         ObservationAdvanced?.Invoke("rebound");
-        AllocationPhaseCompleted?.Invoke("backoff and rebound");
+        allocation.Complete("backoff and rebound");
         var activityProtection = CurrentProtectionRules();
         var activityProtectionContext = activityProtection.CreateContext(
             _families.SelectMany(family => family.Processes));
@@ -121,7 +122,7 @@ public sealed partial class EngineHost
         _strictActivity = _strictActivityTracker.Observe(
             observableFamilies,
             activityObservedAt);
-        AllocationPhaseCompleted?.Invoke("background activity");
+        allocation.Complete("background activity");
         if (_settings.DiagnosticDataCollectionEnabled)
         {
             _activityThresholdShadowStates = _activityThresholdShadowTracker.Observe(
@@ -131,7 +132,7 @@ public sealed partial class EngineHost
                 _settings.ActiveCustomProfile?.BaseProfile ?? _settings.Profile);
             RecordProcessActivitySamples(hooks, activityObservedAt);
         }
-        AllocationPhaseCompleted?.Invoke("activity diagnostics");
+        allocation.Complete("activity diagnostics");
         if (!_memoryStatus.TryGetSnapshot(out _currentMemory))
         {
             return new EngineObservationOutcome(false, applicationRules);
@@ -148,18 +149,19 @@ public sealed partial class EngineHost
         var longTermRetryGrowthSettings = naturalStableSettings ??
             StableStateSuppressionSettings.For(
                 _settings.ActiveCustomProfile?.BaseProfile ?? _settings.Profile);
-        AllocationPhaseCompleted?.Invoke("memory and stable inputs");
+        allocation.Complete("memory and stable inputs");
         var naturalSnapshots = stableObservationEnabled
             ? StableStateSuppressionPolicy.NaturalStableStateSnapshots(
                 _families, candidateIdleSettings, CurrentProtectionRules(), _candidateIdleReadiness,
                 _applicationBackoffTracker.FamilyStableLearningRecords,
-                _applicationBackoffTracker.NaturalStableScopeRequests(activityObservedAt))
+                _applicationBackoffTracker.NaturalStableScopeRequests(activityObservedAt), _previousNaturalSnapshots)
             : Array.Empty<NaturalStableStateSnapshot>();
-        AllocationPhaseCompleted?.Invoke("stable snapshot construction");
+        _previousNaturalSnapshots = naturalSnapshots;
+        allocation.Complete("stable snapshot construction");
         var gatedSnapshots = stableObservationEnabled
             ? ExcludeMemoryCapped(hooks, ApplyFirstBootStableReviewGate(hooks, naturalSnapshots))
             : naturalSnapshots;
-        AllocationPhaseCompleted?.Invoke("stable gates");
+        allocation.Complete("stable gates");
         _applicationBackoffTracker.ObserveNaturalStableStates(
             gatedSnapshots,
             DateTimeOffset.Now,
@@ -183,14 +185,14 @@ public sealed partial class EngineHost
             SaveBenefitLearning();
         NotifyStateEvent(Protocol.EngineEventKind.BenefitLearningChanged);
         ObservationAdvanced?.Invoke("learning");
-        AllocationPhaseCompleted?.Invoke("natural stable learning");
+        allocation.Complete("natural stable learning");
         _applicationBackoffTracker.UpdateLongTermRetryPermissions(
             _families,
             severeMemoryPressure,
             longTermRetrySettings.MinimumFamilyWorkingSetBytes,
             longTermRetryGrowthSettings,
             DateTimeOffset.Now);
-        AllocationPhaseCompleted?.Invoke("retry permissions");
+        allocation.Complete("retry permissions");
         ObservationRevision++;
         ProcessObservedAt = DateTimeOffset.Now;
         ObservationAdvanced?.Invoke("retry");
@@ -540,32 +542,39 @@ public sealed partial class EngineHost
             IntelligentCandidateSelection = _settings.IntelligentCandidateSelection,
             MaxApplications = int.MaxValue
         };
-        var protection = CurrentProtectionRules();
-        var learningFilters = CurrentLearningFilters(now);
-        var plan = _planner.CreatePlan(
-            _currentMemory,
-            _families,
-            settings,
-            protection,
-            _lastTrimTimes,
-            now,
-            manual: false,
-            _activity,
-            automaticBackoffFamilies: null,
-            outcomeMultipliers: _applicationBackoffTracker.OutcomeMultipliers,
-            intelligentPreview: true,
-            learningConfidences: _applicationBackoffTracker.LearningConfidences,
-            candidateIdleReadiness: _candidateIdleReadiness,
-            pendingReboundObservationFamilies: null,
-            lastTrimProcessStartTimes: _lastTrimProcessStartTimes,
-            automaticBackoffComponents: learningFilters.BlockedComponents,
-            pendingReboundObservationComponents: learningFilters.PendingComponents,
-            stableSuppressedComponents: learningFilters.StableComponents,
-            cappedComponents: _memoryCaps.CappedComponentKeys,
-            releasePacingFamilies: _releasePacingPolicy.BlockedFamilyKeys(now, _sustainedReleaseTracker),
-            enforceWindowlessQuietPeriod: true,
-            workingTaskProcessIds: _taskActivityTracker.WorkingTaskProcessIds(_families, now),
-            frozenComponents: _freezes.FrozenComponentKeys);
+        // Expire pacing history on every diagnostic sample, even when no metric needs a plan.
+        var releasePacingFamilies = _releasePacingPolicy.BlockedFamilyKeys(now, _sustainedReleaseTracker);
+        OptimizationPlan? plan = null;
+        OptimizationPlan GetPlan()
+        {
+            if (plan is not null) return plan;
+            var protection = CurrentProtectionRules();
+            var learningFilters = CurrentLearningFilters(now);
+            return plan = _planner.CreatePlan(
+                _currentMemory,
+                _families,
+                settings,
+                protection,
+                _lastTrimTimes,
+                now,
+                manual: false,
+                _activity,
+                automaticBackoffFamilies: null,
+                outcomeMultipliers: _applicationBackoffTracker.OutcomeMultipliers,
+                intelligentPreview: true,
+                learningConfidences: _applicationBackoffTracker.LearningConfidences,
+                candidateIdleReadiness: _candidateIdleReadiness,
+                pendingReboundObservationFamilies: null,
+                lastTrimProcessStartTimes: _lastTrimProcessStartTimes,
+                automaticBackoffComponents: learningFilters.BlockedComponents,
+                pendingReboundObservationComponents: learningFilters.PendingComponents,
+                stableSuppressedComponents: learningFilters.StableComponents,
+                cappedComponents: _memoryCaps.CappedComponentKeys,
+                releasePacingFamilies: releasePacingFamilies,
+                enforceWindowlessQuietPeriod: true,
+                workingTaskProcessIds: _taskActivityTracker.WorkingTaskProcessIds(_families, now),
+                frozenComponents: _freezes.FrozenComponentKeys);
+        }
         var runContext = CreateOptimizationRunContext(
             _settings,
             manual: false,
@@ -574,7 +583,7 @@ public sealed partial class EngineHost
         var observations = _processIoCalibrationTracker.Observe(
             runContext,
             now,
-            plan,
+            GetPlan,
             settings,
             _families);
         foreach (var observation in observations)
@@ -586,7 +595,7 @@ public sealed partial class EngineHost
         var cpuObservations = _processCpuCalibrationTracker.Observe(
             runContext,
             now,
-            plan,
+            GetPlan,
             settings,
             _families);
         foreach (var observation in cpuObservations)
@@ -596,6 +605,9 @@ public sealed partial class EngineHost
                 observation.Metric));
         }
     }
+
+    private readonly Dictionary<string, (string Launch, string Identity)> _stableReviewIdentities = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _seenStableReviewScopes = new(StringComparer.Ordinal);
 
     internal IReadOnlyList<NaturalStableStateSnapshot> ApplyFirstBootStableReviewGate(IEngineObservationHooks hooks,
         IReadOnlyList<NaturalStableStateSnapshot> snapshots)
@@ -619,11 +631,19 @@ public sealed partial class EngineHost
         }
 
         var seen = _settings.FirstBootStableReviewLaunches.ToHashSet(StringComparer.Ordinal);
+        _seenStableReviewScopes.Clear();
         var changed = false;
         var result = new List<NaturalStableStateSnapshot>(snapshots.Count);
         foreach (var snapshot in snapshots)
         {
-            var identity = $"{snapshot.ScopeKey}|{snapshot.LaunchSignature}";
+            _seenStableReviewScopes.Add(snapshot.ScopeKey);
+            if (!_stableReviewIdentities.TryGetValue(snapshot.ScopeKey, out var cached) ||
+                !string.Equals(cached.Launch, snapshot.LaunchSignature, StringComparison.Ordinal))
+            {
+                cached = (snapshot.LaunchSignature, $"{snapshot.ScopeKey}|{snapshot.LaunchSignature}");
+                _stableReviewIdentities[snapshot.ScopeKey] = cached;
+            }
+            var identity = cached.Identity;
             var isFirstInstanceThisBoot = !seen.Contains(identity);
             if (isFirstInstanceThisBoot)
             {
@@ -637,6 +657,8 @@ public sealed partial class EngineHost
                 string.Equals(pendingLaunchSignature, snapshot.LaunchSignature, StringComparison.Ordinal);
             result.Add(snapshot with { RequiresFirstBootAnchorGate = requiresAnchorGate });
         }
+        foreach (var scope in _stableReviewIdentities.Keys.Where(scope => !_seenStableReviewScopes.Contains(scope)).ToArray())
+            _stableReviewIdentities.Remove(scope);
         if (changed)
         {
             _ = hooks.TryUpdateSettings(settings =>

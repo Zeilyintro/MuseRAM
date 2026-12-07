@@ -167,6 +167,12 @@ public sealed class BackgroundMemoryCapController
         bool enabled,
         DateTimeOffset now)
     {
+        if (!enabled && _capped.Count == 0)
+        {
+            _excessSince.Clear();
+            _faults.Clear();
+            return Array.Empty<MemoryCapAction>();
+        }
         var actions = new List<MemoryCapAction>();
         if (!enabled)
         {
@@ -176,6 +182,12 @@ public sealed class BackgroundMemoryCapController
             return actions;
         }
 
+        if (_capped.Count == 0 && eligible.Count == 0)
+        {
+            UpdateFaultRates(processes, now);
+            _excessSince.Clear();
+            return Array.Empty<MemoryCapAction>();
+        }
         var byId = new Dictionary<int, ProcessSnapshot>();
         foreach (var process in processes) byId[process.ProcessId] = process;
         var eligibleByKey = eligible
@@ -306,10 +318,15 @@ public sealed class BackgroundMemoryCapController
             info.ProcessId, info.CapBytes, workingSet, reason);
     }
 
+    private readonly Dictionary<int, double> _faultRates = new();
+    private readonly HashSet<int> _seenFaultProcesses = new();
+
     private Dictionary<int, double> UpdateFaultRates(IReadOnlyList<ProcessSnapshot> processes, DateTimeOffset now)
     {
-        var rates = new Dictionary<int, double>();
-        var seen = new HashSet<int>();
+        var rates = _faultRates;
+        var seen = _seenFaultProcesses;
+        rates.Clear();
+        seen.Clear();
         foreach (var process in processes)
         {
             seen.Add(process.ProcessId);

@@ -608,8 +608,13 @@ public sealed class ProcessIoCalibrationTracker
 {
     private const double SummaryIntervalSeconds = 120;
     private readonly Dictionary<ProcessIoIdentity, Episode> _episodes = new();
+    private readonly HashSet<ProcessIoIdentity> _currentIdentities = new();
 
-    public void Reset() => _episodes.Clear();
+    public void Reset()
+    {
+        _episodes.Clear();
+        _currentIdentities.Clear();
+    }
 
     public IReadOnlyList<ProcessIoCalibrationObservation> Observe(
         OptimizationRunContext runContext,
@@ -618,21 +623,25 @@ public sealed class ProcessIoCalibrationTracker
         OptimizationSettings settings,
         IReadOnlyList<ProcessFamilySnapshot> families)
     {
+        return Observe(runContext, recordedAt, () => plan, settings, families);
+    }
+
+    internal IReadOnlyList<ProcessIoCalibrationObservation> Observe(
+        OptimizationRunContext runContext,
+        DateTimeOffset recordedAt,
+        Func<OptimizationPlan> getPlan,
+        OptimizationSettings settings,
+        IReadOnlyList<ProcessFamilySnapshot> families)
+    {
         var observations = new List<ProcessIoCalibrationObservation>();
-        var currentIdentities = new HashSet<ProcessIoIdentity>();
-        var candidates = plan.Candidates.ToDictionary(
-            candidate => candidate.Family.Key,
-            StringComparer.OrdinalIgnoreCase);
-        var evaluations = plan.CandidateEvaluations.ToDictionary(
-            evaluation => evaluation.FamilyKey,
-            StringComparer.OrdinalIgnoreCase);
+        var currentIdentities = _currentIdentities;
+        currentIdentities.Clear();
+        Dictionary<string, OptimizationCandidate>? candidates = null;
+        Dictionary<string, CandidateEvaluation>? evaluations = null;
 
         foreach (var family in families)
         {
-            candidates.TryGetValue(family.Key, out var candidate);
-            var reasons = evaluations.TryGetValue(family.Key, out var evaluation)
-                ? evaluation.ExclusionReasons.Select(reason => reason.ToString()).Distinct().ToArray()
-                : Array.Empty<string>();
+            string[]? reasons = null;
             foreach (var process in family.Processes)
             {
                 var identity = new ProcessIoIdentity(
@@ -647,6 +656,16 @@ public sealed class ProcessIoCalibrationTracker
                 var wasAboveThreshold = _episodes.TryGetValue(identity, out var episode);
                 if (!isAboveThreshold && !wasAboveThreshold) continue;
 
+                if (candidates is null)
+                {
+                    var plan = getPlan();
+                    candidates = plan.Candidates.ToDictionary(candidate => candidate.Family.Key, StringComparer.OrdinalIgnoreCase);
+                    evaluations = plan.CandidateEvaluations.ToDictionary(evaluation => evaluation.FamilyKey, StringComparer.OrdinalIgnoreCase);
+                }
+                candidates.TryGetValue(family.Key, out var candidate);
+                reasons ??= evaluations!.TryGetValue(family.Key, out var evaluation)
+                    ? evaluation.ExclusionReasons.Select(reason => reason.ToString()).Distinct().ToArray()
+                    : Array.Empty<string>();
                 var processIsCandidateTarget = candidate?.TargetProcesses.Any(target =>
                     target.ProcessId == process.ProcessId &&
                     target.StartTimeFileTimeUtc == process.StartTimeFileTimeUtc) == true;
@@ -779,7 +798,7 @@ public sealed class ProcessIoCalibrationTracker
             };
     }
 
-    private sealed record ProcessIoIdentity(
+    private readonly record struct ProcessIoIdentity(
         string FamilyKey,
         int ProcessId,
         long? ProcessStartTimeFileTimeUtc);
@@ -789,8 +808,13 @@ public sealed class ProcessCpuCalibrationTracker
 {
     private const double SummaryIntervalSeconds = 120;
     private readonly Dictionary<ProcessCpuIdentity, Episode> _episodes = new();
+    private readonly HashSet<ProcessCpuIdentity> _currentIdentities = new();
 
-    public void Reset() => _episodes.Clear();
+    public void Reset()
+    {
+        _episodes.Clear();
+        _currentIdentities.Clear();
+    }
 
     public IReadOnlyList<ProcessCpuCalibrationObservation> Observe(
         OptimizationRunContext runContext,
@@ -799,16 +823,25 @@ public sealed class ProcessCpuCalibrationTracker
         OptimizationSettings settings,
         IReadOnlyList<ProcessFamilySnapshot> families)
     {
+        return Observe(runContext, recordedAt, () => plan, settings, families);
+    }
+
+    internal IReadOnlyList<ProcessCpuCalibrationObservation> Observe(
+        OptimizationRunContext runContext,
+        DateTimeOffset recordedAt,
+        Func<OptimizationPlan> getPlan,
+        OptimizationSettings settings,
+        IReadOnlyList<ProcessFamilySnapshot> families)
+    {
         var observations = new List<ProcessCpuCalibrationObservation>();
-        var currentIdentities = new HashSet<ProcessCpuIdentity>();
-        var candidates = plan.Candidates.ToDictionary(candidate => candidate.Family.Key, StringComparer.OrdinalIgnoreCase);
-        var evaluations = plan.CandidateEvaluations.ToDictionary(evaluation => evaluation.FamilyKey, StringComparer.OrdinalIgnoreCase);
+        var currentIdentities = _currentIdentities;
+        currentIdentities.Clear();
+        Dictionary<string, OptimizationCandidate>? candidates = null;
+        Dictionary<string, CandidateEvaluation>? evaluations = null;
+
         foreach (var family in families)
         {
-            candidates.TryGetValue(family.Key, out var candidate);
-            var reasons = evaluations.TryGetValue(family.Key, out var evaluation)
-                ? evaluation.ExclusionReasons.Select(reason => reason.ToString()).Distinct().ToArray()
-                : Array.Empty<string>();
+            string[]? reasons = null;
             foreach (var process in family.Processes)
             {
                 var identity = new ProcessCpuIdentity(family.Key, process.ProcessId, process.StartTimeFileTimeUtc);
@@ -818,6 +851,16 @@ public sealed class ProcessCpuCalibrationTracker
                 var isAboveThreshold = process.CpuPercent >= settings.ActiveCpuThresholdPercent;
                 var wasAboveThreshold = _episodes.TryGetValue(identity, out var episode);
                 if (!isAboveThreshold && !wasAboveThreshold) continue;
+                if (candidates is null)
+                {
+                    var plan = getPlan();
+                    candidates = plan.Candidates.ToDictionary(candidate => candidate.Family.Key, StringComparer.OrdinalIgnoreCase);
+                    evaluations = plan.CandidateEvaluations.ToDictionary(evaluation => evaluation.FamilyKey, StringComparer.OrdinalIgnoreCase);
+                }
+                candidates.TryGetValue(family.Key, out var candidate);
+                reasons ??= evaluations!.TryGetValue(family.Key, out var evaluation)
+                    ? evaluation.ExclusionReasons.Select(reason => reason.ToString()).Distinct().ToArray()
+                    : Array.Empty<string>();
                 var processIsCandidateTarget = candidate?.TargetProcesses.Any(target =>
                     target.ProcessId == process.ProcessId &&
                     target.StartTimeFileTimeUtc == process.StartTimeFileTimeUtc) == true;
@@ -927,7 +970,7 @@ public sealed class ProcessCpuCalibrationTracker
         };
     }
 
-    private sealed record ProcessCpuIdentity(string FamilyKey, int ProcessId, long? ProcessStartTimeFileTimeUtc);
+    private readonly record struct ProcessCpuIdentity(string FamilyKey, int ProcessId, long? ProcessStartTimeFileTimeUtc);
 }
 
 public sealed record ActivityThresholdShadowState(
@@ -973,15 +1016,12 @@ public sealed class ActivityThresholdShadowTracker
         OptimizationProfile profile,
         OptimizationSettings settings)
     {
-        var experiments = ActivityThresholdExperimentCatalog.For(profile, profile, settings);
-        if (_activeProfile == profile &&
-            Equals(_activeSettings, settings) &&
-            _states.Count == experiments.Count &&
-            experiments.All(experiment => _states.ContainsKey(experiment.Key)))
+        if (_activeProfile == profile && Equals(_activeSettings, settings))
         {
             return;
         }
 
+        var experiments = ActivityThresholdExperimentCatalog.For(profile, profile, settings);
         _states.Clear();
         foreach (var experiment in experiments)
         {
@@ -1663,7 +1703,7 @@ public static class CandidatePlanCalibrationPolicy
         return "hidden";
     }
 
-    private static ulong EffectiveTriggerAvailableBytes(
+    internal static ulong EffectiveTriggerAvailableBytes(
         MemorySnapshot memory,
         OptimizationSettings settings)
     {

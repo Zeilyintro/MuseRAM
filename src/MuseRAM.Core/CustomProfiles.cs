@@ -1435,6 +1435,9 @@ public sealed class ApplicationReboundBackoffTracker
         }
     }
 
+    private readonly HashSet<string> _seenStableScopes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _seenStableComponents = new(StringComparer.OrdinalIgnoreCase);
+
     public void ObserveNaturalStableStates(
         IReadOnlyList<NaturalStableStateSnapshot> snapshots,
         DateTimeOffset now,
@@ -1470,47 +1473,47 @@ public sealed class ApplicationReboundBackoffTracker
         var maximumSamplesPerLaunch = normalizedSuppressionSettings.MaximumStableSamplesPerLaunch;
         var maximumStableSamplePool = normalizedSuppressionSettings.MaximumStableSamplePool;
 
-        var seenScopes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var seenComponents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var snapshot in snapshots)
+        var seenScopes = _seenStableScopes;
+        var seenComponents = _seenStableComponents;
+        seenScopes.Clear();
+        seenComponents.Clear();
+        foreach (var sample in snapshots)
         {
-            EnsureHistoricalReviewSession(snapshot);
+            EnsureHistoricalReviewSession(sample);
             // A global-reclaim request can expand from component scope to an application scope.
             // Keep its origin on the snapshot as the authoritative isolation marker.
-            var globalReclaimSuppressed = snapshot.RecoveryOrigin ==
-                                         NaturalStableObservationOrigin.GlobalReclaim ||
-                                         snapshot.ComponentKeys.Any(component =>
-                                             _globalReclaimSuppressedLaunchesByComponent.TryGetValue(component, out var launch) &&
-                                             string.Equals(launch, snapshot.LaunchSignature, StringComparison.Ordinal));
-            seenScopes.Add(snapshot.ScopeKey);
-            if (!string.IsNullOrWhiteSpace(snapshot.FamilyScopeKey))
-                seenScopes.Add(snapshot.FamilyScopeKey);
-            seenComponents.UnionWith(snapshot.ComponentKeys);
-            var existingStatus = _stableCandidates.GetValueOrDefault(snapshot.ScopeKey);
-            var existingRecord = _familyStableLearning.GetValueOrDefault(snapshot.ScopeKey);
-            var currentApplicationWorkingSetBytes = snapshot.FamilyScopeWorkingSetBytes > 0
-                ? snapshot.FamilyScopeWorkingSetBytes
-                : snapshot.WorkingSetBytes;
+            var globalReclaimSuppressed = sample.RecoveryOrigin == NaturalStableObservationOrigin.GlobalReclaim;
+            foreach (var component in sample.ComponentKeys)
+                if (_globalReclaimSuppressedLaunchesByComponent.TryGetValue(component, out var launch) &&
+                    string.Equals(launch, sample.LaunchSignature, StringComparison.Ordinal))
+                {
+                    globalReclaimSuppressed = true;
+                    break;
+                }
+            seenScopes.Add(sample.ScopeKey);
+            if (!string.IsNullOrWhiteSpace(sample.FamilyScopeKey))
+                seenScopes.Add(sample.FamilyScopeKey);
+            seenComponents.UnionWith(sample.ComponentKeys);
+            var existingStatus = _stableCandidates.GetValueOrDefault(sample.ScopeKey);
+            var existingRecord = _familyStableLearning.GetValueOrDefault(sample.ScopeKey);
+            var currentApplicationWorkingSetBytes = sample.FamilyScopeWorkingSetBytes > 0
+                ? sample.FamilyScopeWorkingSetBytes
+                : sample.WorkingSetBytes;
             if (currentApplicationWorkingSetBytes >
                 normalizedSuppressionSettings.MaximumStableWorkingSetBytes)
             {
-                var cappedScopeKeys = new[] { snapshot.ScopeKey, snapshot.FamilyScopeKey }
-                    .Where(key => !string.IsNullOrWhiteSpace(key))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
-                foreach (var scopeKey in cappedScopeKeys)
+                _naturalStableWindows.Remove(sample.ScopeKey);
+                _stableCandidates.Remove(sample.ScopeKey);
+                if (!string.IsNullOrWhiteSpace(sample.FamilyScopeKey))
                 {
-                    _naturalStableWindows.Remove(scopeKey!);
-                    _stableCandidates.Remove(scopeKey!);
+                    _naturalStableWindows.Remove(sample.FamilyScopeKey);
+                    _stableCandidates.Remove(sample.FamilyScopeKey);
                 }
-                foreach (var component in snapshot.ComponentKeys
-                             .Concat(snapshot.FamilyScopeComponentKeys)
-                             .Distinct(StringComparer.OrdinalIgnoreCase))
-                {
-                    RemoveNaturalRecoveryEligibility(component);
-                }
+                foreach (var component in sample.ComponentKeys) RemoveNaturalRecoveryEligibility(component);
+                foreach (var component in sample.FamilyScopeComponentKeys) RemoveNaturalRecoveryEligibility(component);
                 continue;
             }
+            var snapshot = sample;
             if (restorePersistedSessionHolds &&
                 existingStatus is null &&
                 existingRecord is not null &&
@@ -2115,22 +2118,26 @@ public sealed class ApplicationReboundBackoffTracker
         if (now <= window.LastObservedAt) return window;
         var elapsed = now - window.LastObservedAt;
         var cutoff = now - NaturalStableRollingRetention;
-        var recentSamples = window.WorkingSetSamples
-            .Where(sample => sample.ObservedAt >= cutoff)
-            .ToArray();
-        var priorAnchor = window.WorkingSetSamples
-            .Where(sample => sample.ObservedAt < cutoff)
-            .TakeLast(1);
+        var retained = 0;
+        var prior = -1;
+        for (var i = 0; i < window.WorkingSetSamples.Count; i++)
+        {
+            if (window.WorkingSetSamples[i].ObservedAt >= cutoff) retained++;
+            else prior = i;
+        }
+        var samples = new TimedWorkingSetSample[retained + (prior >= 0 ? 1 : 0) + 1];
+        var position = 0;
+        if (prior >= 0) samples[position++] = window.WorkingSetSamples[prior];
+        for (var i = 0; i < window.WorkingSetSamples.Count; i++)
+            if (window.WorkingSetSamples[i].ObservedAt >= cutoff) samples[position++] = window.WorkingSetSamples[i];
+        samples[position] = new TimedWorkingSetSample(now, snapshot.WorkingSetBytes, snapshot.IsLowActivity);
         return window with
         {
             MinimumBytes = Math.Min(window.MinimumBytes, snapshot.WorkingSetBytes),
             MaximumBytes = Math.Max(window.MaximumBytes, snapshot.WorkingSetBytes),
             LatestBytes = snapshot.WorkingSetBytes,
             ObservationCount = window.ObservationCount + 1,
-            WorkingSetSamples = priorAnchor
-                .Concat(recentSamples)
-            .Append(new TimedWorkingSetSample(now, snapshot.WorkingSetBytes, snapshot.IsLowActivity))
-                .ToArray(),
+            WorkingSetSamples = samples,
             StableDuration = window.StableDuration + elapsed,
             TotalObservationDuration = now - window.StartedAt,
             LastObservedAt = now

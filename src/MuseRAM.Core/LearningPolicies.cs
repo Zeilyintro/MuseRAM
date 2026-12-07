@@ -371,12 +371,32 @@ public static class StableStateSuppressionPolicy
         ProtectionRules protection,
         IReadOnlyDictionary<int, CandidateIdleReadiness> candidateIdleReadiness,
         IEnumerable<ApplicationStableLearningRecord>? stableRecords = null,
-        IEnumerable<NaturalStableScopeRequest>? recoveryScopes = null)
+        IEnumerable<NaturalStableScopeRequest>? recoveryScopes = null) =>
+        NaturalStableStateSnapshots(families, optimizationSettings, protection, candidateIdleReadiness,
+            stableRecords, recoveryScopes, null);
+
+    public static IReadOnlyList<NaturalStableStateSnapshot> NaturalStableStateSnapshots(
+        IReadOnlyList<ProcessFamilySnapshot> families,
+        OptimizationSettings optimizationSettings,
+        ProtectionRules protection,
+        IReadOnlyDictionary<int, CandidateIdleReadiness> candidateIdleReadiness,
+        IEnumerable<ApplicationStableLearningRecord>? stableRecords,
+        IEnumerable<NaturalStableScopeRequest>? recoveryScopes,
+        IReadOnlyList<NaturalStableStateSnapshot>? previousSnapshots)
     {
+        Dictionary<string, NaturalStableStateSnapshot>? previousByFamily = null;
+        if (previousSnapshots is not null)
+        {
+            previousByFamily = new Dictionary<string, NaturalStableStateSnapshot>(previousSnapshots.Count, StringComparer.Ordinal);
+            foreach (var snapshot in previousSnapshots) previousByFamily.TryAdd(snapshot.FamilyKey, snapshot);
+        }
         var protectionContext = protection.CreateContext(families.SelectMany(family => family.Processes));
         var records = (stableRecords ?? Array.Empty<ApplicationStableLearningRecord>()).ToArray();
         var requestedScopes = (recoveryScopes ?? Array.Empty<NaturalStableScopeRequest>()).ToArray();
-        var snapshots = new List<NaturalStableStateSnapshot>();
+        var snapshots = new List<NaturalStableStateSnapshot>(families.Count);
+        var runningStarts = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        var eligibleKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var scopeProcesses = new List<ProcessSnapshot>();
         foreach (var family in families)
         {
             var familyRequests = requestedScopes.Length == 0 ? Array.Empty<NaturalStableScopeRequest>() : requestedScopes
@@ -386,6 +406,55 @@ public static class StableStateSuppressionPolicy
             var familyRecords = records.Length == 0 ? Array.Empty<ApplicationStableLearningRecord>() : records
                 .Where(record => string.Equals(record.FamilyKey, family.Key, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
+            if (familyRequests.Length == 0 && familyRecords.Length == 0)
+            {
+                // With no persisted/recovery scope, the scope is exactly the eligible components.
+                // Scratch belongs to this call; only independent arrays/strings escape in snapshots.
+                runningStarts.Clear();
+                eligibleKeys.Clear();
+                scopeProcesses.Clear();
+                var unprotected = protection.FilterUnprotectedProcesses(family, protectionContext);
+                if (unprotected is null) continue;
+                long eligibleBytes = 0;
+                foreach (var process in unprotected.Processes)
+                {
+                    if (process.ProcessId == Environment.ProcessId ||
+                        SystemProcessPolicy.IsAlwaysExcluded(process.Name, process.ExecutablePath) ||
+                        process.WorkingSetBytes < optimizationSettings.MinimumProcessWorkingSetBytes) continue;
+                    eligibleBytes = checked(eligibleBytes + Math.Max(0, process.WorkingSetBytes));
+                    eligibleKeys.Add(ApplicationComponentIdentity.ForProcess(family.Key, process));
+                }
+                if (eligibleBytes < optimizationSettings.MinimumFamilyWorkingSetBytes || eligibleKeys.Count == 0) continue;
+                // Include all members of an eligible component, including protected and small members,
+                // in the original component-key order followed by source-process order.
+                foreach (var process in family.Processes)
+                {
+                    var key = ApplicationComponentIdentity.ForProcess(family.Key, process);
+                    if (!eligibleKeys.Contains(key)) continue;
+                    if (process.StartTimeFileTimeUtc is > 0 and var start &&
+                        (!runningStarts.TryGetValue(key, out var prior) || start < prior)) runningStarts[key] = start;
+                    scopeProcesses.Add(process);
+                }
+                var previous = previousByFamily?.GetValueOrDefault(family.Key);
+                var sameKeys = previous is not null && SameComponentKeys(previous.ComponentKeys, eligibleKeys);
+                var keys = sameKeys ? previous!.ComponentKeys : eligibleKeys.OrderBy(key => key, StringComparer.OrdinalIgnoreCase).ToArray();
+                var launch = sameKeys && LaunchMatches(previous!.LaunchSignature, keys, runningStarts)
+                    ? previous.LaunchSignature : CreateLaunch(keys, runningStarts);
+                var scope = sameKeys ? previous!.ScopeKey : ApplicationStableScopeIdentity.For(family.Key, keys);
+                var workingSet = SumWorkingSet(scopeProcesses);
+                var foreground = false;
+                for (var i = 0; i < scopeProcesses.Count; i++) foreground |= scopeProcesses[i].IsForeground;
+                snapshots.Add(new NaturalStableStateSnapshot(family.Key, scope, keys, launch, workingSet,
+                    foreground, ScopeHasReliableLowActivity(scopeProcesses, candidateIdleReadiness))
+                {
+                    FamilyScopeKey = scope,
+                    FamilyScopeComponentKeys = keys,
+                    FamilyScopeLaunchSignature = launch,
+                    FamilyScopeWorkingSetBytes = workingSet,
+                    FamilyScopeIsForeground = foreground
+                });
+                continue;
+            }
             var currentScopeComponentKeys = ResolveCurrentScopeComponentKeys(
                 family, optimizationSettings, protection, protectionContext, familyRecords);
             var components = ApplicationComponentIdentity.GroupProcesses(family);
@@ -461,6 +530,53 @@ public static class StableStateSuppressionPolicy
         return snapshots;
     }
 
+    private static bool SameComponentKeys(IReadOnlyList<string> previous, HashSet<string> current)
+    {
+        if (previous.Count != current.Count) return false;
+        for (var i = 0; i < previous.Count; i++)
+            if (!current.TryGetValue(previous[i], out var value) ||
+                !string.Equals(previous[i], value, StringComparison.Ordinal)) return false;
+        return true;
+    }
+
+    private static bool LaunchMatches(string launch, IReadOnlyList<string> keys, Dictionary<string, long> starts)
+    {
+        if (launch.Length == 0)
+        {
+            for (var i = 0; i < keys.Count; i++) if (!starts.ContainsKey(keys[i])) return true;
+            return keys.Count == 0;
+        }
+        var remaining = launch.AsSpan();
+        Span<char> digits = stackalloc char[32];
+        for (var i = 0; i < keys.Count; i++)
+        {
+            if (!starts.TryGetValue(keys[i], out var start)) return launch.Length == 0;
+            if (!remaining.StartsWith(keys[i], StringComparison.Ordinal)) return false;
+            remaining = remaining[keys[i].Length..];
+            if (remaining.IsEmpty || remaining[0] != '@') return false;
+            remaining = remaining[1..];
+            if (!start.TryFormat(digits, out var length) || !remaining.StartsWith(digits[..length], StringComparison.Ordinal)) return false;
+            remaining = remaining[length..];
+            if (i < keys.Count - 1)
+            {
+                if (remaining.IsEmpty || remaining[0] != '|') return false;
+                remaining = remaining[1..];
+            }
+        }
+        return remaining.IsEmpty;
+    }
+
+    private static string CreateLaunch(IReadOnlyList<string> keys, Dictionary<string, long> starts)
+    {
+        var parts = new string[keys.Count];
+        for (var i = 0; i < keys.Count; i++)
+        {
+            if (!starts.TryGetValue(keys[i], out var start)) return string.Empty;
+            parts[i] = $"{keys[i]}@{start}";
+        }
+        return string.Join('|', parts);
+    }
+
     private static long SumWorkingSet(IEnumerable<ProcessSnapshot> processes) =>
         processes.Aggregate(0L, (total, process) =>
         {
@@ -472,19 +588,19 @@ public static class StableStateSuppressionPolicy
         IReadOnlyList<ProcessSnapshot> processes,
         IReadOnlyDictionary<int, CandidateIdleReadiness> readinessByProcess)
     {
-        if (processes.Count == 0 || processes.Any(process => process.IsForeground)) return false;
-        var totalWorkingSet = processes.Sum(process => Math.Max(0, process.WorkingSetBytes));
-        var nonIdleWorkingSet = processes
-            .Where(process => !readinessByProcess.TryGetValue(process.ProcessId, out var readiness) ||
-                              !readiness.IsReady)
-            .Sum(process => Math.Max(0, process.WorkingSetBytes));
-        var tolerance = Math.Max(
-            24L * 1024 * 1024,
-            (long)Math.Round(totalWorkingSet * 0.10d));
-        return processes.Any(process =>
-                   readinessByProcess.TryGetValue(process.ProcessId, out var readiness) &&
-                   readiness.IsReady) &&
-               nonIdleWorkingSet <= tolerance;
+        if (processes.Count == 0) return false;
+        long total = 0, nonIdle = 0;
+        var hasReady = false;
+        for (var i = 0; i < processes.Count; i++) if (processes[i].IsForeground) return false;
+        for (var i = 0; i < processes.Count; i++) total = checked(total + Math.Max(0, processes[i].WorkingSetBytes));
+        for (var i = 0; i < processes.Count; i++)
+        {
+            var process = processes[i];
+            if (readinessByProcess.TryGetValue(process.ProcessId, out var readiness) && readiness.IsReady) hasReady = true;
+            else nonIdle = checked(nonIdle + Math.Max(0, process.WorkingSetBytes));
+        }
+        var tolerance = Math.Max(24L * 1024 * 1024, (long)Math.Round(total * 0.10d));
+        return hasReady && nonIdle <= tolerance;
     }
 
     public static long CalculateSuppressionLimit(long referenceBytes, StableStateSuppressionSettings settings)
