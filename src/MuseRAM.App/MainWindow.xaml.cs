@@ -164,6 +164,7 @@ public partial class MainWindow : Window
         {
             _ = _engineClient.SetWindowVisibleAsync(IsVisible);
             UpdateProcessSubscription();
+            if (IsVisible) RefreshStateHiddenWhileAway();
             RefreshSpinnerActivity();
             SyncProtectionSuggestionShimmerWithVisibility();
         };

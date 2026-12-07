@@ -910,6 +910,21 @@ public sealed class MainWindowLayoutContractTests
     }
 
     [Fact]
+    public void PerObservationStateQueriesWaitWhileTheWindowIsHidden()
+    {
+        // Each observation (~3 s) announces rule, rebound and learning changes; answering them with
+        // full queries while in the tray kept the hidden process 30-40 MB above its pre-split level.
+        var code = CodeText();
+        Assert.Contains("if (DeferWhileHidden(HiddenStale.RuleStates)) break;", code);
+        Assert.Contains("if (DeferWhileHidden(HiddenStale.Rebound)) break;", code);
+        Assert.Contains("if (DeferWhileHidden(HiddenStale.Learning)) break;", code);
+        var defer = MethodBody(code, "private bool DeferWhileHidden(HiddenStale kind)", "private void RefreshStateHiddenWhileAway()");
+        Assert.Contains("if (IsVisible) return false;", defer);
+        Assert.Contains("_hiddenStale |= kind;", defer);
+        Assert.Contains("if (IsVisible) RefreshStateHiddenWhileAway();", code);
+    }
+
+    [Fact]
     public void BenefitLearningUsesComparableHorizontalBarsWithoutClaimingATimeSeries()
     {
         var document = LoadDocument();

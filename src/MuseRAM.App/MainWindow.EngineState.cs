@@ -60,6 +60,33 @@ public partial class MainWindow
         else RefreshProtectedList();
     }
 
+    [Flags]
+    private enum HiddenStale { None = 0, RuleStates = 1, Rebound = 2, Learning = 4 }
+    private HiddenStale _hiddenStale;
+
+    // These events arrive after every observation (~3 s). Each answer is a full query (the learning
+    // set alone is about 1 MB of JSON), and nothing outside the window shows the result, so while the
+    // window is hidden only remember what changed and query once when it shows again.
+    private bool DeferWhileHidden(HiddenStale kind)
+    {
+        if (IsVisible) return false;
+        _hiddenStale |= kind;
+        return true;
+    }
+
+    private void RefreshStateHiddenWhileAway()
+    {
+        var stale = _hiddenStale;
+        _hiddenStale = HiddenStale.None;
+        if (stale.HasFlag(HiddenStale.Learning)) RefreshLearningData();
+        if (stale.HasFlag(HiddenStale.RuleStates))
+        {
+            RefreshProtectedList();
+            RefreshApplicationRuleList();
+        }
+        if (stale.HasFlag(HiddenStale.Rebound)) UpdateApplicationReboundSummary();
+    }
+
     private async void RefreshHistoryData()
     {
         var response = await _engineClient!.GetActivityHistoryAsync();

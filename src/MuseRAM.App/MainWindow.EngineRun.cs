@@ -18,13 +18,16 @@ public partial class MainWindow
                 if (HealthPage.IsVisible) RefreshHealthReport();
                 break;
             case EngineEventKind.RuleStatesChanged:
+                if (DeferWhileHidden(HiddenStale.RuleStates)) break;
                 RefreshProtectedList();
                 RefreshApplicationRuleList();
                 break;
             case EngineEventKind.ReboundHistoryChanged:
+                if (DeferWhileHidden(HiddenStale.Rebound)) break;
                 UpdateApplicationReboundSummary();
                 break;
             case EngineEventKind.BenefitLearningChanged:
+                if (DeferWhileHidden(HiddenStale.Learning)) break;
                 RefreshLearningData();
                 break;
             case EngineEventKind.Thawed:
