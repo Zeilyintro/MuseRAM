@@ -93,9 +93,6 @@ public sealed partial class EngineHost
                 QuickCandidateSelection = !longIdle && (!manual || scheduled) && runSettings.QuickCandidateSelection,
                 IgnoreMemoryPressureThreshold = longIdle || settings.IgnoreMemoryPressureThreshold
             };
-            var planningSettings = longIdle
-                ? settings with { MaxApplications = 0 }
-                : settings;
             var planningStarted = Stopwatch.GetTimestamp();
             var targetFamilies = hooks.ResolveTargetFamilies();
             var targetDisplayName = hooks.TargetDisplayName;
@@ -121,6 +118,11 @@ public sealed partial class EngineHost
             }
             if (targetFamilies.Length > 0)
                 settings = SelectedApplicationOptimizationPolicy.Apply(settings);
+            // Plan with the final settings: the foreground confirmation and the selected-application
+            // relaxations above must reach the planner, not only the execution step.
+            var planningSettings = longIdle
+                ? settings with { MaxApplications = 0 }
+                : settings;
             var reboundSettings = runSettings.ResolveReboundSettings();
             var planNow = DateTimeOffset.Now;
             var lowPressurePlan = applicationRule is null && !manual &&

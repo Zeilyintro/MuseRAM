@@ -158,11 +158,11 @@ public sealed class EngineRunCommandTests
                 return Task.FromResult(new TrimResult(process.ProcessId, false, 0, 0, "skip") { Skipped = true });
             };
             var confirmed = await runtime.OptimizeAsync(new(target, true));
-            // The original planner captures planningSettings before foreground permission is applied.
-            // Preserve its NoCandidates result while proving this command did re-enter planning.
-            Assert.Equal(EngineRunResultCode.NoCandidates, confirmed.Code);
-            Assert.NotNull(confirmed.Plan);
-            Assert.Equal(0, trims);
+            // After confirmation the planner sees the foreground permission and the selected-application
+            // relaxations (fixed 2026-12-07; before, planning used the pre-confirmation settings and
+            // always returned NoCandidates for a foreground target).
+            Assert.Equal(EngineRunResultCode.Completed, confirmed.Code);
+            Assert.Equal(1, trims);
             Assert.False(runtime.IsBusy);
             processes = new[] { process with { IsForeground = false } };
             engine.TrimProcessOverride = (_, _, _, allow) =>
@@ -172,7 +172,7 @@ public sealed class EngineRunCommandTests
                 return Task.FromResult(new TrimResult(process.ProcessId, false, 0, 0, "skip", Skipped: true));
             };
             Assert.Equal(EngineRunResultCode.Completed, (await runtime.OptimizeAsync(new(target, true))).Code);
-            Assert.Equal(1, trims);
+            Assert.Equal(2, trims);
         }
     });
 
