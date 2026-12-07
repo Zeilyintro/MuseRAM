@@ -52,9 +52,11 @@ public partial class App : System.Windows.Application
             var pipeName = pipeIndex >= 0 && pipeIndex + 1 < e.Args.Length
                 ? e.Args[pipeIndex + 1] : MuseRAM.Engine.Protocol.NamedPipeEngineListener.CreatePipeName();
             var connection = await AppEngineConnection.ConnectInterfaceAsync(Dispatcher, pipeName);
+            var connectedAt = Stopwatch.GetTimestamp();
             var mainWindow = new MainWindow(connection.Client, connection.Lifetime);
+            mainWindow.SetInterfaceTiming(connectedAt, Stopwatch.GetTimestamp());
             MainWindow = mainWindow;
-            mainWindow.Show();
+            mainWindow.PresentInterface(InterfacePresentation.Startup(e.Args));
             await mainWindow.InitializeAsync();
             await connection.Client.InterfaceReadyAsync();
         }

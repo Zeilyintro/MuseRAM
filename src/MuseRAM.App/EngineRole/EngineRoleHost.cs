@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Diagnostics;
 using MuseRAM.Core;
 using MuseRAM.Engine.Protocol;
 using Forms = System.Windows.Forms;
@@ -15,11 +16,7 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
     private readonly Forms.Timer _memoryTimer = new() { Interval = 3000 };
     private readonly Forms.Timer _trimTimer = new() { Interval = 20_000 };
     internal const int InterfaceExitTrimDelayMilliseconds = 5_000;
-    private readonly Forms.ContextMenuStrip _menu = new();
-    private readonly Forms.ToolStripMenuItem _open = new();
-    private readonly Forms.ToolStripMenuItem _optimize = new();
-    private readonly Forms.ToolStripMenuItem _thaw = new();
-    private readonly Forms.ToolStripMenuItem _exit = new();
+    private NativeTrayMenu? _menu;
     private NamedPipeEngineListener? _listener;
     private SingleInstanceActivation? _activation;
     private TrayIconHost? _tray;
@@ -27,9 +24,13 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
     private bool _ready;
     private bool _interfaceReady;
     private bool _openWhenReady;
+    private InterfaceOpenRequest? _pendingStartupOpen;
     private bool _continueOptimization;
     private int _interfaceGeneration;
     private Task? _shutdown;
+    private long _nextOpenId;
+    private long _flyoutHiddenAt = long.MinValue;
+    private readonly Dictionary<long, InterfaceOpenTiming> _openTimings = new();
 
     internal static int Run(string[] args)
     {
@@ -74,25 +75,36 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
     {
         _context = context;
         _role = role;
-        _interface = new(() =>
+        _interface = new(request =>
         {
             _interfaceReady = false;
             _ = _role.DisconnectInterfaceAsync();
             var generation = ++_interfaceGeneration;
-            return InterfaceProcessController.Start(_listener!.PipeName, context, () => OnInterfaceExited(generation));
+            return InterfaceProcessController.Start(_listener!.PipeName, context, () => OnInterfaceExited(generation), request);
         },
-            () => _role.NotifyInterface(new(EngineEventKind.ActivateInterface)));
+            request => _role.NotifyInterface(new(request?.Flyout == true ? EngineEventKind.ToggleFlyout : EngineEventKind.ActivateInterface, InterfaceOpen: request)));
         _role.ExitRequested += () => _ = RequestExitAsync();
         _role.NotificationRequested += ShowNotification;
         _role.InterfaceReady += () =>
         {
             _interfaceReady = true;
             _interface.Connected = true;
+            if (_interface.TakePendingMain() is { } pending)
+                OpenInterface(pending.Trigger, false, null, pending.TriggeredAt);
             if (_continueOptimization)
             {
                 _continueOptimization = false;
                 _role.NotifyInterface(new(EngineEventKind.ContinueOptimization));
             }
+        };
+        _role.InterfaceOpenRequested += () => OpenInterface("Activation");
+        _role.FlyoutHidden += () => _flyoutHiddenAt = Stopwatch.GetTimestamp();
+        _role.InterfaceOpened += report =>
+        {
+            if (!_openTimings.Remove(report.Id, out var timing)) return;
+            if (report.FirstFrameAt == 0 || !Engine.Settings.DiagnosticDataCollectionEnabled) return;
+            try { Engine.DiagnosticLog.Info(timing.Format(report)); }
+            catch (ArgumentException exception) { Engine.DiagnosticLog.Warning("Invalid interface timing report.", exception); }
         };
         Engine.CoreSnapshotChanged += _ => UpdateTray();
         Engine.FreezeEvent += OnEngineEvent;
@@ -112,7 +124,7 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
             SelfMemoryTrim.Run(Engine.DiagnosticLog);
         };
         if (registerActivation)
-            _activation = new(ProcessInstanceNames.ActivationName, () => context.Post(_ => OpenInterface(), null));
+            _activation = new(ProcessInstanceNames.ActivationName, () => context.Post(_ => OpenInterface("Relaunch"), null));
     }
 
     private async Task InitializeAsync(bool openInterface)
@@ -135,7 +147,8 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
         UpdateTray();
         _memoryTimer.Start();
         _trimTimer.Start();
-        if (openInterface || _openWhenReady) OpenInterface();
+        if (_pendingStartupOpen is { } pending) OpenInterface(pending.Trigger, pending.Flyout, pending.Anchor, pending.TriggeredAt);
+        else if (openInterface || _openWhenReady) OpenInterface();
         if (Engine.SettingsLoad.ErrorMessage is { } settingsError)
             ShowNotification(new(Text("LocalDataLoadWarningTitle"), Text("SettingsLoadFailureFormat", settingsError), Warning: true));
         else if (Engine.BenefitLearningLoad.ErrorMessage is { } learningError)
@@ -160,18 +173,28 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
             Icon.ExtractAssociatedIcon(Environment.ProcessPath) is { } icon
                 ? icon : (Icon)SystemIcons.Application.Clone();
         _tray = new(_icon, Engine.DiagnosticLog);
-        _menu.Items.AddRange(new Forms.ToolStripItem[] { _open, _optimize, _thaw, _exit });
-        _open.Click += (_, _) => OpenInterface();
-        _optimize.Click += async (_, _) => await OptimizeAsync();
-        _thaw.Click += (_, _) => Engine.ReportThaw(Engine.Freezes.ThawAll(ThawReason.User), announce: true);
-        _exit.Click += async (_, _) => await RequestExitAsync();
-        _menu.Opening += (_, _) => UpdateTray();
+        _menu = new();
         _tray.Clicked += (_, e) =>
         {
-            if (e.Button == Forms.MouseButtons.Left) OpenInterface();
-            else if (e.Button == Forms.MouseButtons.Right) _menu.Show(Forms.Cursor.Position);
+            if (e.Button == Forms.MouseButtons.Left)
+            {
+                var point = Forms.Cursor.Position;
+                OpenInterface("TrayLeft", !Engine.Settings.TrayClickOpensMainWindow, new(point.X, point.Y));
+            }
+            else if (e.Button == Forms.MouseButtons.Right)
+            {
+                var command = _menu.Show(NativeTrayMenu.Build(Engine.Settings.LanguageCode,
+                    Engine.Freezes.FrozenApplications.Count, _ready, Runtime.IsBusy, _shutdown is not null), Forms.Cursor.Position);
+                switch (command)
+                {
+                    case NativeTrayMenu.Open: OpenInterface("Menu"); break;
+                    case NativeTrayMenu.Optimize: _ = OptimizeAsync(); break;
+                    case NativeTrayMenu.Thaw: Engine.ReportThaw(Engine.Freezes.ThawAll(ThawReason.User), announce: true); break;
+                    case NativeTrayMenu.Exit: _ = RequestExitAsync(); break;
+                }
+            }
         };
-        _tray.DoubleClicked += (_, _) => OpenInterface();
+        _tray.DoubleClicked += (_, _) => OpenInterface("TrayDouble");
         UpdateTray();
     }
 
@@ -185,14 +208,6 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
     private void UpdateTray()
     {
         if (_tray is null) return;
-        var state = MenuState(Engine.Settings.LanguageCode, Engine.Freezes.FrozenApplications.Count);
-        _open.Text = state.Open;
-        _optimize.Text = state.Optimize;
-        _thaw.Text = state.Thaw;
-        _exit.Text = state.Exit;
-        _thaw.Visible = state.ThawVisible;
-        _optimize.Enabled = _ready && !Runtime.IsBusy && _shutdown is null;
-        _thaw.Enabled = _ready && _shutdown is null;
         var percent = Engine.CurrentMemory.TotalPhysicalBytes > 0 ? (int?)Engine.CurrentMemory.LoadPercent : null;
         var tooltip = Engine.Settings.ShowMemoryUsageInTrayIcon && percent.HasValue
             ? Text("TrayMemoryUsageFormat", percent.Value) : "MuseRAM";
@@ -217,15 +232,26 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
             ShowNotification(new(Text("TrayOptimize"), Text("PlanNoCandidates")));
     }
 
-    private void OpenInterface()
+    private void OpenInterface(string trigger = "Menu", bool flyout = false, TrayAnchor? anchor = null, long? triggeredAt = null)
     {
+        var receivedAt = triggeredAt ?? Stopwatch.GetTimestamp();
         if (_shutdown is not null) return;
-        if (!_ready) { _openWhenReady = true; return; }
+        if (flyout && _flyoutHiddenAt != long.MinValue && Stopwatch.GetElapsedTime(_flyoutHiddenAt).TotalMilliseconds < 300) return;
+        if (!_ready)
+        {
+            _openWhenReady = true;
+            _pendingStartupOpen = new(0, trigger, flyout, receivedAt, anchor);
+            return;
+        }
         // Connection alone precedes window construction; activation is safe after InterfaceReady.
         _interface.Connected = _interfaceReady && _role.HasInterface;
         try
         {
-            _interface.Open();
+            var request = new InterfaceOpenRequest(++_nextOpenId, trigger, flyout, receivedAt, anchor);
+            var cold = !_interface.Connected;
+            var dispatchedAt = Stopwatch.GetTimestamp();
+            if (_interface.Open(request))
+                _openTimings[request.Id] = new(request, cold, dispatchedAt);
             Engine.InterfaceProcessId = _interface.ProcessId;
         }
         catch (Exception exception)
@@ -242,6 +268,7 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
         // deep-release tail, but it must not later dispose a replacement connection.
         _ = _role.DisconnectInterfaceAsync();
         _interfaceReady = false;
+        _openTimings.Clear();
         Engine.InterfaceProcessId = null;
         _interface.ProcessExited();
         // Serving a window (process snapshots, history and health queries) grows the managed heap;
@@ -307,7 +334,7 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
             _interface.Dispose();
             _role.Dispose();
             _icon?.Dispose();
-            _menu.Dispose();
+            _menu?.Dispose();
             _memoryTimer.Dispose();
             _trimTimer.Dispose();
         }

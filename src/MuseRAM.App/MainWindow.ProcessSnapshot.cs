@@ -12,7 +12,9 @@ public partial class MainWindow
     private void UpdateProcessSubscription(bool recordTransitions = true)
     {
         if (_engineClient is null) return;
-        var subscription = ProcessSubscriptionForPage(IsVisible, _currentPageName, _historyAnalysisTab, SmoothScroll.IsGliding);
+        var subscription = _trayFlyout?.IsVisible == true
+            ? ProcessSubscriptionForPage(true, "OverviewPage", _historyAnalysisTab, SmoothScroll.IsGliding)
+            : ProcessSubscriptionForPage(IsVisible, _currentPageName, _historyAnalysisTab, SmoothScroll.IsGliding);
         if (subscription == _processSubscription) return;
         _processSubscription = subscription;
         _ = _engineClient.SetProcessSubscriptionAsync(subscription, recordTransitions);

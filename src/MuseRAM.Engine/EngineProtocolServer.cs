@@ -12,6 +12,9 @@ public sealed class EngineProtocolServer : IDisposable
     public bool IsConnected => _subscribed && !_channel.IsClosed;
     public event Action? ExitRequested;
     public event Action? InterfaceReady;
+    public event Action<InterfaceOpenReport>? InterfaceOpened;
+    public event Action? InterfaceOpenRequested;
+    public event Action? FlyoutHidden;
     public event Action<EngineNotification>? NotificationRequested;
     public void SendEvent(EngineEvent notification) => PublishEvent(() => notification);
     private long _sentSettingsRevision = -1;
@@ -69,12 +72,15 @@ public sealed class EngineProtocolServer : IDisposable
                     Response = new(EngineResponseStatus.InvalidMessage) });
                 return;
             }
-            if (message.Request?.Command is EngineRequestKind.ExitEngine or EngineRequestKind.ShowNotification or EngineRequestKind.InterfaceReady)
+            if (message.Request?.Command is EngineRequestKind.ExitEngine or EngineRequestKind.ShowNotification or EngineRequestKind.InterfaceReady or EngineRequestKind.InterfaceOpened or EngineRequestKind.OpenInterface or EngineRequestKind.FlyoutHidden)
             {
                 _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
                     Response = new(EngineResponseStatus.Success) });
                 if (message.Request.Command == EngineRequestKind.ExitEngine) ExitRequested?.Invoke();
                 else if (message.Request.Command == EngineRequestKind.InterfaceReady) InterfaceReady?.Invoke();
+                else if (message.Request.Command == EngineRequestKind.InterfaceOpened && message.Request.InterfaceOpen is { } report) InterfaceOpened?.Invoke(report);
+                else if (message.Request.Command == EngineRequestKind.OpenInterface) InterfaceOpenRequested?.Invoke();
+                else if (message.Request.Command == EngineRequestKind.FlyoutHidden) FlyoutHidden?.Invoke();
                 else if (message.Request.Notification is { } notification) NotificationRequested?.Invoke(notification);
             }
             else if (message.Request is { Command: EngineRequestKind.TransferConfiguration, ConfigTransfer: { } transfer })

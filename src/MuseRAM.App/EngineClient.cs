@@ -199,6 +199,12 @@ public sealed partial class EngineClient : IDisposable
 
     public Task<EngineResponse> ExitEngineAsync() =>
         SendAsync(new(EngineRequestKind.ExitEngine), TimeSpan.FromSeconds(5));
+    public Task<EngineResponse> RequestInterfaceOpenAsync() =>
+        SendAsync(new(EngineRequestKind.OpenInterface), TimeSpan.FromSeconds(5));
+    public Task<EngineResponse> FlyoutHiddenAsync() =>
+        SendAsync(new(EngineRequestKind.FlyoutHidden), TimeSpan.FromSeconds(5));
+    public Task<EngineResponse> InterfaceOpenedAsync(InterfaceOpenReport report) =>
+        SendAsync(new(EngineRequestKind.InterfaceOpened, InterfaceOpen: report), TimeSpan.FromSeconds(5));
     public Task<EngineResponse> InterfaceReadyAsync() =>
         SendAsync(new(EngineRequestKind.InterfaceReady), TimeSpan.FromSeconds(5));
     public Task<EngineResponse> ShowNotificationAsync(EngineNotification notification) =>

@@ -172,7 +172,7 @@ public partial class MainWindow : Window
         };
         Closed += (_, _) => MotionPolicy.Current.SetWindowVisible(false);
         InitializeNavigationChrome();
-        if (!IsInterfaceRole) InitializeTrayFlyout();
+        InitializeTrayFlyout();
         InitializeCustomTitleBar();
         if (!IsInterfaceRole) InitializeSelfTrim();
         _engineLifetime.Prepare(EngineStartupStage.Subsystems);
@@ -5908,9 +5908,9 @@ public partial class MainWindow : Window
 
     private void UpdateVisibleProcessCollections()
     {
-        if (_families.Count == 0 || !IsVisible) return;
+        if (_families.Count == 0 || (!IsVisible && _trayFlyout?.IsVisible != true)) return;
         if (ProcessesPage.Visibility == Visibility.Visible) UpdateProcessRows();
-        if (OverviewPage.Visibility == Visibility.Visible) UpdatePreviewRows();
+        if (OverviewPage.Visibility == Visibility.Visible || _trayFlyout?.IsVisible == true) UpdatePreviewRows();
     }
 
     private async void LanguageBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -9415,7 +9415,7 @@ public partial class MainWindow : Window
     private void CloseButton_OnClick(object sender, RoutedEventArgs e) => Close();
 
     private void RefreshSpinnerActivity() =>
-        MotionPolicy.Current.SetWindowVisible(IsVisible && WindowState != WindowState.Minimized);
+        MotionPolicy.Current.SetWindowVisible((IsVisible && WindowState != WindowState.Minimized) || _trayFlyout?.IsVisible == true);
 
     private void Window_OnStateChanged(object? sender, EventArgs e)
     {
@@ -9610,7 +9610,7 @@ public partial class MainWindow : Window
             e.Cancel = true;
             // WPF rejects Close() reentrantly inside its Closing event. Finish this cancelled
             // close first, then drain/dispose and close on the next dispatcher turn.
-            _ = Dispatcher.BeginInvoke(() => InterfaceEngineLifetime.Close(behavior, CloseInterface, ExitApplication));
+            _ = Dispatcher.BeginInvoke(() => InterfaceEngineLifetime.Close(behavior, HideInterfaceMain, ExitApplication));
             return;
         }
 
@@ -9856,6 +9856,8 @@ public partial class MainWindow : Window
     {
         if (_preparedForExit) return;
         _preparedForExit = true;
+        foreach (var cancel in _cancelOpenTimings) cancel();
+        _cancelOpenTimings.Clear();
         DrainRuntimeRefresh();
         SystemEvents.UserPreferenceChanged -= SystemEvents_OnUserPreferenceChanged;
         if (_trayMenu is not null) _trayMenu.IsOpen = false;

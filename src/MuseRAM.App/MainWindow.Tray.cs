@@ -13,6 +13,17 @@ public partial class MainWindow
         if (CompactShell.Parent is System.Windows.Controls.Panel host) host.Children.Remove(CompactShell);
         CompactShell.Visibility = Visibility.Visible;
         _trayFlyout = new TrayFlyout(CompactShell) { DataContext = _state };
+        _trayFlyout.IsVisibleChanged += async (_, _) =>
+        {
+            UpdateProcessSubscription();
+            _ = _engineClient?.SetWindowVisibleAsync(IsVisible || _trayFlyout.IsVisible);
+            RefreshSpinnerActivity();
+            if (!_trayFlyout.IsVisible)
+            {
+                if (IsInterfaceRole && !_exitRequested) await _engineClient!.FlyoutHiddenAsync();
+                ExitInterfaceIfHidden();
+            }
+        };
         Closed += (_, _) => _trayFlyout?.Close();
     }
 
@@ -20,7 +31,8 @@ public partial class MainWindow
 
     private void TrayPanelOpenMainWindow_OnClick(object sender, RoutedEventArgs e)
     {
-        _trayFlyout?.HidePanel();
-        RestoreFromTray();
+        // Show the main window before hiding the panel, so visibility never reaches zero.
+        if (IsInterfaceRole) _ = _engineClient!.RequestInterfaceOpenAsync();
+        else { RestoreFromTray(); _trayFlyout?.HidePanel(); }
     }
 }

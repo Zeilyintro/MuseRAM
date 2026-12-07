@@ -15,7 +15,11 @@ public partial class MainWindow
                 if (IsInterfaceRole) CloseInterface();
                 break;
             case EngineEventKind.ActivateInterface:
-                RestoreFromExternalActivation();
+                if (notification.InterfaceOpen is { } opening) PresentInterface(opening);
+                else RestoreFromExternalActivation();
+                break;
+            case EngineEventKind.ToggleFlyout:
+                if (notification.InterfaceOpen is { } flyout) PresentInterface(flyout, toggle: true);
                 break;
             case EngineEventKind.ContinueOptimization:
                 RestoreFromExternalActivation();

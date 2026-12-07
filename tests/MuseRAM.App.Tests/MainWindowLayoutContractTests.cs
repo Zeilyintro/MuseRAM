@@ -3576,7 +3576,8 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("await host.InitializeAsync(!StartupLaunchPolicy.ShouldStartHidden(args));", role);
         Assert.Contains("if (openInterface || _openWhenReady) OpenInterface();", role);
         Assert.Contains("await mainWindow.InitializeAsync();", app);
-        Assert.Contains("mainWindow.Show();", app);
+        // C2a: the interface shows either the main window or only the tray panel (--flyout).
+        Assert.Contains("mainWindow.PresentInterface(InterfacePresentation.Startup(e.Args));", app);
         Assert.Contains("Opacity = 1", restore);
         Assert.Contains("ShowInTaskbar = true", restore);
     }

@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using Brushes = System.Windows.Media.Brushes;
+using MuseRAM.Engine.Protocol;
 using Forms = System.Windows.Forms;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 
@@ -67,12 +68,17 @@ public sealed class TrayFlyout : Window
         else if (!JustHidden) ShowPanel();
     }
 
-    public void ShowPanel()
+    public void ShowPanel(TrayAnchor? anchor = null)
     {
         Opacity = 0;
+        if (anchor is not null)
+        {
+            var handle = new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle();
+            SetWindowPos(handle, IntPtr.Zero, anchor.X, anchor.Y, 0, 0, 0x0001 | 0x0004 | 0x0010);
+        }
         Show();
         UpdateLayout();
-        PlaceNearTray();
+        PlaceNearTray(anchor);
         Activate();
         Opacity = 1;
         if (!MotionPolicy.Current.IsEnabled) return;
@@ -109,16 +115,27 @@ public sealed class TrayFlyout : Window
         HidePanel();
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr window);
+
     /// <summary>
     /// Anchors the panel to the edge of the work area next to the taskbar, horizontally centred
     /// on the pointer (which is on the tray icon) and kept inside the screen.
     /// </summary>
-    private void PlaceNearTray()
+    private void PlaceNearTray(TrayAnchor? anchor)
     {
-        var cursor = Forms.Cursor.Position;
+        var cursor = anchor is null ? Forms.Cursor.Position : new System.Drawing.Point(anchor.X, anchor.Y);
         var screen = Forms.Screen.FromPoint(cursor);
         var source = PresentationSource.FromVisual(this);
         var fromDevice = source?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+        var dpi = GetDpiForWindow(new System.Windows.Interop.WindowInteropHelper(this).Handle);
+        if (dpi > 0)
+        {
+            var scale = InterfacePresentation.ToDips(1, 1, dpi, dpi);
+            fromDevice = new Matrix(scale.X, 0, 0, scale.Y, 0, 0);
+        }
         var point = fromDevice.Transform(new System.Windows.Point(cursor.X, cursor.Y));
         var workTopLeft = fromDevice.Transform(new System.Windows.Point(screen.WorkingArea.Left, screen.WorkingArea.Top));
         var workBottomRight = fromDevice.Transform(new System.Windows.Point(screen.WorkingArea.Right, screen.WorkingArea.Bottom));

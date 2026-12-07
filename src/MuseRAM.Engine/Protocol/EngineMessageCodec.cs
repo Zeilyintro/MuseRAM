@@ -32,12 +32,21 @@ public static class EngineMessageCodec
         consumed = length + 4;
         try
         {
-            using var document = JsonDocument.Parse(frame.Slice(4, length).ToArray());
-            if (document.RootElement.ValueKind != JsonValueKind.Object ||
-                !document.RootElement.TryGetProperty(nameof(EngineMessage.ProtocolVersion), out var versionElement) ||
-                versionElement.ValueKind != JsonValueKind.Number || !versionElement.TryGetInt32(out var version)) return new(EngineDecodeStatus.InvalidMessage);
-            if (version != EngineMessage.CurrentProtocolVersion)
-                return new(EngineDecodeStatus.ProtocolMismatch);
+            var reader = new Utf8JsonReader(frame.Slice(4, length));
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) return new(EngineDecodeStatus.InvalidMessage);
+            int? version = null;
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                if (reader.TokenType != JsonTokenType.PropertyName) return new(EngineDecodeStatus.InvalidMessage);
+                var isVersion = reader.ValueTextEquals(nameof(EngineMessage.ProtocolVersion));
+                if (!reader.Read()) return new(EngineDecodeStatus.InvalidMessage);
+                if (isVersion)
+                    version = reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out var parsed) ? parsed : null;
+                reader.Skip();
+            }
+            if (reader.TokenType != JsonTokenType.EndObject || reader.Read() || !version.HasValue)
+                return new(EngineDecodeStatus.InvalidMessage);
+            if (version != EngineMessage.CurrentProtocolVersion) return new(EngineDecodeStatus.ProtocolMismatch);
             var message = JsonSerializer.Deserialize(frame.Slice(4, length), EngineJsonContext.Default.EngineMessage);
             if (message is null) return new(EngineDecodeStatus.InvalidMessage);
             var payloads = (message.Hello is null ? 0 : 1) + (message.Snapshot is null ? 0 : 1) +
@@ -78,29 +87,8 @@ public static class EngineMessageCodec
 
     public static async ValueTask<EngineDecodeResult> ReadAsync(Stream stream, CancellationToken cancellationToken = default)
     {
-        var prefix = new byte[4];
-        var read = await FillAsync(stream, prefix, cancellationToken);
-        if (read == 0) return new(EngineDecodeStatus.EndOfStream);
-        if (read != 4) return new(EngineDecodeStatus.NeedMoreData);
-        var length = BinaryPrimitives.ReadInt32LittleEndian(prefix);
-        if (length <= 0 || length > MaximumPayloadBytes) return new(EngineDecodeStatus.InvalidLength);
-        var frame = new byte[length + 4];
-        prefix.CopyTo(frame, 0);
-        if (await FillAsync(stream, frame.AsMemory(4), cancellationToken) != length)
-            return new(EngineDecodeStatus.NeedMoreData);
-        return Decode(frame, out _);
-    }
-
-    private static async ValueTask<int> FillAsync(Stream stream, Memory<byte> bytes, CancellationToken cancellationToken)
-    {
-        var total = 0;
-        while (total < bytes.Length)
-        {
-            var count = await stream.ReadAsync(bytes[total..], cancellationToken);
-            if (count == 0) break;
-            total += count;
-        }
-        return total;
+        using var buffer = new EngineFrameBuffer();
+        return await buffer.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
     }
 
     internal static LocalSettings CopySettings(LocalSettings settings) => JsonSerializer.Deserialize(

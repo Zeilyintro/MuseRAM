@@ -4,9 +4,11 @@ namespace MuseRAM.App;
 
 internal static class Program
 {
+    internal static long EnteredAt { get; private set; }
     [STAThread]
     public static int Main(string[] args)
     {
+        EnteredAt = System.Diagnostics.Stopwatch.GetTimestamp();
         return SelectRole(args) == ProcessRole.Engine ? EngineRoleHost.Run(args) : RunWpf();
     }
 

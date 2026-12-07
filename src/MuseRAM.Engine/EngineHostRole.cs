@@ -18,6 +18,9 @@ public sealed class EngineHostRole : IDisposable
     private Task? _close;
     public event Action? ExitRequested;
     public event Action? InterfaceReady;
+    public event Action<InterfaceOpenReport>? InterfaceOpened;
+    public event Action? InterfaceOpenRequested;
+    public event Action? FlyoutHidden;
     public event Action<EngineNotification>? NotificationRequested;
     public bool HasInterface => _server?.IsConnected == true;
     public void NotifyInterface(EngineEvent notification) => _server?.SendEvent(notification);
@@ -103,6 +106,9 @@ public sealed class EngineHostRole : IDisposable
         _server = new(Engine, Runtime, _channel);
         _server.ExitRequested += () => ExitRequested?.Invoke();
         _server.InterfaceReady += () => InterfaceReady?.Invoke();
+        _server.InterfaceOpened += report => InterfaceOpened?.Invoke(report);
+        _server.InterfaceOpenRequested += () => InterfaceOpenRequested?.Invoke();
+        _server.FlyoutHidden += () => FlyoutHidden?.Invoke();
         _server.NotificationRequested += notification => NotificationRequested?.Invoke(notification);
     }
 

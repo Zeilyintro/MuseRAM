@@ -23,6 +23,8 @@ public sealed class NamedPipeEngineTransport : IEngineTransport, IAsyncDisposabl
     private int _started;
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public Task Completion => _completion.Task;
+    internal EngineFrameBuffer ReadBuffer { get; } = new();
+    internal EngineFrameBuffer WriteBuffer { get; } = new();
     public bool IsClosed => Volatile.Read(ref _stopped) != 0;
     public event Action<EngineDecodeResult>? HostReceived;
     public event Action? HostClosed;
@@ -87,12 +89,13 @@ public sealed class NamedPipeEngineTransport : IEngineTransport, IAsyncDisposabl
         {
             while (!IsClosed)
             {
-                var decoded = await EngineMessageCodec.ReadAsync(_stream!, _stop.Token).ConfigureAwait(false);
+                var decoded = await ReadBuffer.ReadAsync(_stream!, _stop.Token).ConfigureAwait(false);
                 if (decoded.Status is not (EngineDecodeStatus.Success or EngineDecodeStatus.ProtocolMismatch))
                 {
                     if (decoded.Status != EngineDecodeStatus.EndOfStream) _log?.Invoke($"Engine pipe protocol error: {decoded.Status}.");
                     break;
                 }
+                ReadBuffer.ReleaseOversized();
                 var context = _host ? _hostContext : _clientContext;
                 context!.Post(_ =>
                 {
@@ -104,7 +107,7 @@ public sealed class NamedPipeEngineTransport : IEngineTransport, IAsyncDisposabl
         }
         catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException)
         { }
-        finally { Dispose(); }
+        finally { ReadBuffer.Dispose(); Dispose(); }
     }
 
     private async Task WriteAsync()
@@ -112,7 +115,12 @@ public sealed class NamedPipeEngineTransport : IEngineTransport, IAsyncDisposabl
         try
         {
             await foreach (var message in _writes.Reader.ReadAllAsync(_stop.Token).ConfigureAwait(false))
-                await EngineMessageCodec.WriteAsync(_stream!, message, _stop.Token).ConfigureAwait(false);
+            {
+                var frame = WriteBuffer.Encode(message);
+                await _stream!.WriteAsync(frame, _stop.Token).ConfigureAwait(false);
+                frame = default;
+                WriteBuffer.ReleaseOversized();
+            }
         }
         catch (Exception exception) when (exception is IOException or OperationCanceledException or ObjectDisposedException or ArgumentException or System.Text.Json.JsonException)
         {
@@ -120,6 +128,7 @@ public sealed class NamedPipeEngineTransport : IEngineTransport, IAsyncDisposabl
         }
         finally
         {
+            WriteBuffer.Dispose();
             Dispose();
             while (_writes.Reader.TryRead(out _)) { }
         }
@@ -135,6 +144,8 @@ public sealed class NamedPipeEngineTransport : IEngineTransport, IAsyncDisposabl
         else _clientContext?.Post(_ => _closed?.Invoke(), null);
         if (Volatile.Read(ref _started) == 0)
         {
+            ReadBuffer.Dispose();
+            WriteBuffer.Dispose();
             while (_writes.Reader.TryRead(out _)) { }
             _completion.TrySetResult();
         }
