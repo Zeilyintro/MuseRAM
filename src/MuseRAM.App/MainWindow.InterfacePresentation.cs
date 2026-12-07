@@ -10,11 +10,13 @@ public partial class MainWindow
 {
     private long _interfaceConnectedAt;
     private long _interfaceWindowCreatedAt;
+    private InterfaceStartupTiming? _interfaceStartupTiming;
+    private InterfaceConstructionTiming? _interfaceConstructionTiming;
     private bool _changingPresentation;
     private readonly List<Action> _cancelOpenTimings = new();
 
-    internal void SetInterfaceTiming(long connectedAt, long createdAt)
-    { _interfaceConnectedAt = connectedAt; _interfaceWindowCreatedAt = createdAt; }
+    internal void SetInterfaceTiming(long connectedAt, long createdAt, InterfaceStartupTiming? startup = null)
+    { _interfaceConnectedAt = connectedAt; _interfaceWindowCreatedAt = createdAt; _interfaceStartupTiming = startup; }
 
     internal void PresentInterface(InterfaceOpenRequest request, bool toggle = false)
     {
@@ -34,7 +36,12 @@ public partial class MainWindow
                 _trayFlyout.ShowPanel(request.Anchor);
             }, hideFlyout: () => _trayFlyout?.HidePanel(), cancel: () => CancelInterfaceOpen(request.Id));
         }
-        finally { _changingPresentation = false; }
+        finally
+        {
+            _changingPresentation = false;
+            RefreshInterfaceActivity();
+            ExitInterfaceIfHidden();
+        }
     }
 
     private void TimeInterfaceFrame(Window target, long id)
@@ -62,7 +69,8 @@ public partial class MainWindow
             {
                 if (target.IsVisible && !_exitRequested)
                     _ = _engineClient!.InterfaceOpenedAsync(new(id, _interfaceConnectedAt,
-                        _interfaceWindowCreatedAt, Stopwatch.GetTimestamp(), Program.EnteredAt));
+                        _interfaceWindowCreatedAt, Stopwatch.GetTimestamp(), Program.EnteredAt,
+                        _interfaceConstructionTiming, _interfaceStartupTiming));
             }, DispatcherPriority.Background);
         };
         _cancelOpenTimings.Add(cancel);
@@ -78,8 +86,38 @@ public partial class MainWindow
     private void ExitInterfaceIfHidden()
     {
         if (!IsInterfaceRole || _exitRequested) return;
-        if (InterfacePresentation.ShouldExit(IsVisible, _trayFlyout?.IsVisible == true, _changingPresentation))
+        if (InterfacePresentation.ShouldExit(IsVisible, _trayFlyout?.IsVisible == true, _changingPresentation,
+            _settings.KeepInterfaceProcessWhenClosed))
             CloseInterface();
+    }
+
+    private bool _interfaceTimersStarted;
+    private readonly InterfaceRetention _interfaceRetention = new();
+
+    private void RefreshInterfaceActivity()
+    {
+        if (!IsInterfaceRole || _exitRequested) return;
+        var visible = IsVisible || _trayFlyout?.IsVisible == true;
+        _interfaceRetention.Update(visible, _changingPresentation, _settings.KeepInterfaceProcessWhenClosed,
+            ScheduleSelfTrim, _selfTrimTimer.Stop);
+        if (visible)
+        {
+            if (!_interfaceTimersStarted) return;
+            _memoryTimer.Start();
+            _actionCountdownTimer.Start();
+            if (_settings.DiagnosticDataCollectionEnabled) StartResponsivenessMonitoring();
+        }
+        else
+        {
+            _memoryTimer.Stop();
+            _actionCountdownTimer.Stop();
+            StopResponsivenessMonitoring();
+            if (_healthBadgeStartupTimer?.IsEnabled == true)
+            {
+                _healthBadgeStartupTimer.Stop();
+                _hiddenStale |= HiddenStale.HealthBadge;
+            }
+        }
     }
 
     private void HideInterfaceMain()

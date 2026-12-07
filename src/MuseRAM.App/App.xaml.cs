@@ -15,6 +15,7 @@ public partial class App : System.Windows.Application
 
     protected override async void OnStartup(StartupEventArgs e)
     {
+        var appResourcesAt = Stopwatch.GetTimestamp();
         HoverTip.Install();
         SmoothScroll.Install();
         base.OnStartup(e);
@@ -54,7 +55,8 @@ public partial class App : System.Windows.Application
             var connection = await AppEngineConnection.ConnectInterfaceAsync(Dispatcher, pipeName);
             var connectedAt = Stopwatch.GetTimestamp();
             var mainWindow = new MainWindow(connection.Client, connection.Lifetime);
-            mainWindow.SetInterfaceTiming(connectedAt, Stopwatch.GetTimestamp());
+            mainWindow.SetInterfaceTiming(connectedAt, Stopwatch.GetTimestamp(), new(appResourcesAt,
+                AppEngineConnection.PipeConnectedAt, connection.Client.HandshakeAt, connection.Client.FirstSnapshotAt));
             MainWindow = mainWindow;
             mainWindow.PresentInterface(InterfacePresentation.Startup(e.Args));
             await mainWindow.InitializeAsync();

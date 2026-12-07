@@ -75,11 +75,13 @@ public partial class MainWindow
     private string? _healthTrendFocusName;
     private int _healthDetailFocus;
 
+    private DispatcherTimer? _healthBadgeStartupTimer;
+
     private void InitializeHealth()
     {
         _ = _engineClient!.SetHealthWindowVisibleAsync(IsVisible && WindowState != WindowState.Minimized);
         StateChanged += (_, _) => _ = _engineClient!.SetHealthWindowVisibleAsync(IsVisible && WindowState != WindowState.Minimized);
-        var timer = new DispatcherTimer { Interval = HealthBadgeStartupDelay };
+        var timer = _healthBadgeStartupTimer = new DispatcherTimer { Interval = HealthBadgeStartupDelay };
         timer.Tick += (_, _) =>
         {
             timer.Stop();

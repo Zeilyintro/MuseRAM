@@ -18,6 +18,7 @@ public partial class MainWindow
             UpdateProcessSubscription();
             _ = _engineClient?.SetWindowVisibleAsync(IsVisible || _trayFlyout.IsVisible);
             RefreshSpinnerActivity();
+            RefreshInterfaceActivity();
             if (!_trayFlyout.IsVisible)
             {
                 if (IsInterfaceRole && !_exitRequested) await _engineClient!.FlyoutHiddenAsync();

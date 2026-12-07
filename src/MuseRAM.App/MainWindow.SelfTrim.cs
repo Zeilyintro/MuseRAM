@@ -18,6 +18,8 @@ public partial class MainWindow
     private void InitializeSelfTrim()
     {
         _selfTrimTimer.Tick += (_, _) => RunSelfTrim();
+        // Interface role coordinates main + panel visibility, rather than main alone.
+        if (IsInterfaceRole) return;
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) _selfTrimTimer.Stop();
@@ -36,7 +38,7 @@ public partial class MainWindow
 
     private void RunSelfTrim()
     {
-        if (IsVisible || _exitRequested)
+        if (IsVisible || _exitRequested || (IsInterfaceRole && !_settings.KeepInterfaceProcessWhenClosed))
         {
             _selfTrimTimer.Stop();
             return;

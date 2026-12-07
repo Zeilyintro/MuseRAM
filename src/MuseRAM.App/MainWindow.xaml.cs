@@ -88,6 +88,7 @@ public partial class MainWindow : Window
     private int? _selectedReboundRunSequence;
     private bool _syncingReboundRunSelection;
     private UiLanguage _uiLanguage;
+    private readonly UiLanguageResources _languageResources = new();
     private OptimizationResultDisplay? _lastOptimizationResult => _engineClient?.LatestSnapshot?.LastResult is { } result ? new(result.WorkingSetReductionBytes, result.NetAvailableBytes) : null;
     private string _lastResultFallbackKey => _engineClient?.LatestSnapshot?.LastResultFallbackKey ?? "RuntimeNotRun";
     private ulong? _previousAvailablePhysicalBytes;
@@ -124,11 +125,16 @@ public partial class MainWindow : Window
 
     internal MainWindow(EngineClient client, IEngineLifetime lifetime)
     {
+        var constructStartedAt = Stopwatch.GetTimestamp();
         _engineLifetime = lifetime;
         _engineClient = client;
         var initial = client.LatestSnapshot ?? throw new InvalidOperationException("Engine handshake is incomplete.");
         ApplyInitialSettings();
+        _uiLanguage = UiLanguageCatalog.FromCode(_settings.LanguageCode);
+        _languageResources.Apply(SharedResources, _uiLanguage);
+        var segmentStartedAt = Stopwatch.GetTimestamp();
         InitializeComponent();
+        var xamlTicks = Stopwatch.GetTimestamp() - segmentStartedAt;
         InputModality.Attach(this);
         DataContext = _state;
         var settingsLoad = new LocalSettingsLoadResult(initial.Settings!, initial.SettingsMigrated, initial.SettingsLoadError);
@@ -144,15 +150,18 @@ public partial class MainWindow : Window
             ShowInTaskbar = false;
         }
         _uiLanguage = UiLanguageCatalog.FromCode(_settings.LanguageCode);
+        segmentStartedAt = Stopwatch.GetTimestamp();
         ApplyLanguage(_uiLanguage);
+        var languageTicks = Stopwatch.GetTimestamp() - segmentStartedAt;
         _startupDataWarning = settingsLoad.ErrorMessage is not null
             ? TF("SettingsLoadFailureFormat", settingsLoad.ErrorMessage)
             : initial.BenefitLearningLoadError is not null
                 ? TF("BenefitLearningLoadFailureFormat", initial.BenefitLearningLoadError)
                 : null;
         _engineLifetime.Prepare(EngineStartupStage.History);
-        RefreshActivityHistory();
+        segmentStartedAt = Stopwatch.GetTimestamp();
         ApplyTheme(IsLightThemeActive());
+        var themeTicks = Stopwatch.GetTimestamp() - segmentStartedAt;
         _applicationIcon = LoadApplicationIcon();
         if (!IsInterfaceRole) _trayIcon = CreateTrayIcon();
         UpdateTrayMemoryIcon();
@@ -164,8 +173,9 @@ public partial class MainWindow : Window
         _ = _engineClient.SetWindowVisibleAsync(IsVisible);
         IsVisibleChanged += (_, _) =>
         {
-            _ = _engineClient.SetWindowVisibleAsync(IsVisible);
+            _ = _engineClient.SetWindowVisibleAsync(IsVisible || _trayFlyout?.IsVisible == true);
             UpdateProcessSubscription();
+            RefreshInterfaceActivity();
             if (IsVisible) RefreshStateHiddenWhileAway();
             RefreshSpinnerActivity();
             SyncProtectionSuggestionShimmerWithVisibility();
@@ -174,7 +184,7 @@ public partial class MainWindow : Window
         InitializeNavigationChrome();
         InitializeTrayFlyout();
         InitializeCustomTitleBar();
-        if (!IsInterfaceRole) InitializeSelfTrim();
+        InitializeSelfTrim();
         _engineLifetime.Prepare(EngineStartupStage.Subsystems);
         InitializeHealth();
         InitializePageTiming();
@@ -189,6 +199,8 @@ public partial class MainWindow : Window
         ApplyCoreSnapshot(initial);
         RefreshSpinnerActivity();
         UpdateProcessSubscription();
+        _interfaceConstructionTiming = new(xamlTicks, languageTicks, themeTicks,
+            Stopwatch.GetTimestamp() - constructStartedAt - xamlTicks - languageTicks - themeTicks);
     }
 
     internal bool StartsHidden => _startHidden;
@@ -237,6 +249,8 @@ public partial class MainWindow : Window
         _actionCountdownTimer.Start();
         UpdateActionCountdowns();
         if (_settings.DiagnosticDataCollectionEnabled) StartResponsivenessMonitoring();
+        _interfaceTimersStarted = true;
+        RefreshInterfaceActivity();
         _ = RunStartupUpdateMaintenanceAsync();
     }
 
@@ -275,6 +289,7 @@ public partial class MainWindow : Window
                 _settings.CustomStableStateSuppressionProfiles.Count > 0;
             FollowSystemThemeCheckBox.IsChecked = _settings.FollowSystemTheme;
             TrayClickOpensMainWindowCheckBox.IsChecked = _settings.TrayClickOpensMainWindow;
+            KeepInterfaceProcessWhenClosedCheckBox.IsChecked = _settings.KeepInterfaceProcessWhenClosed;
             ReleaseInterfaceWhenHiddenCheckBox.IsChecked = _settings.ReleaseInterfaceWhenHidden;
             SynchronizeColorThemeControls();
             TrayMemoryUsageIconCheckBox.IsChecked = _settings.ShowMemoryUsageInTrayIcon;
@@ -5931,7 +5946,7 @@ public partial class MainWindow : Window
 
     private void ApplyLanguage(UiLanguage language)
     {
-        foreach (var pair in UiTextCatalog.For(language)) SharedResources[pair.Key] = pair.Value;
+        _languageResources.Apply(SharedResources, language);
         RefreshActivityHistory();
         SynchronizeStableStateSuppressionControls();
         _state.Status = _currentMemory.TotalPhysicalBytes == 0 ? T("RuntimeSampling") : _state.Status;
@@ -8476,6 +8491,19 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void KeepInterfaceProcessWhenClosedCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    {
+        if (_syncingControls) return;
+        var requested = KeepInterfaceProcessWhenClosedCheckBox.IsChecked == true;
+        if (requested == _settings.KeepInterfaceProcessWhenClosed && _engineClient?.HasPendingSettingsCommands != true) return;
+        if (!await TryUpdateSettingsAsync(settings => settings.KeepInterfaceProcessWhenClosed = requested))
+        {
+            _syncingControls = true;
+            KeepInterfaceProcessWhenClosedCheckBox.IsChecked = _settings.KeepInterfaceProcessWhenClosed;
+            _syncingControls = false;
+        }
+    }
+
     private async void ReleaseInterfaceWhenHiddenCheckBox_OnChanged(object sender, RoutedEventArgs e)
     {
         if (_syncingControls) return;
@@ -9180,6 +9208,7 @@ public partial class MainWindow : Window
 
     private void StartResponsivenessMonitoring()
     {
+        if (IsInterfaceRole && !IsVisible && _trayFlyout?.IsVisible != true) return;
         if (_backgroundResponsivenessTask is { IsCompleted: false }) return;
         _responsivenessCancellation?.Dispose();
         _responsivenessCancellation = new CancellationTokenSource();
@@ -9819,6 +9848,7 @@ public partial class MainWindow : Window
         _exitRequested = true;
         PrepareForExit();
         _healthSelfTimer?.Stop();
+        _selfTrimTimer.Stop();
         _windowSizeSaveTimer?.Stop();
         Close();
     }

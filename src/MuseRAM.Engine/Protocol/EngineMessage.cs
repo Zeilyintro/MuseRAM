@@ -90,4 +90,7 @@ public sealed class EngineCoreSnapshot
 // Stopwatch timestamps are Windows QPC values: a common monotonic clock across both processes.
 public sealed record TrayAnchor(int X, int Y);
 public sealed record InterfaceOpenRequest(long Id, string Trigger, bool Flyout, long TriggeredAt, TrayAnchor? Anchor = null);
-public sealed record InterfaceOpenReport(long Id, long ConnectedAt, long WindowCreatedAt, long FirstFrameAt, long ProcessStartedAt = 0);
+public sealed record InterfaceOpenReport(long Id, long ConnectedAt, long WindowCreatedAt, long FirstFrameAt, long ProcessStartedAt = 0,
+    InterfaceConstructionTiming? Construction = null, InterfaceStartupTiming? Startup = null);
+public sealed record InterfaceConstructionTiming(long XamlTicks, long LanguageTicks, long ThemeTicks, long RestTicks);
+public sealed record InterfaceStartupTiming(long AppResourcesAt, long PipeConnectedAt, long HandshakeAt, long FirstSnapshotAt);

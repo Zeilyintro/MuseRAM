@@ -104,6 +104,7 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
         };
         _role.InterfaceOpenRequested += () => OpenInterface("Activation");
         _role.FlyoutHidden += () => _flyoutHiddenAt = Stopwatch.GetTimestamp();
+        _role.WindowVisibilityChanged += OnInterfaceVisibilityChanged;
         _role.InterfaceOpened += report =>
         {
             if (!_openTimings.Remove(report.Id, out var timing)) return;
@@ -120,14 +121,7 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
             Engine.ObserveLongIdlePresence();
         };
         _memoryTimer.Tick += (_, _) => { Runtime.SampleMemory(); UpdateTray(); };
-        _trimTimer.Tick += (_, _) =>
-        {
-            // A connected window will trigger another trim when it goes away.
-            if (_shutdown is not null || _role.HasInterface) { _trimTimer.Stop(); return; }
-            if (Runtime.IsBusy) return;
-            _trimTimer.Stop();
-            SelfMemoryTrim.Run(Engine.DiagnosticLog);
-        };
+        _trimTimer.Tick += (_, _) => TrimIfIdle(() => SelfMemoryTrim.Run(Engine.DiagnosticLog));
         if (registerActivation)
             _activation = new(ProcessInstanceNames.ActivationName, () => context.Post(_ => OpenInterface("Relaunch"), null));
     }
@@ -266,6 +260,27 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
         }
     }
 
+    // The timer and tests share the same busy/visibility guard; tests inject only the trim action.
+    internal void TrimIfIdle(Action trim)
+    {
+        if (_shutdown is not null || (_role.HasInterface && Runtime.IsVisible)) { _trimTimer.Stop(); return; }
+        if (Runtime.IsBusy) return;
+        _trimTimer.Stop();
+        trim();
+    }
+
+    private bool? _lastInterfaceVisible;
+
+    private void OnInterfaceVisibilityChanged(bool visible)
+    {
+        if (_lastInterfaceVisible == visible) return;
+        _lastInterfaceVisible = visible;
+        _trimTimer.Stop();
+        if (visible || _shutdown is not null) return;
+        _trimTimer.Interval = InterfaceExitTrimDelayMilliseconds;
+        _trimTimer.Start();
+    }
+
     private void OnInterfaceExited(int generation)
     {
         if (generation != _interfaceGeneration) return;
@@ -273,6 +288,7 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
         // deep-release tail, but it must not later dispose a replacement connection.
         _ = _role.DisconnectInterfaceAsync();
         _interfaceReady = false;
+        _lastInterfaceVisible = null;
         _openTimings.Clear();
         Engine.InterfaceProcessId = null;
         _interface.ProcessExited();

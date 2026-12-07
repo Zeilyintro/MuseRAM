@@ -2194,6 +2194,19 @@
                         <Border Style="{StaticResource SettingRowStyle}">
                           <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
+                              <TextBlock Text="{DynamicResource KeepInterfaceProcessWhenClosed}" Style="{StaticResource SettingTitleStyle}" />
+                              <TextBlock Text="{DynamicResource KeepInterfaceProcessWhenClosedHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                            </StackPanel>
+                            <CheckBox x:Name="KeepInterfaceProcessWhenClosedCheckBox" Grid.Column="1" Style="{StaticResource SafetyToggleStyle}" VerticalAlignment="Center"
+                                      local:ToggleLabels.Off="{DynamicResource KeepInterfaceRelease}" local:ToggleLabels.On="{DynamicResource KeepInterfaceKeep}"
+                                      AutomationProperties.Name="{DynamicResource KeepInterfaceProcessWhenClosed}"
+                                      Checked="KeepInterfaceProcessWhenClosedCheckBox_OnChanged" Unchecked="KeepInterfaceProcessWhenClosedCheckBox_OnChanged" />
+                          </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingRowStyle}">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                               <TextBlock Text="{DynamicResource ReleaseInterfaceWhenHidden}" Style="{StaticResource SettingTitleStyle}" />
                               <TextBlock Text="{DynamicResource ReleaseInterfaceWhenHiddenHint}" Style="{StaticResource SettingDescriptionStyle}" TextWrapping="Wrap" />

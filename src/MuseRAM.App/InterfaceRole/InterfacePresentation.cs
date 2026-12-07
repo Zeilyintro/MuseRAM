@@ -45,6 +45,6 @@ internal static class InterfacePresentation
         return new(id, "Activation", args.Contains("--flyout", StringComparer.Ordinal), 0, ParseAnchor(Argument(args, "--anchor")));
     }
 
-    internal static bool ShouldExit(bool mainVisible, bool flyoutVisible, bool changingPresentation) =>
-        !mainVisible && !flyoutVisible && !changingPresentation;
+    internal static bool ShouldExit(bool mainVisible, bool flyoutVisible, bool changingPresentation,
+        bool keepInterface = false) => !mainVisible && !flyoutVisible && !changingPresentation && !keepInterface;
 }

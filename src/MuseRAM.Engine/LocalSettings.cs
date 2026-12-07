@@ -66,6 +66,7 @@ public sealed class LocalSettings
     public double? WindowHeight { get; set; }
     /// <summary>Left-clicking the tray icon opens the main window instead of the quick panel.</summary>
     public bool TrayClickOpensMainWindow { get; set; }
+    public bool KeepInterfaceProcessWhenClosed { get; set; }
     /// <summary>
     /// When the main window goes to the tray, take its interface off the window and release its
     /// render resources (see MainWindow.HiddenRelease.cs). Reopening is slightly slower.
@@ -192,6 +193,7 @@ public sealed class LocalSettings
         WindowWidth = WindowWidth,
         WindowHeight = WindowHeight,
         TrayClickOpensMainWindow = TrayClickOpensMainWindow,
+        KeepInterfaceProcessWhenClosed = KeepInterfaceProcessWhenClosed,
         ReleaseInterfaceWhenHidden = ReleaseInterfaceWhenHidden,
         ColorTheme = ColorTheme,
         FollowSystemTheme = FollowSystemTheme,

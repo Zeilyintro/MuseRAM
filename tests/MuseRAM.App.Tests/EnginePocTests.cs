@@ -92,7 +92,8 @@ public sealed class EnginePocTests
         Assert.Null(RunHistoryText.SummarizeSkipReasons(Array.Empty<string>(), language));
 
         var window = File.ReadAllText(Path.Combine(Fixtures, "MainWindow.xaml.cs"));
-        Assert.Contains("foreach (var pair in UiTextCatalog.For(language)) SharedResources[pair.Key] = pair.Value;", window);
+        // C2c: the catalog is published as one merged dictionary instead of key by key.
+        Assert.Contains("_languageResources.Apply(SharedResources, language);", window);
         Assert.Contains("private string TF(string key, params object?[] values) => string.Format(T(key), values);", window);
     }
 

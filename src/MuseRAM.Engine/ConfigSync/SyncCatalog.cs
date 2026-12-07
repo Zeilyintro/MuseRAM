@@ -15,6 +15,7 @@ public static class SyncCatalog
         new(nameof(LocalSettings.LanguageCode), SyncCategory.General),
         new(nameof(LocalSettings.CloseButtonBehavior), SyncCategory.General),
         new(nameof(LocalSettings.TrayClickOpensMainWindow), SyncCategory.General),
+        new(nameof(LocalSettings.KeepInterfaceProcessWhenClosed), SyncCategory.General),
         new(nameof(LocalSettings.ReleaseInterfaceWhenHidden), SyncCategory.General),
         new(nameof(LocalSettings.ShowMemoryUsageInTrayIcon), SyncCategory.General),
         new(nameof(LocalSettings.ColorTheme), SyncCategory.Appearance),

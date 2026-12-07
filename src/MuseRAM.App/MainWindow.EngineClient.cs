@@ -57,7 +57,7 @@ public partial class MainWindow
             LoadSettingsIntoControls();
             _processSnapshot = new();
             UpdateProcessSubscription();
-            _ = _engineClient.SetWindowVisibleAsync(IsVisible);
+            _ = _engineClient.SetWindowVisibleAsync(IsVisible || _trayFlyout?.IsVisible == true);
             _ = _engineClient.SetHealthWindowVisibleAsync(IsVisible && WindowState != System.Windows.WindowState.Minimized);
             RefreshLearningData();
             RefreshHistoryData();
@@ -127,7 +127,17 @@ public partial class MainWindow
 
     private void ApplyInitialSettings() => AcceptSettings(_engineClient!.SettingsRevision, _engineClient.CurrentSettings);
 
-    private void AcceptSettings(long revision, LocalSettings settings) => _settingsView.Accept(revision, settings);
+    private void AcceptSettings(long revision, LocalSettings settings)
+    {
+        var kept = _settings.KeepInterfaceProcessWhenClosed;
+        _settingsView.Accept(revision, settings);
+        if (kept && !_settings.KeepInterfaceProcessWhenClosed)
+        {
+            // Settings responses/core snapshots can arrive while both windows are hidden.
+            // Finish projecting that response, then use the same visibility guard as closing.
+            _ = Dispatcher.BeginInvoke(ExitInterfaceIfHidden);
+        }
+    }
 
     private static MemorySnapshot SnapshotMemory(EngineCoreSnapshot snapshot) =>
         new(snapshot.TotalPhysicalBytes, snapshot.AvailablePhysicalBytes, snapshot.LoadPercent)

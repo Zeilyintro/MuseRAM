@@ -14,10 +14,12 @@ internal interface IEngineLifetime
 // Only this composition root knows both the hosted role and its UI client.
 internal sealed class AppEngineConnection(EngineHostRole role) : IEngineLifetime
 {
+    internal static long PipeConnectedAt { get; private set; }
     internal static async Task<(EngineClient Client, IEngineLifetime Lifetime)> ConnectInterfaceAsync(Dispatcher dispatcher, string pipeName)
     {
         var context = new DispatcherSynchronizationContext(dispatcher);
         var transport = await NamedPipeEngineTransport.ConnectAsync(pipeName, TimeSpan.FromSeconds(5));
+        PipeConnectedAt = System.Diagnostics.Stopwatch.GetTimestamp();
         var client = new EngineClient(transport, context);
         try
         {

@@ -16,6 +16,7 @@ public sealed class EngineProtocolServer : IDisposable
     public event Action<InterfaceOpenReport>? InterfaceOpened;
     public event Action? InterfaceOpenRequested;
     public event Action? FlyoutHidden;
+    public event Action<bool>? WindowVisibilityChanged;
     public event Action<EngineNotification>? NotificationRequested;
     public void SendEvent(EngineEvent notification) => PublishEvent(() => notification);
     private long _sentSettingsRevision = -1;
@@ -117,7 +118,10 @@ public sealed class EngineProtocolServer : IDisposable
                     case EngineRequestKind.SampleMemory: _runtime.SampleMemory(); break;
                     case EngineRequestKind.ForegroundProcessChanged when runtimeRequest.ProcessId is > 0:
                         _runtime.OnForegroundProcess(runtimeRequest.ProcessId.Value); break;
-                    case EngineRequestKind.SetWindowVisible: _runtime.IsVisible = runtimeRequest.WindowVisible == true; break;
+                    case EngineRequestKind.SetWindowVisible:
+                        _runtime.IsVisible = runtimeRequest.WindowVisible == true;
+                        WindowVisibilityChanged?.Invoke(_runtime.IsVisible);
+                        break;
                     case EngineRequestKind.SessionEnding: _runtime.OnSessionEnding(); break;
                     default: code = StateResultCode.InvalidRequest; break;
                 }

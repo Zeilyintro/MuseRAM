@@ -18,6 +18,8 @@ public sealed partial class EngineClient : IDisposable
     private int _generation;
     private TaskCompletionSource<EngineResponseStatus> _handshake = NewHandshake();
     private static TaskCompletionSource<EngineResponseStatus> NewHandshake() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal long HandshakeAt { get; private set; }
+    internal long FirstSnapshotAt { get; private set; }
     public EngineConnectionState State { get; private set; }
     public event Action<EngineResponseStatus>? ConnectionChanged;
     public LocalSettings CurrentSettings => _settingsView.Settings;
@@ -104,6 +106,7 @@ public sealed partial class EngineClient : IDisposable
                 FailPending(EngineResponseStatus.ProtocolMismatch);
                 return;
             }
+            HandshakeAt = System.Diagnostics.Stopwatch.GetTimestamp();
             ConnectionStatus = hello.Status;
             if (hello.Status != EngineResponseStatus.Success) FailPending(hello.Status);
         }
@@ -146,6 +149,7 @@ public sealed partial class EngineClient : IDisposable
         SnapshotReceived?.Invoke(snapshot);
         if (snapshot.Reason == EngineSnapshotReason.Connected && snapshot.Settings is not null)
         {
+            FirstSnapshotAt = System.Diagnostics.Stopwatch.GetTimestamp();
             State = EngineConnectionState.Connected;
             _handshake.TrySetResult(EngineResponseStatus.Success);
             ConnectionChanged?.Invoke(ConnectionStatus);

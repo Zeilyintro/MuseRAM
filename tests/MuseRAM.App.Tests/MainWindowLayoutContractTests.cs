@@ -918,8 +918,9 @@ public sealed class MainWindowLayoutContractTests
         var exited = MethodBody(role, "private void OnInterfaceExited(int generation)", "private void OnEngineEvent(");
         Assert.Contains("_trimTimer.Interval = InterfaceExitTrimDelayMilliseconds;", exited);
         Assert.Contains("_trimTimer.Start();", exited);
-        Assert.Contains("if (_shutdown is not null || _role.HasInterface) { _trimTimer.Stop(); return; }", role);
-        Assert.Contains("SelfMemoryTrim.Run(Engine.DiagnosticLog);", role);
+        // C2c: a connected interface whose windows are all hidden no longer blocks the trim.
+        Assert.Contains("if (_shutdown is not null || (_role.HasInterface && Runtime.IsVisible)) { _trimTimer.Stop(); return; }", role);
+        Assert.Contains("SelfMemoryTrim.Run(Engine.DiagnosticLog)", role);
     }
 
     [Fact]
