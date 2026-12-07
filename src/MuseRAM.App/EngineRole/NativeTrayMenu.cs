@@ -1,15 +1,17 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using Forms = System.Windows.Forms;
 
 namespace MuseRAM.App;
 
 internal sealed record NativeTrayMenuItem(uint Id, string Text, bool Enabled);
 
-internal sealed class NativeTrayMenu : Forms.NativeWindow, IDisposable
+internal sealed class NativeTrayMenu : IDisposable
 {
     internal const uint Open = 1, Optimize = 2, Thaw = 3, Exit = 4;
-    internal NativeTrayMenu() => CreateHandle(new Forms.CreateParams { Caption = "MuseRAM engine messages" });
+    private readonly nint Handle;
+    private readonly INativeTrayMenuApi _api;
+    internal NativeTrayMenu(nint handle, INativeTrayMenuApi? api = null)
+    { Handle = handle; _api = api ?? new NativeTrayMenuApi(); }
 
     internal static NativeTrayMenuItem[] Build(string language, int frozenCount, bool ready, bool busy, bool closing)
     {
@@ -23,27 +25,47 @@ internal sealed class NativeTrayMenu : Forms.NativeWindow, IDisposable
         return items.ToArray();
     }
 
-    internal uint Show(NativeTrayMenuItem[] items, System.Drawing.Point cursor)
+    internal uint Show(NativeTrayMenuItem[] items, NativeMethods.Point cursor)
     {
-        var menu = CreatePopupMenu();
+        var menu = _api.Create();
         if (menu == IntPtr.Zero) throw new Win32Exception();
         try
         {
             foreach (var item in items)
-                if (!AppendMenu(menu, item.Enabled ? 0u : 3u, item.Id, item.Text)) throw new Win32Exception();
-            SetForegroundWindow(Handle);
+                if (!_api.Append(menu, item.Enabled ? 0u : 3u, item.Id, item.Text)) throw new Win32Exception();
+            _api.Foreground(Handle);
             // TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY. Windows chooses final placement
             // against the work area before painting; no managed popup/reposition pass exists.
-            return TrackPopupMenuEx(menu, 0x0002 | 0x0100 | 0x0080, cursor.X, cursor.Y, Handle, IntPtr.Zero);
+            return _api.Track(menu, 0x0002 | 0x0100 | 0x0080, cursor.X, cursor.Y, Handle);
         }
         finally
         {
-            PostMessage(Handle, 0, IntPtr.Zero, IntPtr.Zero);
-            DestroyMenu(menu);
+            _api.PostNull(Handle);
+            _api.Destroy(menu);
         }
     }
 
-    public void Dispose() => DestroyHandle();
+    public void Dispose() { }
+}
+
+internal interface INativeTrayMenuApi
+{
+    nint Create();
+    bool Append(nint menu, uint flags, nuint id, string text);
+    bool Foreground(nint window);
+    uint Track(nint menu, uint flags, int x, int y, nint owner);
+    bool PostNull(nint window);
+    bool Destroy(nint menu);
+}
+
+internal sealed class NativeTrayMenuApi : INativeTrayMenuApi
+{
+    public nint Create() => CreatePopupMenu();
+    public bool Append(nint menu, uint flags, nuint id, string text) => AppendMenu(menu, flags, id, text);
+    public bool Foreground(nint window) => SetForegroundWindow(window);
+    public uint Track(nint menu, uint flags, int x, int y, nint owner) => TrackPopupMenuEx(menu, flags, x, y, owner, 0);
+    public bool PostNull(nint window) => PostMessage(window, 0, 0, 0);
+    public bool Destroy(nint menu) => DestroyMenu(menu);
     [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr CreatePopupMenu();
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool AppendMenu(IntPtr menu, uint flags, nuint id, string text);

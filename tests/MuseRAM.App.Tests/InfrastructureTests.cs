@@ -963,7 +963,9 @@ public sealed class InfrastructureTests
         Assert.Contains("new RectangleF(2, 2, 27, 27)", source);
         Assert.Contains("TrayMemoryIconPolicy.TrackColor, 2.5f", source);
         Assert.Contains("TrayMemoryIconPolicy.ProgressColor, 2.5f", source);
-        Assert.Contains("percent == 100 ? 11f : 17f", source);
+        Assert.Contains("TrayMemoryIconPolicy.NumberFontPixels(percent)", source);
+        Assert.Equal(15f, TrayMemoryIconPolicy.NumberFontPixels(83));
+        Assert.Equal(10.5f, TrayMemoryIconPolicy.NumberFontPixels(100));
     }
 
     [Fact]

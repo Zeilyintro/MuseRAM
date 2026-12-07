@@ -1,26 +1,28 @@
-using System.Drawing;
 using System.Diagnostics;
 using MuseRAM.Core;
 using MuseRAM.Engine.Protocol;
-using Forms = System.Windows.Forms;
 
 namespace MuseRAM.App;
 
-internal sealed class EngineRoleHost : Forms.ApplicationContext
+internal sealed class EngineRoleHost : IDisposable
 {
     private readonly EngineHostRole _role;
     private EngineHost Engine => _role.Engine;
     private EngineRuntime Runtime => _role.Runtime;
     private readonly SynchronizationContext _context;
     private readonly InterfaceProcessController _interface;
-    private readonly Forms.Timer _memoryTimer = new() { Interval = 3000 };
-    private readonly Forms.Timer _trimTimer = new() { Interval = 20_000 };
+    private readonly NativeMessageLoop _loop;
+    private readonly bool _ownsLoop;
+    private readonly NativeMessageTimer _memoryTimer;
+    private readonly NativeMessageTimer _trimTimer;
     internal const int InterfaceExitTrimDelayMilliseconds = 5_000;
+    private readonly INativeTrayShell? _trayShell;
+    private readonly INativeTrayMenuApi? _menuApi;
     private NativeTrayMenu? _menu;
     private NamedPipeEngineListener? _listener;
     private SingleInstanceActivation? _activation;
-    private TrayIconHost? _tray;
-    private Icon? _icon;
+    private NativeTrayIconHost? _tray;
+    private bool _disposed;
     private bool _ready;
     private bool _interfaceReady;
     private bool _openWhenReady;
@@ -41,10 +43,9 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
                 SingleInstanceActivation.TrySignal(ProcessInstanceNames.ActivationName);
             return 0;
         }
-        Forms.Application.SetHighDpiMode(Forms.HighDpiMode.PerMonitorV2);
-        Forms.Application.EnableVisualStyles();
-        Forms.Application.SetCompatibleTextRenderingDefault(false);
-        using var context = new Forms.WindowsFormsSynchronizationContext();
+        NativeEngineEnvironment.SetDpiAwareness();
+        using var styles = new NativeVisualStyles();
+        using var context = new NativeMessageLoop();
         SynchronizationContext.SetSynchronizationContext(context);
         using var host = new EngineRoleHost(context);
         context.Post(async _ =>
@@ -57,7 +58,7 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
                 await host.RequestExitAsync();
             }
         }, null);
-        Forms.Application.Run(host);
+        context.Run();
         return Environment.ExitCode;
     }
 
@@ -75,9 +76,16 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
         : this(context, role, registerActivation, null) { }
 
     internal EngineRoleHost(SynchronizationContext context, EngineHostRole role, bool registerActivation,
-        Func<InterfaceOpenRequest?, Action, IInterfaceProcess>? startInterface)
+        Func<InterfaceOpenRequest?, Action, IInterfaceProcess>? startInterface,
+        INativeTrayShell? trayShell = null, INativeTrayMenuApi? menuApi = null)
     {
+        _trayShell = trayShell;
+        _menuApi = menuApi;
         _context = context;
+        _ownsLoop = context is not NativeMessageLoop;
+        _loop = context as NativeMessageLoop ?? new NativeMessageLoop();
+        _memoryTimer = new(_loop, 3000);
+        _trimTimer = new(_loop, 20_000);
         _role = role;
         _interface = new(request =>
         {
@@ -166,24 +174,21 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
         Engine.InitializeGlobalReclaimStartupDelayEligibility(Runtime.MuseRamStartedAt);
     }
 
-    private void CreateTray()
+    internal void CreateTray()
     {
-        _icon = !string.IsNullOrWhiteSpace(Environment.ProcessPath) &&
-            Icon.ExtractAssociatedIcon(Environment.ProcessPath) is { } icon
-                ? icon : (Icon)SystemIcons.Application.Clone();
-        _tray = new(_icon, Engine.DiagnosticLog);
-        _menu = new();
-        _tray.Clicked += (_, e) =>
+        _tray = new(_loop, Engine.DiagnosticLog, _trayShell);
+        _menu = new(_loop.Handle, _menuApi);
+        _tray.Clicked += button =>
         {
-            if (e.Button == Forms.MouseButtons.Left)
+            if (button == NativeTrayButton.Left)
             {
-                var point = Forms.Cursor.Position;
+                NativeMethods.GetCursorPos(out var point);
                 OpenInterface("TrayLeft", !Engine.Settings.TrayClickOpensMainWindow, new(point.X, point.Y));
             }
-            else if (e.Button == Forms.MouseButtons.Right)
+            else if (button == NativeTrayButton.Right)
             {
                 var command = _menu.Show(NativeTrayMenu.Build(Engine.Settings.LanguageCode,
-                    Engine.Freezes.FrozenApplications.Count, _ready, Runtime.IsBusy, _shutdown is not null), Forms.Cursor.Position);
+                    Engine.Freezes.FrozenApplications.Count, _ready, Runtime.IsBusy, _shutdown is not null), GetCursorPosition());
                 switch (command)
                 {
                     case NativeTrayMenu.Open: OpenInterface("Menu"); break;
@@ -321,7 +326,7 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
 
     private void ShowNotification(EngineNotification notification) => _tray?.ShowBalloonTip(5000,
         notification.Title, string.IsNullOrWhiteSpace(notification.Message) ? notification.Title : notification.Message,
-        notification.Error ? Forms.ToolTipIcon.Error : notification.Warning ? Forms.ToolTipIcon.Warning : Forms.ToolTipIcon.Info);
+        notification.Error ? NativeBalloonIcon.Error : notification.Warning ? NativeBalloonIcon.Warning : NativeBalloonIcon.Info);
 
     internal Task RequestExitAsync() => _shutdown ??= ShutdownAsync();
 
@@ -340,25 +345,27 @@ internal sealed class EngineRoleHost : Forms.ApplicationContext
         if (_listener is not null) await _listener.DisposeAsync();
         _tray?.Dispose();
         _tray = null;
-        ExitThread();
+        _loop.ExitThread();
     }
 
-    protected override void Dispose(bool disposing)
+    private static NativeMethods.Point GetCursorPosition()
     {
-        if (disposing)
-        {
-            // Covers startup exceptions and an externally ended message loop too.
-            var close = RequestExitAsync();
-            while (!close.IsCompleted) Forms.Application.DoEvents();
-            close.GetAwaiter().GetResult();
-            _activation?.Dispose();
-            _interface.Dispose();
-            _role.Dispose();
-            _icon?.Dispose();
-            _menu?.Dispose();
-            _memoryTimer.Dispose();
-            _trimTimer.Dispose();
-        }
-        base.Dispose(disposing);
+        NativeMethods.GetCursorPos(out var point);
+        return point;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        // Covers startup exceptions and an externally ended message loop too.
+        _loop.PumpUntil(RequestExitAsync());
+        _disposed = true;
+        _activation?.Dispose();
+        _interface.Dispose();
+        _role.Dispose();
+        _menu?.Dispose();
+        _memoryTimer.Dispose();
+        _trimTimer.Dispose();
+        if (_ownsLoop) _loop.Dispose();
     }
 }

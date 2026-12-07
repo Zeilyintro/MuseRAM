@@ -16,6 +16,8 @@ internal static class EngineMemoryProbe
         AppContext.SetSwitch("System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault", args[0] == "--baseline");
         try
         {
+            if (args[0] == "--pixel-parity") return NativeTrayProbe.PixelParity();
+            if (args[0] is "--native-tray" or "--old-tray") return NativeTrayProbe.Run(args[1], args[0] == "--old-tray");
             if (args[0] is "--baseline" or "--retention") return Retention(args[1], args[0] == "--baseline");
             if (args[0] != "--memory-probe") return 2;
             await Run(args[1]);

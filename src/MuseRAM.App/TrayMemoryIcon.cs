@@ -18,6 +18,9 @@ public static class TrayMemoryIconPolicy
         displayedPercent != Normalize(nextPercent);
 
     public static float ProgressSweepAngle(int percent) => Normalize(percent) * 3.6f;
+
+    // User-chosen 2026-12-07: smaller digits leave a gap inside the ring at tray size.
+    public static float NumberFontPixels(int percent) => Normalize(percent) == 100 ? 10.5f : 15f;
 }
 
 public sealed class TrayMemoryIconController : IDisposable
@@ -104,7 +107,7 @@ public sealed class TrayMemoryIconController : IDisposable
                 else graphics.DrawArc(progress, ringBounds, -90, TrayMemoryIconPolicy.ProgressSweepAngle(percent));
             }
 
-            using var font = new Font("Segoe UI", percent == 100 ? 11f : 17f, FontStyle.Bold, GraphicsUnit.Pixel);
+            using var font = new Font("Segoe UI", TrayMemoryIconPolicy.NumberFontPixels(percent), FontStyle.Bold, GraphicsUnit.Pixel);
             Forms.TextRenderer.DrawText(
                 graphics,
                 percent.ToString(),
