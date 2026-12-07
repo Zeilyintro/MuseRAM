@@ -8,7 +8,7 @@ using Forms = System.Windows.Forms;
 namespace MuseRAM.App;
 
 internal sealed partial class EnginePocHost : Forms.ApplicationContext,
-    IEngineObservationHooks, IEngineSubsystemHooks
+    IEngineObservationHooks
 {
     private static readonly string CurrentAppVersion = typeof(EnginePocHost).Assembly.GetName().Version?.ToString() ?? "unknown";
     private readonly EngineHost _engine;
@@ -111,7 +111,6 @@ internal sealed partial class EnginePocHost : Forms.ApplicationContext,
         _selfTrimTimer.Start();
         _recordTimer.Start();
         _assembliesTimer.Start();
-        _engine.AttachSubsystemHooks(this);
         _runtime.LiftCapsLeftByPreviousRun();
         _foregroundHookProc = OnForegroundChanged;
         _foregroundHook = SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, _foregroundHookProc, 0, 0, 0);

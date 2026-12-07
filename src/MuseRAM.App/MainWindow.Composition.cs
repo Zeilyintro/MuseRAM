@@ -15,7 +15,6 @@ public sealed record HealthTag(string Text, string Kind, string Help);
 // selected range from the hourly records. Also the characteristic tags under the headline.
 public partial class MainWindow
 {
-    private readonly MemoryCompositionReader _compositionReader = new();
     // Product names read from the executables, by family key (null when there is none).
     private readonly Dictionary<string, string?> _productNames = new(StringComparer.OrdinalIgnoreCase);
 
@@ -62,22 +61,6 @@ public partial class MainWindow
     }
     private MemoryComposition? _currentComposition;
     private bool _compositionAverage;
-
-    /// <summary>Reads the composition for this capture; it is also folded into the hourly record.</summary>
-    private MemoryComposition? ReadComposition()
-    {
-        try
-        {
-            _currentComposition = _compositionReader.Read(_currentMemory, _processSampler.LastCaptureTotals);
-        }
-        catch (Exception exception)
-        {
-            _diagnosticLog.Warning("Memory composition could not be read.", exception);
-            _currentComposition = null;
-        }
-        if (!_compositionAverage && HealthPage.IsVisible) RenderComposition();
-        return _currentComposition;
-    }
 
     private void HealthCompositionMode_OnClick(object sender, RoutedEventArgs e)
     {

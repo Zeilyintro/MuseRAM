@@ -178,7 +178,7 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var refresh = MethodBody(
             code,
-            "private void RefreshProtectedList()",
+            "private async void RefreshProtectedList()",
             "private ApplicationRuleDisplay CreateApplicationRuleDisplay");
 
         Assert.Equal(2, CountOccurrences(layout, "Opened=\"ApplicationRulePopup_OnOpened\""));
@@ -737,8 +737,13 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("x:Name=\"ReboundDetailsButton\"", layout);
         Assert.Contains("Text=\"{Binding ReboundSummary}\"", layout);
         Assert.Contains("IsEnabled=\"{Binding HasReboundDetails}\"", layout);
-        Assert.Contains("private void ReboundDetails_OnClick", code);
-        Assert.Contains("NavigateToHistoryAnalysis(\"Rebound\")", code);
+        // The entry queries the engine's rebound history before navigating to the newest run.
+        var details = MethodBody(code, "private async void ReboundDetails_OnClick", "private string ReboundStateText");
+        Assert.True(details.IndexOf("await QueryReboundDataAsync(", StringComparison.Ordinal) >= 0 &&
+            details.IndexOf("await QueryReboundDataAsync(", StringComparison.Ordinal) < details.IndexOf("NavigateToHistoryAnalysis(\"Rebound\")", StringComparison.Ordinal));
+        Assert.Contains("_selectedReboundRunSequence = _reboundRunHistory[0].Sequence;", details);
+        Assert.Contains("_reboundData.Elapsed", code);
+        Assert.Contains("_applicationReboundDetailTracker.Elapsed(now)", code);
         Assert.Contains("ApplicationReboundDetailRow", code);
         Assert.Contains("ReboundDetailsDisclaimer", code);
         Assert.Contains("ReboundRunObservingSummaryFormat", code);
@@ -754,7 +759,7 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var history = FindNamedElement(document, "HistoryPage");
         var navigation = MethodBody(code, "private void Nav_OnClick", "private void SelectNavigation");
-        var click = MethodBody(code, "private void ReboundDetails_OnClick", "private string ReboundStateText");
+        var click = MethodBody(code, "private async void ReboundDetails_OnClick", "private string ReboundStateText");
 
         FindNamedElement(history, "ActivityHistoryPanel");
         FindNamedElement(history, "BenefitLearningPanel");
@@ -888,10 +893,14 @@ public sealed class MainWindowLayoutContractTests
     public void ProtectedListIsNotRebuiltWhileItsPageIsHidden()
     {
         var code = CodeText();
-        var start = code.IndexOf("private void RefreshProtectedList()", StringComparison.Ordinal);
+        var start = code.IndexOf("private async void RefreshProtectedList()", StringComparison.Ordinal);
+        Assert.True(start >= 0);
         var guard = code.IndexOf("if (!ProtectionPage.IsVisible)", start, StringComparison.Ordinal);
+        var query = code.IndexOf("await QueryRuleStatesAsync()", start, StringComparison.Ordinal);
+        var recheck = code.IndexOf("if (!ProtectionPage.IsVisible || _openApplicationRulePopups.Count > 0", start, StringComparison.Ordinal);
         var replace = code.IndexOf("ReplaceCollection(_state.ProtectedApplications", start, StringComparison.Ordinal);
-        Assert.True(start >= 0 && guard > start && guard < replace);
+        // Hidden pages are skipped before the query; visibility is re-checked after the await.
+        Assert.True(guard > start && guard < query && query < recheck && recheck < replace);
         Assert.Contains("ProtectionPage.IsVisible && _protectedListStale", code);
     }
 
@@ -993,8 +1002,12 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("LearningStableHistoricalScopesFormat", refresh);
         Assert.Contains("historicalStableRecords", refresh);
         Assert.Contains("stableSnapshotsByScope", refresh);
-        Assert.Contains("_applicationBackoffTracker.FamilyStableLearningRecords", refresh);
-        Assert.Contains("NaturalStableScopeRequests(stableSnapshotObservedAt)", refresh);
+        // Stable samples and scope requests come from the engine's learning query.
+        Assert.Contains("_learningData.FamilyStableRecords", refresh);
+        Assert.Contains("_learningData.ScopeRequests", refresh);
+        var learningQuery = MethodBody(code, "internal LearningData GetLearning(DateTimeOffset now)", "internal ReboundRateResult ObserveReboundRate");
+        Assert.Contains("_applicationBackoffTracker.FamilyStableLearningRecords.ToArray()", learningQuery);
+        Assert.Contains("_applicationBackoffTracker.NaturalStableScopeRequests(now).ToArray()", learningQuery);
         Assert.Contains("LastStableLaunchSignature", refresh);
         Assert.Contains("StableLastObservedAt", refresh);
         Assert.Contains("LearningStableSamplesHelpFormat", refresh);
@@ -1047,16 +1060,19 @@ public sealed class MainWindowLayoutContractTests
         var resetButton = FindNamedElement(popup, "StableAnchorResetButton");
         var handler = MethodBody(
             code,
-            "private void StableAnchorResetLearning_OnClick",
+            "private async void StableAnchorResetLearning_OnClick",
             "private async void StableAnchorApply_OnClick");
 
         Assert.Equal("{DynamicResource StableAnchorResetLearning}", (string?)resetButton.Attribute("Content"));
         Assert.Equal("StableAnchorResetLearning_OnClick", (string?)resetButton.Attribute("Click"));
         Assert.Contains("StableAnchorAdaptiveButton.IsChecked != true", handler);
-        Assert.Contains("ResetStableAnchorLearning(row.ScopeKey)", handler);
-        Assert.Contains("SaveBenefitLearning()", handler);
-        // Preview is computed by the engine now; the window requests a fresh process snapshot instead of planning locally.
-        Assert.True(handler.IndexOf("RequestProcessRefresh()", StringComparison.Ordinal) > handler.IndexOf("SaveBenefitLearning()", StringComparison.Ordinal));
+        // Only the selected scope is reset; the engine saves before the window refreshes.
+        Assert.Contains("await ChangeLearningAsync(new(LearningAction.ResetStableAnchor, [row.ScopeKey]))", handler);
+        Assert.True(handler.IndexOf("RequestProcessRefresh()", StringComparison.Ordinal) > handler.IndexOf("LearningAction.ResetStableAnchor", StringComparison.Ordinal));
+        var engineLearning = MethodBody(code, "internal StateCommandResult ChangeLearning(LearningCommand command)", "internal StateCommandResult ClearDiagnosticData()");
+        Assert.Contains("if (command.Keys!.Length != 1) return new(StateResultCode.InvalidRequest);", engineLearning);
+        Assert.Contains("_applicationBackoffTracker.ResetStableAnchorLearning(command.Keys[0])", engineLearning);
+        Assert.True(engineLearning.IndexOf("ResetStableAnchorLearning", StringComparison.Ordinal) < engineLearning.IndexOf("SaveBenefitLearning();", StringComparison.Ordinal));
         Assert.DoesNotContain("RemoveLearningForFamily", handler);
         Assert.DoesNotContain("ClearLearning()", handler);
     }
@@ -1209,7 +1225,7 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var cleanup = MethodBody(
             code,
-            "private void ClearLegacyBenefitLearning_OnClick",
+            "private async void ClearLegacyBenefitLearning_OnClick",
             "private async void ClearBenefitLearning_OnClick");
         var status = MethodBody(
             code,
@@ -1229,10 +1245,13 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("ClearLegacyBenefitLearningButton.Visibility = legacyRecordCount > 0", status);
         Assert.Contains("? Visibility.Visible", status);
         Assert.Contains(": Visibility.Collapsed", status);
-        Assert.Contains("_applicationBackoffTracker.RemoveLegacyOnlyLearning()", cleanup);
-        Assert.Contains("SaveBenefitLearning()", cleanup);
+        Assert.Contains("await ChangeLearningAsync(new(LearningAction.RemoveLegacy))", cleanup);
         Assert.Contains("UpdateBenefitLearningStatus()", cleanup);
-        Assert.DoesNotContain("ClearLearning()", cleanup);
+        Assert.DoesNotContain("LearningAction.ClearAll", cleanup);
+        var legacyCase = MethodBody(code, "case LearningAction.RemoveLegacy:", "case LearningAction.RemoveFamilies:");
+        Assert.Contains("_applicationBackoffTracker.RemoveLegacyOnlyLearning()", legacyCase);
+        Assert.Contains("if (removed == 0) return new(StateResultCode.NoChange);", legacyCase);
+        Assert.DoesNotContain("ClearLearning()", legacyCase);
     }
 
     [Fact]
@@ -1249,12 +1268,14 @@ public sealed class MainWindowLayoutContractTests
 
         Assert.Contains("public sealed record BenefitLearningRow(\n    string FamilyKey,\n    string ScopeKey,", state);
         Assert.Contains("metric.FamilyKey,", code);
-        Assert.Contains("_applicationBackoffTracker.RemoveLearningForFamily(row.FamilyKey)", handler);
-        Assert.Contains("Select(ProtectionSuggestionPolicy.SuggestionId)", handler);
-        Assert.Contains("SaveBenefitLearning()", handler);
+        Assert.Contains("await ChangeLearningAsync(new(LearningAction.RemoveFamilies, [row.FamilyKey]))", handler);
         Assert.Contains("UpdateBenefitLearningStatus()", handler);
-        // Preview is computed by the engine now; the window requests a fresh process snapshot instead of planning locally.
-        Assert.True(handler.IndexOf("RequestProcessRefresh()", StringComparison.Ordinal) > handler.IndexOf("RemoveLearningForFamily", StringComparison.Ordinal));
+        Assert.True(handler.IndexOf("RequestProcessRefresh()", StringComparison.Ordinal) > handler.IndexOf("LearningAction.RemoveFamilies", StringComparison.Ordinal));
+        // The engine removes by family identity, clears that family's suggestion ids and saves.
+        var familyCase = MethodBody(code, "case LearningAction.RemoveFamilies:", "case LearningAction.ResetStableAnchor:");
+        Assert.Contains("_applicationBackoffTracker.RemoveLearningForFamily(key)", familyCase);
+        Assert.Contains("Select(ProtectionSuggestionPolicy.SuggestionId)", familyCase);
+        Assert.Contains("_dismissedSuggestionIds.RemoveWhere(ids.Contains);", familyCase);
     }
 
     [Fact]
@@ -2181,7 +2202,7 @@ public sealed class MainWindowLayoutContractTests
         var configure = MethodBody(
             code,
             "private async Task ConfigureApplicationRuleAsync",
-            "private void RefreshApplicationRuleList");
+            "private async void RefreshApplicationRuleList");
         var edit = MethodBody(
             code,
             "private async void EditApplicationRule_OnClick",
@@ -2832,7 +2853,7 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var method = MethodBody(
             code,
-            "private void RefreshProtectedList()",
+            "private async void RefreshProtectedList()",
             "private static bool ProtectedGroupsEqual");
 
         var equalityCheck = method.IndexOf("ProtectedGroupsEqual(", StringComparison.Ordinal);
@@ -2872,10 +2893,10 @@ public sealed class MainWindowLayoutContractTests
         var click = MethodBody(
             code,
             "private async void ProtectionSuggestions_OnClick",
-            "private void MarkProtectionSuggestionsViewed");
+            "private async Task MarkProtectionSuggestionsViewedAsync");
         var markViewed = MethodBody(
             code,
-            "private void MarkProtectionSuggestionsViewed",
+            "private async Task MarkProtectionSuggestionsViewedAsync",
             "private void ReviewProtectionSuggestions_OnClick");
         var review = MethodBody(
             code,
@@ -2892,8 +2913,11 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("ProtectionSuggestionButtonText.Opacity = 0.55", code);
         Assert.Contains("ProtectionSuggestionButtonText.Opacity = 1", code);
         Assert.Contains("NavigateToHistoryAnalysis(\"Learning\")", click);
-        Assert.Contains("_dismissedSuggestionIds.Add(suggestion.SuggestionId)", markViewed);
-        Assert.Contains("SaveBenefitLearning()", markViewed);
+        Assert.Contains("await ChangeLearningAsync(new(LearningAction.DismissSuggestions,", markViewed);
+        Assert.Contains("Select(suggestion => suggestion.SuggestionId)", markViewed);
+        var dismissCase = MethodBody(code, "case LearningAction.DismissSuggestions:", "NotifyStateEvent(EngineEventKind.BenefitLearningChanged);");
+        Assert.Contains("_dismissedSuggestionIds.Add(id)", dismissCase);
+        Assert.Contains("SaveBenefitLearning();", dismissCase);
         Assert.DoesNotContain("StopProtectionSuggestionShimmer()", markViewed);
         Assert.Contains("ShowProtectionSuggestionsDialog(suggestions)", review);
         Assert.Contains("IsEnabled = suggested", code);
@@ -2925,7 +2949,7 @@ public sealed class MainWindowLayoutContractTests
         var code = CodeText();
         var method = MethodBody(
             code,
-            "private void RefreshProtectedList()",
+            "private async void RefreshProtectedList()",
             "private static bool ProtectedGroupsEqual");
 
         Assert.Contains("expandedExecutableKeys", method);
@@ -3179,7 +3203,7 @@ public sealed class MainWindowLayoutContractTests
         var diagnosticToggle = MethodBody(
             code,
             "private async void DiagnosticDataCollectionCheckBox_OnChanged",
-            "private void ClearDiagnosticData_OnClick");
+            "private async void ClearDiagnosticData_OnClick");
         // Turning collection off resets the shadow tracker, now as an engine effect applied only after the commit succeeds.
         Assert.Contains("new SettingsEffect(SettingsEffectKind.DiagnosticCollectionChanged)", diagnosticToggle);
         var diagnosticEffect = MethodBody(code, "case SettingsEffectKind.DiagnosticCollectionChanged:", "case SettingsEffectKind.RuntimeProgressPersistenceChanged:");
@@ -3189,13 +3213,19 @@ public sealed class MainWindowLayoutContractTests
         Assert.Contains("Interlocked.Increment(ref _calibrationWriteGeneration);", diagnosticEffect);
         var diagnosticClear = MethodBody(
             code,
-            "private void ClearDiagnosticData_OnClick",
+            "private async void ClearDiagnosticData_OnClick",
             "private async void RuntimeProgressPersistenceCheckBox_OnChanged");
-        Assert.Contains("_processIoCalibrationTracker.Reset()", diagnosticClear);
-        Assert.Contains("_processCpuCalibrationTracker.Reset()", diagnosticClear);
-        Assert.Contains("_activityThresholdShadowTracker.Reset()", diagnosticClear);
-        Assert.Contains("_calibrationMetricsStore.Delete()", diagnosticClear);
-        Assert.Contains("_diagnosticLog.Delete()", diagnosticClear);
+        // The window stops monitoring, awaits the engine transaction, and restarts monitoring in finally.
+        Assert.True(diagnosticClear.IndexOf("StopResponsivenessMonitoring();", StringComparison.Ordinal) < diagnosticClear.IndexOf("await _engineClient!.ClearDiagnosticDataAsync()", StringComparison.Ordinal));
+        Assert.True(diagnosticClear.IndexOf("finally", StringComparison.Ordinal) < diagnosticClear.IndexOf("StartResponsivenessMonitoring()", StringComparison.Ordinal));
+        var engineClear = MethodBody(code, "internal async Task<StateCommandResult> ClearDiagnosticDataAsync(", "internal StateCommandResult ClearHealthData()");
+        string[] order = ["Interlocked.CompareExchange(ref _diagnosticClearInProgress, 1, 0)", "Interlocked.Increment(ref _calibrationWriteGeneration)",
+            "_calibrationMetricsStore.Delete()", "_diagnosticLog.Delete()", "_processIoCalibrationTracker.Reset()",
+            "_processCpuCalibrationTracker.Reset()", "_activityThresholdShadowTracker.Reset()", "ResetPreviewTransitions();",
+            "Interlocked.Exchange(ref _diagnosticClearInProgress, 0)"];
+        var positions = order.Select(marker => engineClear.IndexOf(marker, StringComparison.Ordinal)).ToArray();
+        Assert.All(positions, position => Assert.True(position >= 0));
+        Assert.Equal(positions.OrderBy(position => position), positions);
     }
 
     [Fact]
@@ -3792,7 +3822,8 @@ public sealed class MainWindowLayoutContractTests
         Assert.Equal(5, CountOccurrences(code, "cappedComponents: _memoryCaps.CappedComponentKeys"));
         Assert.Equal(5, CountOccurrences(code, "frozenComponents: _freezes.FrozenComponentKeys"));
         Assert.Equal(0, CountOccurrences(code, "cappedComponents: hooks.CappedComponentKeys"));
-        Assert.Contains("private BackgroundMemoryCapController _memoryCaps => _engine.MemoryCaps;", code);
+        // The window no longer forwards the controller; only the engine owns it.
+        Assert.DoesNotContain("_memoryCaps => _engine.MemoryCaps", code);
         Assert.Contains("private readonly BackgroundMemoryCapController _memoryCaps = new(new WindowsWorkingSetLimiter());", code);
         Assert.Contains("var capped = _memoryCaps.CappedComponentKeys.Concat(_freezes.FrozenComponentKeys)",
             MethodBody(code, "internal IReadOnlyList<NaturalStableStateSnapshot> ExcludeMemoryCapped", "return snapshots"));

@@ -13,11 +13,8 @@ public partial class MainWindow
 {
     private const uint EventSystemForeground = 0x0003;
     private const uint WinEventOutOfContext = 0x0000;
-    private BackgroundMemoryCapController _memoryCaps => _engine.MemoryCaps;
     private WinEventDelegate? _foregroundHookProc;
     private IntPtr _foregroundHook;
-
-    private MemoryCapStore _memoryCapStore => _engine.MemoryCapStore;
 
     private void InitializeMemoryCaps()
     {
@@ -27,28 +24,12 @@ public partial class MainWindow
             _foregroundHookProc, 0, 0, WinEventOutOfContext);
     }
 
-    /// <summary>One sampling round: decide, apply, lift, persist.</summary>
-    private void UpdateMemoryCaps(IReadOnlyList<ProcessSnapshot> processes) => _engine.UpdateMemoryCaps(processes);
-
-    /// <summary>
-    /// Every 10 minutes, while anything is capped or happened: what is capped now and what was
-    /// applied / lifted since the last summary, so a day of logs shows whether the cap helps.
-    /// </summary>
-    private void LogMemoryCapSummaryIfDue(IReadOnlyList<ProcessSnapshot> processes) => _engine.LogMemoryCapSummaryIfDue(processes);
-
-    /// <summary>
-    /// Single-process components with a formal anchor that maps to exactly that component, not
-    /// protected. Foreground, visible-window, activity and "sustained excess" are judged in Core.
-    /// </summary>
-    private IReadOnlyList<MemoryCapCandidate> MemoryCapCandidates() => _engine.MemoryCapCandidates();
-
     private void OnForegroundChanged(IntPtr hook, uint eventType, IntPtr window, int objectId, int childId,
         uint threadId, uint time)
     {
         if (window == IntPtr.Zero) return;
-        if (!_runtime.HasForegroundWork) return;
         if (GetWindowThreadProcessId(window, out var processId) == 0 || processId > int.MaxValue) return;
-        _runtime.OnForegroundProcess((int)processId);
+        _ = _engineClient!.ForegroundProcessChangedAsync((int)processId);
     }
 
     private async void BackgroundMemoryCapCheckBox_OnChanged(object sender, RoutedEventArgs e)
@@ -77,9 +58,6 @@ public partial class MainWindow
     private long? MemoryCapBytes(IReadOnlySet<string> componentKeys) => _processSnapshot.Caps
         .Where(pair => componentKeys.Contains(pair.Key)).Select(pair => (long?)pair.Value).FirstOrDefault();
 
-    private void Report(IReadOnlyList<MemoryCapAction> actions) => _engine.ReportMemoryCapActions(actions);
-
-    private void PersistMemoryCaps() => _engine.PersistMemoryCaps();
 
     /// <summary>A crash or kill must not leave a cap behind: lift whatever the last run recorded.</summary>
     private void LiftCapsLeftByPreviousRun() => _runtime.LiftCapsLeftByPreviousRun();

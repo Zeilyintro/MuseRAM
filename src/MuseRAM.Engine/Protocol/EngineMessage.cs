@@ -1,12 +1,13 @@
+using MuseRAM.Core;
 using System.Reflection;
 
 namespace MuseRAM.Engine.Protocol;
 
 public enum EngineMessageKind { Hello, Snapshot, Event, Request, Response, ProcessSnapshot }
-public enum EngineRequestKind { GetCoreSnapshot, Optimize, GlobalReclaim, SetProcessSubscription, RefreshPreview, AcquireBusyLease, ReleaseBusyLease, PrepareDeepRelease, ExecuteDeepRelease, CompleteDeepRelease, CheckFreeze, Freeze, Thaw, ThawAll, UpdateSettings, SetStartWithWindows, ReplaceSettings, GetLongIdleStatus, SynchronizeStartupRegistration }
+public enum EngineRequestKind { GetCoreSnapshot, Optimize, GlobalReclaim, SetProcessSubscription, RefreshPreview, AcquireBusyLease, ReleaseBusyLease, PrepareDeepRelease, ExecuteDeepRelease, CompleteDeepRelease, CheckFreeze, Freeze, Thaw, ThawAll, UpdateSettings, SetStartWithWindows, ReplaceSettings, GetLongIdleStatus, SynchronizeStartupRegistration, ChangeLearning, ClearDiagnosticData, ClearHealthData, GetLearning, GetHealthHours, GetActivityHistory, AddActivityHistory, RecordUiCalibration, GetRuleStates, GetReboundData, ObserveReboundRate, WriteUiLog, SetHealthWindowVisible, RefreshObservation, SampleMemory, ForegroundProcessChanged, SessionEnding }
 public enum EngineResponseStatus { Success, Timeout, ChannelClosed, ProtocolMismatch, InvalidMessage }
 public enum EngineSnapshotReason { Connected, Observation, MemorySample, Optimization, OptimizationCompleted, StateChanged }
-public enum EngineEventKind { ConnectionClosing, RunStarted, RunCompleted, Status, Plan, ResultFallback, Metric, Result, ApplicationReboundSummary, HistoryAdded, Thawed }
+public enum EngineEventKind { ConnectionClosing, RunStarted, RunCompleted, Status, Plan, ResultFallback, Metric, Result, ApplicationReboundSummary, HistoryAdded, Thawed, BenefitLearningChanged, RuleStatesChanged, ReboundHistoryChanged, HealthStored, HealthSampled }
 
 public sealed class EngineMessage
 {
@@ -30,12 +31,14 @@ public sealed record EngineHello(EngineResponseStatus Status = EngineResponseSta
 public sealed record EngineEvent(EngineEventKind Code, string? Detail = null,
     EngineTextArgument[]? Arguments = null, EnginePlanSummary? Plan = null,
     long? Bytes = null, EngineOptimizationResult? Result = null,
-    string? RunId = null, EngineRunResultCode? RunResult = null, EngineThawed? Thawed = null);
+    string? RunId = null, EngineRunResultCode? RunResult = null, EngineThawed? Thawed = null, HealthSampleData? HealthSample = null);
 public sealed record EngineRequest(EngineRequestKind Command, OptimizeCommand? Optimize = null, ProcessSubscription? ProcessSubscription = null, bool RecordPreviewTransitions = true, BusyLeaseRequest? BusyLease = null, string? LeaseId = null,
     ExecuteDeepReleaseCommand? DeepRelease = null, bool Force = false, EngineApplicationIdentity? Identity = null,
-    UpdateSettingsCommand? SettingsUpdate = null, bool? StartWithWindows = null, ReplaceSettingsCommand? SettingsReplacement = null);
+    UpdateSettingsCommand? SettingsUpdate = null, bool? StartWithWindows = null, ReplaceSettingsCommand? SettingsReplacement = null, LearningCommand? Learning = null, DateTimeOffset? QueryTime = null,
+    ActivityHistoryEntry? HistoryEntry = null, string? HistoryLogText = null, UiCalibrationCommand? UiCalibration = null, bool IncludeGlobalReclaim = false, ReboundRateCommand? ReboundRate = null, UiLogCommand? UiLog = null, bool? HealthWindowVisible = null, int? ProcessId = null, bool WaitForRefresh = false);
 public sealed record EngineResponse(EngineResponseStatus Status, EngineCoreSnapshot? Snapshot = null, EngineRunResult? Run = null, EngineProcessSnapshot? ProcessSnapshot = null, BusyLeaseResult? BusyLease = null,
-    DeepReleaseResult? DeepRelease = null, EngineFreezeResult? Freeze = null, SettingsCommandResult? SettingsResult = null, LongIdleStatusResult? LongIdleStatus = null);
+    DeepReleaseResult? DeepRelease = null, EngineFreezeResult? Freeze = null, SettingsCommandResult? SettingsResult = null, LongIdleStatusResult? LongIdleStatus = null, StateCommandResult? StateResult = null,
+    LearningData? Learning = null, HealthHour[]? HealthHours = null, ActivityHistoryEntry[]? History = null, RuleDisplayState[]? Rules = null, ReboundData? Rebound = null, ReboundRateResult? Rate = null);
 public sealed record EngineOptimizationResult(long WorkingSetReductionBytes, long NetAvailableBytes);
 
 public sealed class EngineCoreSnapshot
@@ -73,5 +76,9 @@ public sealed class EngineCoreSnapshot
     public DateTimeOffset LastSuccessfulOptimizationAt { get; init; }
     public DateTimeOffset? LastLongIdleEvaluationAt { get; init; }
     public int MemoryCapCount { get; init; }
+    public string? BenefitLearningLoadError { get; init; }
+    public bool BenefitLearningMigrated { get; init; }
+    public double CaptureDurationMilliseconds { get; init; }
+    public ProcessCaptureDiagnostics CaptureDiagnostics { get; init; }
     public int FrozenCount { get; init; }
 }

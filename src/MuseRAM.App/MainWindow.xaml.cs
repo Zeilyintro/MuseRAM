@@ -1,8 +1,5 @@
-using ComponentTrimAccumulator = MuseRAM.Engine.EngineHost.ComponentTrimAccumulator;
-using OptimizationResultDisplay = MuseRAM.Engine.EngineHost.OptimizationResultDisplay;
-using ApplicationOptimizationRuleExecutionState = MuseRAM.Engine.EngineHost.ApplicationOptimizationRuleExecutionState;
-using ApplicationRuleOutcomeAttributionKey = MuseRAM.Engine.EngineHost.ApplicationRuleOutcomeAttributionKey;
-using ApplicationRuleTargetReference = MuseRAM.Engine.EngineHost.ApplicationRuleTargetReference;
+using OptimizationResultDisplay = MuseRAM.Engine.Protocol.EngineOptimizationResult;
+using ApplicationOptimizationRuleExecutionState = MuseRAM.Engine.Protocol.RuleDisplayState;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -39,37 +36,15 @@ public partial class MainWindow : Window, IEngineObservationHooks
         typeof(MainWindow).Assembly.ManifestModule.ModuleVersionId.ToString("N");
     private readonly AppState _state = new();
     private readonly EngineHost _engine;
-    private ProcessSampler _processSampler => _engine.ProcessSampler;
-    private OptimizationReboundTracker _reboundTracker => _engine.ReboundTracker;
-    private ApplicationReboundDetailTracker _applicationReboundDetailTracker => _engine.ApplicationReboundDetailTracker;
-    private ApplicationReboundDetailTracker _globalReclaimDetailTracker => _engine.GlobalReclaimDetailTracker;
-    private ApplicationReboundBackoffTracker _applicationBackoffTracker => _engine.ApplicationBackoffTracker;
-    private ApplicationOptimizationRuleRuntime _applicationRuleRuntime => _engine.ApplicationRuleRuntime;
-    private Dictionary<ApplicationRuleOutcomeAttributionKey, HashSet<ApplicationRuleTargetReference>> _applicationRuleOutcomeAttributions => _engine.ApplicationRuleOutcomeAttributions;
-    private WorkingSetTrimmer _trimmer => _engine.Trimmer;
-    private BackgroundActivityTracker _activityTracker => _engine.ActivityTracker;
-    private CandidateIdleTracker _candidateIdleTracker => _engine.CandidateIdleTracker;
     private readonly AppOverheadSampler _overheadSampler = new();
-    private ActivityHistoryStore _historyStore => _engine.HistoryStore;
-    private List<ActivityHistoryEntry> _activityHistory => _engine.ActivityHistory;
-    private BenefitLearningStore _benefitLearningStore => _engine.BenefitLearningStore;
-    private HashSet<string> _dismissedSuggestionIds => _engine.DismissedSuggestionIds;
-    private CalibrationMetricsStore _calibrationMetricsStore => _engine.CalibrationMetricsStore;
-    private RuntimeProgressStore _runtimeProgressStore => _engine.RuntimeProgressStore;
-    private ReboundHistoryStore _reboundHistoryStore => _engine.ReboundHistoryStore;
-    private ProcessIoCalibrationTracker _processIoCalibrationTracker => _engine.ProcessIoCalibrationTracker;
-    private ProcessCpuCalibrationTracker _processCpuCalibrationTracker => _engine.ProcessCpuCalibrationTracker;
-    private ActivityThresholdShadowTracker _activityThresholdShadowTracker => _engine.ActivityThresholdShadowTracker;
-    private DiagnosticLog _diagnosticLog => _engine.DiagnosticLog;
+    private IReadOnlyList<ActivityHistoryEntry> _activityHistory = Array.Empty<ActivityHistoryEntry>();
+    private HashSet<string> _dismissedSuggestionIds = new(StringComparer.OrdinalIgnoreCase);
+    private EngineClient.UiLogWriter _diagnosticLog => _engineClient!.DiagnosticLog;
     private readonly EngineRuntime _runtime;
     private readonly DispatcherTimer _memoryTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _actionCountdownTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _uiResponsivenessTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
-    private DateTimeOffset _museRamStartedAt => _runtime.MuseRamStartedAt;
-    private TimeSpan _restoredSessionUptime { get => _runtime.RestoredSessionUptime; set => _runtime.RestoredSessionUptime = value; }
-    private IReadOnlyList<ApplicationOptimizationRuleTargetProgress> _pendingApplicationRuleProgress { get => _engine.PendingApplicationRuleProgress; set => _engine.PendingApplicationRuleProgress = value; }
     private CancellationTokenSource? _responsivenessCancellation;
-    private object _calibrationWriteQueueGate => _engine.CalibrationWriteQueueGate;
     private readonly System.Drawing.Icon _applicationIcon;
     private readonly TrayIconHost _trayIcon;
     private System.Windows.Controls.ContextMenu _trayMenu = null!;
@@ -90,18 +65,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private bool _protectionSuggestionShimmerActive;
     private IReadOnlyDictionary<string, BackgroundActivity> _activity => _processSnapshot.Activity;
     private IReadOnlyDictionary<int, CandidateIdleReadiness> _candidateIdleReadiness => _processSnapshot.CandidateIdleReadiness;
-    private IReadOnlyList<ActivityThresholdShadowState> _activityThresholdShadowStates { get => _engine.ActivityThresholdShadowStates; set => _engine.ActivityThresholdShadowStates = value; }
     private MemorySnapshot _currentMemory => _engineClient?.LatestSnapshot is { } snapshot ? SnapshotMemory(snapshot) : _processSnapshot.Memory;
-    private DateTimeOffset? _automaticOptimizationSafetyAnchor { get => _engine.AutomaticOptimizationSafetyAnchor; set => _engine.AutomaticOptimizationSafetyAnchor = value; }
-    private Dictionary<OptimizationTriggerKind, (DateTimeOffset RecordedAt, string Signature)> _lastCandidateCalibrations => _engine.LastCandidateCalibrations;
     private DateTimeOffset? _lastMonitoringCalibrationAt;
-    private DateTimeOffset? _lastLargeMemoryOpportunityAt { get => _engine.LastLargeMemoryOpportunityAt; set => _engine.LastLargeMemoryOpportunityAt = value; }
     private DateTimeOffset? _lastLongIdleEvaluationAt => _engineClient?.LatestSnapshot?.LastLongIdleEvaluationAt ?? null;
-    private IUserPresence _userPresence => _engine.UserPresence;
-    private AwayEpisodeTracker _awayEpisode => _engine.AwayEpisode;
-    private DateTimeOffset? _lastRuntimeProgressSaveAt { get => _engine.LastRuntimeProgressSaveAt; set => _engine.LastRuntimeProgressSaveAt = value; }
-    private TimeSpan _lastProcessCaptureDuration { get => _engine.LastProcessCaptureDuration; set => _engine.LastProcessCaptureDuration = value; }
-    private ProcessCaptureDiagnostics _lastProcessCaptureDiagnostics { get => _engine.LastProcessCaptureDiagnostics; set => _engine.LastProcessCaptureDiagnostics = value; }
+    private TimeSpan _lastProcessCaptureDuration => TimeSpan.FromMilliseconds(_engineClient?.LatestSnapshot?.CaptureDurationMilliseconds ?? 0);
+    private ProcessCaptureDiagnostics _lastProcessCaptureDiagnostics => _engineClient?.LatestSnapshot?.CaptureDiagnostics ?? default;
     private DateTimeOffset _scheduledOptimizationAnchor => _engineClient?.LatestSnapshot?.ScheduledOptimizationAnchor ?? DateTimeOffset.UtcNow;
     private DateTimeOffset _globalReclaimIntervalAnchor => _engineClient?.LatestSnapshot?.GlobalReclaimIntervalAnchor ?? DateTimeOffset.UtcNow;
     private bool _globalReclaimStartupDelayCompleted => _engineClient?.LatestSnapshot?.GlobalReclaimStartupDelayCompleted ?? false;
@@ -119,13 +87,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private int? _selectedReboundRunSequence;
     private bool _syncingReboundRunSelection;
     private UiLanguage _uiLanguage;
-    private OptimizationResultDisplay? _lastOptimizationResult { get => _engine.LastOptimizationResult; set => _engine.LastOptimizationResult = value; }
-    private string _lastResultFallbackKey { get => _engine.LastResultFallbackKey; set => _engine.LastResultFallbackKey = value; }
+    private OptimizationResultDisplay? _lastOptimizationResult => _engineClient?.LatestSnapshot?.LastResult is { } result ? new(result.WorkingSetReductionBytes, result.NetAvailableBytes) : null;
+    private string _lastResultFallbackKey => _engineClient?.LatestSnapshot?.LastResultFallbackKey ?? "RuntimeNotRun";
     private ulong? _previousAvailablePhysicalBytes;
-    private long _cumulativeTrimBytes { get => _engine.CumulativeTrimBytes; set => _engine.CumulativeTrimBytes = value; }
-    private long _cumulativeNetGainBytes { get => _engine.CumulativeNetGainBytes; set => _engine.CumulativeNetGainBytes = value; }
-    private long? _recentTrimBytes { get => _engine.RecentTrimBytes; set => _engine.RecentTrimBytes = value; }
-    private long? _recentNetGainBytes { get => _engine.RecentNetGainBytes; set => _engine.RecentNetGainBytes = value; }
+    private long _cumulativeTrimBytes => _engineClient?.LatestSnapshot?.CumulativeTrimBytes ?? 0;
+    private long _cumulativeNetGainBytes => _engineClient?.LatestSnapshot?.CumulativeNetGainBytes ?? 0;
     private DateTimeOffset? _lastMemoryMetricsAt;
     private string? _editingCustomProfileId;
     private string? _editingCustomStableSuppressionProfileId;
@@ -147,31 +113,18 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private readonly string? _startupDataWarning;
     private readonly bool _settingsLoadedSafely;
     private bool _settingsWriteAvailable => _engineClient?.LatestSnapshot?.SettingsWriteAvailable ?? _settingsLoadedSafely;
-    private Task _calibrationWriteQueue { get => _engine.CalibrationWriteQueue; set => _engine.CalibrationWriteQueue = value; }
     private Task? _initializationTask;
-    private int _calibrationWriteGeneration { get => _engine.CalibrationWriteGeneration; set => _engine.CalibrationWriteGeneration = value; }
-    private int _diagnosticClearInProgress { get => _engine.DiagnosticClearInProgress; set => _engine.DiagnosticClearInProgress = value; }
     private Task? _backgroundResponsivenessTask;
     private long _lastUiHeartbeatTimestamp;
     private DateTimeOffset _lastUiStallRecordedAt;
     private DateTimeOffset _lastBackgroundStallRecordedAt;
-    private string? _activeOptimizationRunId { get => _engine.ActiveOptimizationRunId; set => _engine.ActiveOptimizationRunId = value; }
-    private List<RuntimeActivityProgress> _pendingRuntimeActivities { get => _engine.PendingRuntimeActivities; set => _engine.PendingRuntimeActivities = value; }
-    private List<RuntimeTrimProgress> _pendingRuntimeTrimHistory { get => _engine.PendingRuntimeTrimHistory; set => _engine.PendingRuntimeTrimHistory = value; }
-    private List<ReboundHistoryRun> _reboundRunHistory => _engine.ReboundRunHistory;
-    private Dictionary<string, ApplicationOptimizationRuleExecutionState> _applicationRuleStates => _engine.ApplicationRuleStates;
-    private OptimizationRunKind _pendingReboundRunKind { get => _engine.PendingReboundRunKind; set => _engine.PendingReboundRunKind = value; }
-    private int _nextReboundRunSequence { get => _engine.NextReboundRunSequence; set => _engine.NextReboundRunSequence = value; }
-    private int? _activeReboundRunSequence { get => _engine.ActiveReboundRunSequence; set => _engine.ActiveReboundRunSequence = value; }
-    private int? _activeGlobalReclaimRunSequence { get => _engine.ActiveGlobalReclaimRunSequence; set => _engine.ActiveGlobalReclaimRunSequence = value; }
-    private DateTimeOffset? _lastReboundHistorySaveAt { get => _engine.LastReboundHistorySaveAt; set => _engine.LastReboundHistorySaveAt = value; }
-    private HashSet<string> _firstBootAnchorExceededScopeKeys => _engine.FirstBootAnchorExceededScopeKeys;
-    private Dictionary<string, string> _firstBootAnchorPendingLaunchesByScope => _engine.FirstBootAnchorPendingLaunchesByScope;
+    private string? _activeOptimizationRunId => _engineClient?.LatestSnapshot?.ActiveOptimizationRunId;
+    private Dictionary<string, RuleDisplayState> _applicationRuleStates = new(StringComparer.OrdinalIgnoreCase);
 
     public MainWindow()
     {
-        // Before InitializeComponent: fields moved into the engine used to exist while XAML loads,
-        // and control events raised during loading read them through the forwarding properties.
+        // Single-process composition root. The client bootstrap copies the first protocol snapshot
+        // before XAML loads and raises control events.
         _engine = new EngineHost(CurrentAppVersion);
         _runtime = new EngineRuntime(_engine, new DispatcherSynchronizationContext(Dispatcher, DispatcherPriority.Background), this, yieldForRender: () =>
             new UiYield(continuation => Dispatcher.Yield(DispatcherPriority.Render).GetAwaiter().OnCompleted(continuation)),
@@ -187,7 +140,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         InputModality.Attach(this);
         DataContext = _state;
         var settingsLoad = new LocalSettingsLoadResult(initial.Settings, initial.SettingsMigrated, initial.SettingsLoadError);
-        var benefitLearningLoad = _engine.BenefitLearningLoad;
+
         _settingsLoadedSafely = settingsLoad.ErrorMessage is null;
         _runtime.LoadProgressAndReboundHistory(ReportRestoredMetric);
         var commandLineArguments = Environment.GetCommandLineArgs();
@@ -201,11 +154,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
         ApplyLanguage(_uiLanguage);
         _startupDataWarning = settingsLoad.ErrorMessage is not null
             ? TF("SettingsLoadFailureFormat", settingsLoad.ErrorMessage)
-            : benefitLearningLoad.ErrorMessage is not null
-                ? TF("BenefitLearningLoadFailureFormat", benefitLearningLoad.ErrorMessage)
+            : initial.BenefitLearningLoadError is not null
+                ? TF("BenefitLearningLoadFailureFormat", initial.BenefitLearningLoadError)
                 : null;
         if (settingsLoad.Migrated) _diagnosticLog.Info("Migrated settings.json to schema version 1.");
-        if (benefitLearningLoad.Migrated) _diagnosticLog.Info($"Migrated benefit-learning.json to schema version {BenefitLearningStore.CurrentSchemaVersion}.");
+        if (initial.BenefitLearningMigrated) _diagnosticLog.Info($"Migrated benefit-learning.json to schema version {BenefitLearningStore.CurrentSchemaVersion}.");
         _runtime.LoadActivityHistory();
         RefreshActivityHistory();
         ApplyTheme(IsLightThemeActive());
@@ -230,7 +183,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
         InitializeTrayFlyout();
         InitializeCustomTitleBar();
         InitializeSelfTrim();
-        _engine.AttachSubsystemHooks(this);
         InitializeMemoryCaps();
         InitializeFreeze();
         InitializeHealth();
@@ -347,7 +299,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
 
     private async Task<bool> RefreshSnapshotAsync(bool waitForCurrentRefresh = false)
     {
-        var refreshed = await _runtime.RefreshSnapshotAsync(waitForCurrentRefresh);
+        var refreshed = (await _engineClient!.RefreshObservationAsync(waitForCurrentRefresh)).StateResult?.Code == StateResultCode.Success;
         if (refreshed && _engineClient is not null) await _engineClient.RefreshPreviewAsync();
         return refreshed;
     }
@@ -374,11 +326,8 @@ public partial class MainWindow : Window, IEngineObservationHooks
                 : TF("SessionUptimeMinutesFormat", (int)elapsed.TotalMinutes);
     }
 
-    private TimeSpan CurrentSessionUptime() => _runtime.CurrentSessionUptime();
 
-    private DateTimeOffset ApplicationRuleMuseRamStartedAt() => _runtime.ApplicationRuleMuseRamStartedAt();
-
-    private void RefreshMemoryMetrics() => _runtime.SampleMemory();
+    private void RefreshMemoryMetrics() => _ = _engineClient!.SampleMemoryAsync();
 
     private void UpdateMemoryMetricsIfDue(EngineCoreSnapshot snapshot, bool force = false)
     {
@@ -941,13 +890,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
 
     // A capped program sits at its cap, not at its natural level: sampling it would teach the
     // anchor the cap and ratchet the next cap lower.
-    private IReadOnlyList<NaturalStableStateSnapshot> ExcludeMemoryCapped(
-        IReadOnlyList<NaturalStableStateSnapshot> snapshots) => _engine.ExcludeMemoryCapped(this, snapshots);
-
-    private IReadOnlyList<NaturalStableStateSnapshot> ApplyFirstBootStableReviewGate(
-        IReadOnlyList<NaturalStableStateSnapshot> snapshots) => _engine.ApplyFirstBootStableReviewGate(this, snapshots);
-
-    private void CompleteFirstBootAnchorReview(string scopeKey) => _engine.CompleteFirstBootAnchorReview(scopeKey);
 
     private ProcessRow CreateProcessRow(
         ProcessFamilySnapshot family,
@@ -1433,7 +1375,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         RequestProcessRefresh();
         var message = TF("ApplicationProtectionAddedFormat", row.Name);
         _state.Status = message;
-        AddHistory("ApplicationProtectionAddedFormat", row.Name);
+        await AddHistoryAsync("ApplicationProtectionAddedFormat", row.Name);
     }
 
     private async void OptimizeSelectedApplication_OnClick(object sender, RoutedEventArgs e)
@@ -1666,15 +1608,16 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
 
         _state.Status = TF("ApplicationRuleSavedFormat", displayName);
-        AddHistory("ApplicationRuleSavedFormat", displayName);
+        await AddHistoryAsync("ApplicationRuleSavedFormat", displayName);
         RefreshProtectedList();
         RefreshApplicationRuleList();
         UpdateProcessRows();
         RequestProcessRefresh();
     }
 
-    private void RefreshApplicationRuleList()
+    private async void RefreshApplicationRuleList()
     {
+        if (!await QueryRuleStatesAsync()) return;
         var now = DateTimeOffset.UtcNow;
         var rows = ApplicationOptimizationRuleSettings.Resolve(_settings)
             .Select(rule =>
@@ -1785,7 +1728,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             })) return;
 
         _state.Status = TF("ApplicationRuleSavedFormat", displayName);
-        AddHistory("ApplicationRuleSavedFormat", displayName);
+        await AddHistoryAsync("ApplicationRuleSavedFormat", displayName);
         RefreshProtectedList();
         RefreshApplicationRuleList();
         UpdateProcessRows();
@@ -3373,7 +3316,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         AutoToggle.IsChecked = enabled;
         CompactAutoToggle.IsChecked = enabled;
         _syncingControls = false;
-        AddHistory(enabled ? "HistoryAutoEnabled" : "HistoryAutoDisabled");
+        await AddHistoryAsync(enabled ? "HistoryAutoEnabled" : "HistoryAutoDisabled");
         UpdateScheduledOptimizationAvailability();
     }
 
@@ -3417,9 +3360,9 @@ public partial class MainWindow : Window, IEngineObservationHooks
         UpdateScheduledOptimizationAvailability();
         RequestProcessRefresh();
         if (choice.BuiltInProfile is { } profile)
-            AddHistoryNested("HistoryProfileFormat", ProfileResourceKey(profile), Array.Empty<object?>());
+            await AddHistoryNestedAsync("HistoryProfileFormat", ProfileResourceKey(profile), Array.Empty<object?>());
         else
-            AddHistory("HistoryProfileFormat", choice.Name);
+            await AddHistoryAsync("HistoryProfileFormat", choice.Name);
     }
 
     private bool ShowUltimateRiskDialog()
@@ -3657,7 +3600,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         RefreshProtectedList();
         UpdateProcessRows();
         RequestProcessRefresh();
-        AddHistory(
+        await AddHistoryAsync(
             "ProtectionUpdatedFormat",
             selections.Count(selection => selection.ProtectionState != ApplicationProtectionState.None));
     }
@@ -4103,7 +4046,8 @@ public partial class MainWindow : Window, IEngineObservationHooks
         await RunGlobalReclaimAsync(automatic: false);
     }
 
-    private static DateTimeOffset WindowsBootStartedAt() => EngineHost.WindowsBootStartedAt();
+    private static DateTimeOffset WindowsBootStartedAt() =>
+        DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(Environment.TickCount64);
 
     private void ActionButton_OnMouseEnter(object sender, System.Windows.Input.MouseEventArgs e) =>
         RestoreActionButtonLabel(sender as Button);
@@ -5921,7 +5865,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         if (sender is ToggleButton { Tag: string tab }) SelectHistoryAnalysisTab(tab);
     }
 
-    private void SelectHistoryAnalysisTab(string tab)
+    private async void SelectHistoryAnalysisTab(string tab)
     {
         _historyAnalysisTab = tab is "Rebound" or "Learning" ? tab : "Activity";
         var shownPanel = _historyAnalysisTab switch
@@ -5950,7 +5894,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         if (_historyAnalysisTab == "Rebound") RefreshReboundAnalysis();
         if (_historyAnalysisTab == "Learning")
         {
-            MarkProtectionSuggestionsViewed();
+            await MarkProtectionSuggestionsViewedAsync();
             RefreshBenefitLearningAnalysis();
         }
     }
@@ -5967,7 +5911,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
         if (ProcessesPage.Visibility == Visibility.Visible) UpdateProcessRows();
         if (OverviewPage.Visibility == Visibility.Visible) UpdatePreviewRows();
     }
-
 
     private async void LanguageBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -5996,8 +5939,8 @@ public partial class MainWindow : Window, IEngineObservationHooks
             : T(_lastResultFallbackKey);
         _state.SelfOverhead = T("RuntimeSelfSampling");
         _state.AutoStatus = _settings.AutoOptimization ? T("Enabled") : T("Disabled");
-        _state.ReboundRate = _reboundTracker.HasResult
-            ? string.Format(T("ReboundRateFormat"), _reboundTracker.RatePercent)
+        _state.ReboundRate = _reboundData.HasResult
+            ? string.Format(T("ReboundRateFormat"), _reboundData.RatePercent)
             : T("ReboundRatePending");
         UpdateSessionUptime();
         UpdateApplicationReboundSummary();
@@ -6026,18 +5969,21 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private string FormatOptimizationResult(OptimizationResultDisplay result) =>
         TF("OptimizationResultFormat", DisplayFormat.Bytes(result.WorkingSetReductionBytes), SignedBytes(result.NetAvailableBytes));
 
-    private void UpdateReboundRate(MemorySnapshot memory)
+    private async void UpdateReboundRate(MemorySnapshot memory)
     {
-        if (!_reboundTracker.HasResult) return;
-        SetReboundRate(_reboundTracker.Observe(memory, DateTimeOffset.Now));
+        var response = await _engineClient!.ObserveReboundRateAsync(memory, DateTimeOffset.Now);
+        if (response.Rate is not { HasResult: true } rate) return;
+        _reboundData = _reboundData with { HasResult = rate.HasResult, RatePercent = rate.RatePercent };
+        SetReboundRate(rate.RatePercent);
     }
 
     private void SetReboundRate(double ratePercent) =>
         _state.ReboundRate = string.Format(T("ReboundRateFormat"), ratePercent);
 
-    private void UpdateApplicationReboundSummary()
+    private async void UpdateApplicationReboundSummary()
     {
-        var details = _applicationReboundDetailTracker.Details;
+        if (!await QueryReboundDataAsync(DateTimeOffset.Now)) return;
+        IReadOnlyList<ApplicationReboundDetail> details = _reboundData.Details;
         _state.HasReboundDetails = details.Count > 0 || _reboundRunHistory.Count > 0;
         if (details.Count == 0)
         {
@@ -6051,19 +5997,15 @@ public partial class MainWindow : Window, IEngineObservationHooks
         var top = details[0];
         _state.ReboundSummary = top.RegainedBytes > 0
             ? TF("PrimaryReboundApplicationFormat", top.DisplayName, DisplayFormat.Bytes(top.RegainedBytes))
-            : _applicationReboundDetailTracker.IsTracking(DateTimeOffset.Now)
-                ? TF("ReboundApplicationsObservingFormat", (int)_applicationReboundDetailTracker.Elapsed(DateTimeOffset.Now).TotalSeconds)
+            : _reboundData.Tracking
+                ? TF("ReboundApplicationsObservingFormat", (int)_reboundData.Elapsed.TotalSeconds)
                 : T("NoApplicationReboundObserved");
         if (ReboundHistoryPanel.Visibility == Visibility.Visible) RefreshReboundAnalysis();
     }
 
-    private void SynchronizeReboundRunHistory(DateTimeOffset now) => _engine.SynchronizeReboundRunHistory(now);
-
-    private void SynchronizeGlobalReclaimRunHistory(DateTimeOffset now) => _engine.SynchronizeGlobalReclaimRunHistory(now);
-
-    private void ReboundDetails_OnClick(object sender, RoutedEventArgs e)
+    private async void ReboundDetails_OnClick(object sender, RoutedEventArgs e)
     {
-        SynchronizeReboundRunHistory(DateTimeOffset.Now);
+        if (!await QueryReboundDataAsync(DateTimeOffset.Now)) return;
         if (_reboundRunHistory.Count == 0) return;
         _selectedReboundRunSequence = _reboundRunHistory[0].Sequence;
         NavigateToHistoryAnalysis("Rebound");
@@ -6087,11 +6029,10 @@ public partial class MainWindow : Window, IEngineObservationHooks
         _ => "ReboundRunAutomatic"
     });
 
-    private void RefreshReboundAnalysis()
+    private async void RefreshReboundAnalysis()
     {
         var now = DateTimeOffset.Now;
-        SynchronizeReboundRunHistory(now);
-        SynchronizeGlobalReclaimRunHistory(now);
+        if (!await QueryReboundDataAsync(now, includeGlobal: true)) return;
         var visibleRuns = (_reboundHistoryLimit > 0
                 ? _reboundRunHistory.Take(_reboundHistoryLimit)
                 : _reboundRunHistory)
@@ -6200,9 +6141,9 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private void ReboundHistoryBack_OnClick(object sender, RoutedEventArgs e) =>
         SelectNavigation(OverviewPage, T("Overview"));
 
-    private void ShowReboundDetailsDialog()
+    private async void ShowReboundDetailsDialog()
     {
-        SynchronizeReboundRunHistory(DateTimeOffset.Now);
+        if (!await QueryReboundDataAsync(DateTimeOffset.Now)) return;
         if (_reboundRunHistory.Count == 0) return;
 
         var rows = new ObservableCollection<ApplicationReboundDetailRow>();
@@ -6404,10 +6345,10 @@ public partial class MainWindow : Window, IEngineObservationHooks
             _ => "ReboundRunAutomatic"
         });
 
-        void RefreshRows()
+        async void RefreshRows()
         {
             var now = DateTimeOffset.Now;
-            SynchronizeReboundRunHistory(now);
+            if (!await QueryReboundDataAsync(now)) return;
             var run = _reboundRunHistory.FirstOrDefault(candidate => candidate.Sequence == selectedSequence) ??
                       _reboundRunHistory.First();
             selectedSequence = run.Sequence;
@@ -6681,7 +6622,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
     }
 
-    private void ClearDiagnosticData_OnClick(object sender, RoutedEventArgs e)
+    private async void ClearDiagnosticData_OnClick(object sender, RoutedEventArgs e)
     {
         if (ShowThemedMessage(
                 T("ClearDiagnosticData"),
@@ -6695,32 +6636,20 @@ public partial class MainWindow : Window, IEngineObservationHooks
             return;
         }
 
+        StopResponsivenessMonitoring();
         try
         {
-            Interlocked.Exchange(ref _engine.DiagnosticClearInProgressReference(), 1);
-            StopResponsivenessMonitoring();
-            Interlocked.Increment(ref _engine.CalibrationWriteGenerationReference());
-            FlushCalibrationWrites();
-            _calibrationMetricsStore.Delete();
-            _diagnosticLog.Delete();
-            _processIoCalibrationTracker.Reset();
-            _processCpuCalibrationTracker.Reset();
-            _activityThresholdShadowTracker.Reset();
-            _activityThresholdShadowStates = Array.Empty<ActivityThresholdShadowState>();
-            _engine.ResetPreviewTransitions();
-            _lastCandidateCalibrations.Clear();
-            _lastMonitoringCalibrationAt = null;
-            _lastLargeMemoryOpportunityAt = null;
-            _state.Status = T("DiagnosticDataCleared");
-        }
-        catch (Exception exception)
-        {
-            _state.Status = TF("ClearDiagnosticDataFailureFormat", exception.Message);
-            _diagnosticLog.Warning("Unable to clear diagnostic data.", exception);
+            var response = await _engineClient!.ClearDiagnosticDataAsync();
+            var result = response.StateResult;
+            if (result is { Code: StateResultCode.Success })
+            {
+                _lastMonitoringCalibrationAt = null;
+                _state.Status = T("DiagnosticDataCleared");
+            }
+            else _state.Status = TF("ClearDiagnosticDataFailureFormat", result?.Error ?? result?.Code.ToString() ?? response.Status.ToString());
         }
         finally
         {
-            Interlocked.Exchange(ref _engine.DiagnosticClearInProgressReference(), 0);
             if (_settings.DiagnosticDataCollectionEnabled) StartResponsivenessMonitoring();
         }
     }
@@ -6989,10 +6918,10 @@ public partial class MainWindow : Window, IEngineObservationHooks
         RequestProcessRefresh();
     }
 
-    private void ClearLegacyBenefitLearning_OnClick(object sender, RoutedEventArgs e)
+    private async void ClearLegacyBenefitLearning_OnClick(object sender, RoutedEventArgs e)
     {
         if (_state.IsBusy) return;
-        var legacyRecordCount = _applicationBackoffTracker.LearningRecords.Count(record =>
+        var legacyRecordCount = _learningData.Records.Count(record =>
             record.ValidSampleCount <= 0);
         if (legacyRecordCount == 0) return;
         if (ShowThemedMessage(
@@ -7007,9 +6936,9 @@ public partial class MainWindow : Window, IEngineObservationHooks
             return;
         }
 
-        var removed = _applicationBackoffTracker.RemoveLegacyOnlyLearning();
-        if (removed == 0) return;
-        SaveBenefitLearning();
+        var result = await ChangeLearningAsync(new(LearningAction.RemoveLegacy));
+        if (result is not { Code: StateResultCode.Success }) return;
+        var removed = result.Removed;
         UpdateBenefitLearningStatus();
         _state.Status = TF("LegacyBenefitLearningClearedFormat", removed);
         RequestProcessRefresh();
@@ -7041,9 +6970,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
                 settings.StableAnchorSettings = settings.StableAnchorSettings.ToList();
             })) return;
 
-        _applicationBackoffTracker.ClearLearning();
-        _dismissedSuggestionIds.Clear();
-        SaveBenefitLearning();
+        if (await ChangeLearningAsync(new(LearningAction.ClearAll)) is not { Code: StateResultCode.Success }) return;
         UpdateBenefitLearningStatus();
         _state.Status = T("BenefitLearningCleared");
         RequestProcessRefresh();
@@ -7052,7 +6979,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private async void ClearApplicationBenefitLearning_OnClick(object sender, RoutedEventArgs e)
     {
         if (_state.IsBusy || sender is not Button { Tag: BenefitLearningRow row }) return;
-        var records = _applicationBackoffTracker.LearningRecords
+        var records = _learningData.Records
             .Where(record => string.Equals(
                 record.FamilyKey,
                 row.FamilyKey,
@@ -7094,20 +7021,15 @@ public partial class MainWindow : Window, IEngineObservationHooks
                 settings.StableAnchorSettings = settings.StableAnchorSettings.ToList();
             })) return;
 
-        var suggestionIds = records
-            .Where(record => !string.IsNullOrWhiteSpace(record.ComponentKey))
-            .Select(ProtectionSuggestionPolicy.SuggestionId)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var removed = _applicationBackoffTracker.RemoveLearningForFamily(row.FamilyKey);
-        if (removed == 0) return;
-        _dismissedSuggestionIds.RemoveWhere(suggestionIds.Contains);
+        var result = await ChangeLearningAsync(new(LearningAction.RemoveFamilies, [row.FamilyKey]));
+        if (result is not { Code: StateResultCode.Success }) return;
+        var removed = result.Removed;
         _displayedProtectionSuggestions = _displayedProtectionSuggestions
             .Where(suggestion => !string.Equals(
                 suggestion.FamilyKey,
                 row.FamilyKey,
                 StringComparison.OrdinalIgnoreCase))
             .ToArray();
-        SaveBenefitLearning();
         UpdateBenefitLearningStatus();
         _state.Status = TF("ApplicationBenefitLearningClearedFormat", row.Application, removed);
         RequestProcessRefresh();
@@ -7115,7 +7037,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
 
     private void UpdateBenefitLearningStatus()
     {
-        var records = _applicationBackoffTracker.LearningRecords;
+        IReadOnlyList<ApplicationBenefitLearningRecord> records = _learningData.Records;
         var learnedFamilyCount = records
             .Where(record => record.ValidSampleCount > 0)
             .Select(record => record.FamilyKey)
@@ -7200,7 +7122,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
             .GroupBy(candidate => candidate.FamilyKey, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.First(), StringComparer.OrdinalIgnoreCase);
         return ProtectionSuggestionPolicy.Create(
-                _applicationBackoffTracker.LearningRecords,
+                _learningData.Records,
                 _dismissedSuggestionIds)
             .Where(suggestion =>
                 !string.IsNullOrWhiteSpace(suggestion.ExecutablePath) &&
@@ -7279,13 +7201,12 @@ public partial class MainWindow : Window, IEngineObservationHooks
         NavigateToHistoryAnalysis("Learning");
     }
 
-    private void MarkProtectionSuggestionsViewed()
+    private async Task MarkProtectionSuggestionsViewedAsync()
     {
         if (_currentProtectionSuggestions.Count == 0) return;
         _displayedProtectionSuggestions = _currentProtectionSuggestions.ToArray();
-        foreach (var suggestion in _displayedProtectionSuggestions)
-            _dismissedSuggestionIds.Add(suggestion.SuggestionId);
-        SaveBenefitLearning();
+        if (await ChangeLearningAsync(new(LearningAction.DismissSuggestions,
+            _displayedProtectionSuggestions.Select(suggestion => suggestion.SuggestionId).ToArray())) is not { Code: StateResultCode.Success }) return;
         _currentProtectionSuggestions = Array.Empty<ProtectionSuggestion>();
         RefreshOverviewAttention(0);
         ReviewProtectionSuggestionsButton.IsEnabled = !_state.IsBusy;
@@ -7549,7 +7470,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
     private void StableAnchorCancel_OnClick(object sender, RoutedEventArgs e) =>
         StableAnchorPopup.IsOpen = false;
 
-    private void StableAnchorResetLearning_OnClick(object sender, RoutedEventArgs e)
+    private async void StableAnchorResetLearning_OnClick(object sender, RoutedEventArgs e)
     {
         var row = _editingStableAnchorRow;
         if (row is null || row.IsFixedAnchor || StableAnchorAdaptiveButton.IsChecked != true ||
@@ -7563,9 +7484,8 @@ public partial class MainWindow : Window, IEngineObservationHooks
             negativeText: T("Cancel"),
             destructiveAffirmative: true);
         if (confirmation != MessageBoxResult.Yes ||
-            !_applicationBackoffTracker.ResetStableAnchorLearning(row.ScopeKey)) return;
+            await ChangeLearningAsync(new(LearningAction.ResetStableAnchor, [row.ScopeKey])) is not { Code: StateResultCode.Success }) return;
 
-        SaveBenefitLearning();
         StableAnchorPopup.IsOpen = false;
         RefreshBenefitLearningAnalysis();
         RequestProcessRefresh();
@@ -7578,6 +7498,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         var row = _editingStableAnchorRow;
         if (row is null || string.IsNullOrWhiteSpace(row.ScopeKey)) return;
         var fixedMode = StableAnchorFixedButton.IsChecked == true;
+        if (!await QueryLearningDataAsync()) return;
         // Validate against current backend data even when the displayed rows were deferred.
         // Do not replace the bound collection here: that can close the editor and reset its draft.
         var currentRow = CreateBenefitLearningRows().FirstOrDefault(candidate =>
@@ -7662,8 +7583,8 @@ public partial class MainWindow : Window, IEngineObservationHooks
 
     private IEnumerable<BenefitLearningRow> CreateBenefitLearningRows()
     {
-        var learningRecords = _applicationBackoffTracker.LearningRecords;
-        var familyStableRecordsSnapshot = _applicationBackoffTracker.FamilyStableLearningRecords;
+        var learningRecords = _learningData.Records;
+        var familyStableRecordsSnapshot = _learningData.FamilyStableRecords;
         var stableSettings = _settings.IntelligentCandidateSelection
             ? _settings.ResolveStableStateSuppressionSettings()
             : null;
@@ -7685,7 +7606,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
                 stableProtection,
                 _candidateIdleReadiness,
                 familyStableRecordsSnapshot,
-                _applicationBackoffTracker.NaturalStableScopeRequests(stableSnapshotObservedAt))
+                _learningData.ScopeRequests)
             .ToDictionary(snapshot => snapshot.ScopeKey, StringComparer.OrdinalIgnoreCase);
         var suggestionFamilies = _displayedProtectionSuggestions
             .Concat(_currentProtectionSuggestions)
@@ -8204,7 +8125,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
 
     private string StableCandidateSummary(string familyKey, double observationMinutes)
     {
-        var statuses = _applicationBackoffTracker.StableCandidateStatuses
+        var statuses = _learningData.CandidateStatuses
             .Where(status => string.Equals(status.FamilyKey, familyKey, StringComparison.OrdinalIgnoreCase))
             .ToArray();
         if (statuses.Length == 0)
@@ -8921,20 +8842,9 @@ public partial class MainWindow : Window, IEngineObservationHooks
 
     private ProtectionRules CurrentProtectionRules() => (_processSnapshot.Settings ?? _engineClient?.LatestSnapshot?.Settings ?? new LocalSettings()).CreateProtectionRules();
 
-    private void SynchronizeApplicationRuleStates(
-        IReadOnlyList<ApplicationOptimizationRule> rules) => _engine.SynchronizeApplicationRuleStates(rules);
-
-    private void RestoreApplicationRuleDisplayStates(IReadOnlyList<ApplicationOptimizationRule> rules) => _engine.RestoreApplicationRuleDisplayStates(rules);
-
-    private ApplicationOptimizationRule? FindDueApplicationRule(
-        IReadOnlyList<ApplicationOptimizationRule> rules,
-        DateTimeOffset now) => _engine.FindDueApplicationRule(rules, now, _runtime);
-
-    private void ApplyCompletedApplicationRuleOutcome(ApplicationReboundOutcome outcome) => _engine.ApplyCompletedApplicationRuleOutcome(outcome);
-
     private bool _protectedListStale = true;
 
-    private void RefreshProtectedList()
+    private async void RefreshProtectedList()
     {
         // UI-only list whose sizes change on every sample. Rebuilding it while nobody can see it
         // (window in the tray, other page) re-templates every group each 3 s and, with an
@@ -8946,6 +8856,8 @@ public partial class MainWindow : Window, IEngineObservationHooks
             return;
         }
         if (_openApplicationRulePopups.Count > 0 || ExpansionMotion.IsAnyAnimationActive) return;
+        if (!await QueryRuleStatesAsync()) return;
+        if (!ProtectionPage.IsVisible || _openApplicationRulePopups.Count > 0 || ExpansionMotion.IsAnyAnimationActive) return;
         _protectedListStale = false;
         var expandedKeys = _state.ProtectedApplications
             .Where(group => group.IsExpanded)
@@ -9156,81 +9068,9 @@ public partial class MainWindow : Window, IEngineObservationHooks
                 targetDetail));
     }
 
-    private string FormatApplicationRuleNextCheck(
-        ApplicationOptimizationRule rule,
-        ApplicationOptimizationRuleExecutionState state,
-        IReadOnlyList<ApplicationOptimizationRuleTargetMatch> matches,
-        DateTimeOffset now)
-    {
-        if (!rule.Enabled) return T("ApplicationRuleDisabled");
-        if (matches.Count == 0) return T("ApplicationRuleNextTargetRunning");
-        if (rule.TriggerMode == ApplicationOptimizationRuleTriggerMode.FollowAutomatic)
-            return _settings.AutoOptimization
-                ? T("ApplicationRuleNextAutomaticOptimization")
-                : T("ApplicationRuleAutomaticOptimizationDisabled");
-
-        var decisions = _applicationRuleRuntime.GetTargetDecisions(
-            rule,
-            _families,
-            ApplicationRuleMuseRamStartedAt(),
-            now);
-        var delayExecutionLimit = rule.RepeatIndefinitely
-            ? int.MaxValue
-            : Math.Clamp(rule.ExecutionCount, 1, 10);
-        var delayTargetsRemain = (rule.Targets ?? new List<ApplicationOptimizationRuleTarget>())
-            .Any(target => _applicationRuleRuntime.GetTargetState(rule, target).DelayExecutionsCompleted < delayExecutionLimit);
-        if (rule.DelayTriggerEnabled && !delayTargetsRemain)
-            return T("ApplicationRuleCompleted");
-
-        DateTimeOffset? nextDelayAt = null;
-        foreach (var decision in decisions)
-        {
-            var targetState = _applicationRuleRuntime.GetTargetState(rule, decision.Target);
-            if (!rule.DelayTriggerEnabled || targetState.DelayExecutionsCompleted >= delayExecutionLimit)
-                continue;
-
-            var anchor = rule.DelayAnchor == ApplicationOptimizationDelayAnchor.MuseRamStartup
-                ? ApplicationRuleMuseRamStartedAt()
-                : ApplicationRuleTargetStartedAt(
-                    ApplicationOptimizationRulePolicy.ResolveLaunchProcesses(decision.Target, decision.Matches));
-            if (anchor.HasValue)
-            {
-                var targetDueAt = anchor.Value.AddMinutes(Math.Clamp(rule.DelayMinutes, 1, 1440));
-                if (targetState.LastDelayExecutionAt is { } lastDelayExecutionAt)
-                    targetDueAt = new[]
-                    {
-                        targetDueAt,
-                        lastDelayExecutionAt.AddMinutes(Math.Clamp(rule.ExecutionIntervalMinutes, 1, 1440))
-                    }.Max();
-                if (targetDueAt > now && (nextDelayAt is null || targetDueAt < nextDelayAt.Value))
-                    nextDelayAt = targetDueAt;
-            }
-        }
-
-        if (nextDelayAt is { } nextDueAt)
-            return nextDueAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
-        if (rule.WorkingSetTriggerEnabled && decisions.Any(decision =>
-                decision.DelayDue && !decision.WorkingSetThresholdSatisfied))
-            return T("ApplicationRuleNextWorkingSet");
-        return T("ApplicationRuleNextRefresh");
-    }
-
-    private static DateTimeOffset? ApplicationRuleTargetStartedAt(
-        IEnumerable<ProcessSnapshot> processes)
-    {
-        var starts = processes
-            .Where(process => process.StartTimeFileTimeUtc is > 0)
-            .Select(process =>
-            {
-                try { return DateTimeOffset.FromFileTime(process.StartTimeFileTimeUtc!.Value); }
-                catch { return (DateTimeOffset?)null; }
-            })
-            .Where(value => value.HasValue)
-            .Select(value => value!.Value)
-            .OrderBy(value => value)
-            .ToArray();
-        return starts.Length == 0 ? null : starts[0];
-    }
+    private string FormatApplicationRuleNextCheck(ApplicationOptimizationRule rule,
+        RuleDisplayState state, IReadOnlyList<ApplicationOptimizationRuleTargetMatch> matches, DateTimeOffset now) =>
+        state.NextCheckAt is { } at ? at.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : T(state.NextCheckKey);
 
     private static bool ProtectedGroupsEqual(
         IReadOnlyList<ProtectedApplicationGroup> current,
@@ -9294,15 +9134,11 @@ public partial class MainWindow : Window, IEngineObservationHooks
         return true;
     }
 
-    private static string NormalizeExecutablePath(string path) => EngineHost.NormalizeExecutablePath(path);
-
-    private OptimizationRunContext CreateOptimizationRunContext(
-        LocalSettings settings,
-        bool manual,
-        bool scheduled,
-        bool longIdle = false,
-        bool applicationRule = false,
-        string? runId = null) => _engine.CreateOptimizationRunContext(settings, manual, scheduled, longIdle, applicationRule, runId);
+    private static string NormalizeExecutablePath(string path)
+    {
+        try { return System.IO.Path.GetFullPath(path.Trim()).TrimEnd(System.IO.Path.DirectorySeparatorChar); }
+        catch { return path.Trim(); }
+    }
 
     private void ApplyBusyState(bool isBusy)
     {
@@ -9382,16 +9218,8 @@ public partial class MainWindow : Window, IEngineObservationHooks
             elapsed.TotalMilliseconds,
             _state.IsBusy,
             _activeOptimizationRunId);
-        QueueCalibrationWrite(() => _calibrationMetricsStore.AppendResponsivenessStall(metric));
+        _ = _engineClient!.RecordUiCalibrationAsync(new(Stall: metric));
     }
-
-    private void QueueCalibrationWrite(Action write) => _engine.QueueCalibrationWrite(write);
-
-    private void FlushCalibrationWrites() => _engine.FlushCalibrationWrites();
-
-    private void DrainSustainedReleaseOutcomes() => _engine.DrainSustainedReleaseOutcomes();
-
-    private void RecordProcessActivitySamples(DateTimeOffset now) => _engine.RecordProcessActivitySamples(this, now);
 
     private async Task<bool> TryUpdateSettingsAsync(Action<LocalSettings> mutate, params SettingsEffect[] effects)
     {
@@ -9409,9 +9237,6 @@ public partial class MainWindow : Window, IEngineObservationHooks
         return false;
     }
 
-    private void LoadRuntimeProgress(RuntimeProgressDocument progress, DateTimeOffset now) =>
-        _runtime.LoadRuntimeProgress(progress, now, ReportRestoredMetric);
-
     private void ReportRestoredMetric(string metric, long bytes)
     {
         switch (metric)
@@ -9423,39 +9248,25 @@ public partial class MainWindow : Window, IEngineObservationHooks
         }
     }
 
-    private void LoadReboundHistory(ReboundHistoryDocument document) => _engine.LoadReboundHistory(document);
+    private Task AddHistoryAsync(string resourceKey, params object?[] arguments) =>
+        AddHistoryAsync(ActivityHistoryEntry.Create(resourceKey, arguments));
 
-    private void SaveReboundHistoryIfDue(DateTimeOffset now, bool force = false) => _engine.SaveReboundHistoryIfDue(now, force);
-
-    private void RestorePendingRuntimeProgress(
-        OptimizationSettings settings,
-        DateTimeOffset now) => _engine.RestorePendingRuntimeProgress(settings, now);
-
-    private void SaveRuntimeProgressIfDue(bool force = false) => _engine.SaveRuntimeProgressIfDue(this, force);
-
-    private RuntimeProgressDocument CaptureRuntimeProgress(DateTimeOffset now) => _engine.CaptureRuntimeProgress(this, now);
-
-    private void SaveBenefitLearning() => _engine.SaveBenefitLearning();
-
-    private void AddHistory(string resourceKey, params object?[] arguments) =>
-        AddHistory(ActivityHistoryEntry.Create(resourceKey, arguments));
-
-    private void AddHistoryNested(
+    private Task AddHistoryNestedAsync(
         string resourceKey,
         string nestedResourceKey,
         IReadOnlyList<object?> nestedArguments) =>
-        AddHistory(ActivityHistoryEntry.Create(
+        AddHistoryAsync(ActivityHistoryEntry.Create(
             resourceKey,
             new object?[] { string.Empty },
             nestedResourceKey,
             nestedArguments));
 
-    private void AddHistory(ActivityHistoryEntry entry)
+    private async Task AddHistoryAsync(ActivityHistoryEntry entry)
     {
-        _engine.InsertActivityHistory(entry);
+        var response = await _engineClient!.AddActivityHistoryAsync(entry, entry.Format(_uiLanguage));
+        if (response.History is not { } history) return;
+        _activityHistory = history;
         RefreshActivityHistory();
-        _engine.SaveActivityHistory();
-        _diagnosticLog.Info(entry.Format(_uiLanguage));
     }
 
     private void RefreshActivityHistory()
@@ -9492,7 +9303,7 @@ public partial class MainWindow : Window, IEngineObservationHooks
         var metric = new MonitoringCalibrationMetric(
             now,
             _lastProcessCaptureDuration.TotalMilliseconds,
-            _runtime.MonitoringInterval.TotalSeconds,
+            (_engineClient?.LatestSnapshot?.MonitoringInterval ?? MonitoringIntervalPolicy.IdleInterval).TotalSeconds,
             _families.Sum(family => family.Processes.Count),
             _families.Count,
             _settings.AutoOptimization,
@@ -9518,12 +9329,8 @@ public partial class MainWindow : Window, IEngineObservationHooks
             OtherMilliseconds = _lastProcessCaptureDiagnostics.OtherMilliseconds
         };
         _lastMonitoringCalibrationAt = now;
-        QueueCalibrationWrite(() => _calibrationMetricsStore.AppendMonitoring(metric));
+        _ = _engineClient!.RecordUiCalibrationAsync(new(Monitoring: metric));
     }
-
-    private void PruneLastTrimHistory(
-        IReadOnlyList<ProcessSnapshot> currentProcesses,
-        DateTimeOffset now) => _engine.PruneLastTrimHistory(currentProcesses, now);
 
     /// <summary>Line chevron for expanders: points right when collapsed, turns down when open.</summary>
     private System.Windows.Shapes.Path CreateChevronIcon(double size)
@@ -9959,7 +9766,12 @@ public partial class MainWindow : Window, IEngineObservationHooks
 
     private void DrainRuntimeRefresh()
     {
-        var drain = _runtime.DrainRefreshAsync();
+        var drain = DrainAsync();
+        async Task DrainAsync()
+        {
+            await _runtime.DrainRefreshAsync();
+            if (_engineClient is not null) await _engineClient.DrainStateRequestsAsync();
+        }
         if (!drain.IsCompleted)
         {
             var frame = new DispatcherFrame();

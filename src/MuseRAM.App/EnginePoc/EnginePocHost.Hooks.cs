@@ -26,23 +26,6 @@ internal sealed partial class EnginePocHost
         return false;
     }
 
-    private readonly MemoryCompositionReader _compositionReader = new();
-    public MemoryComposition? ReadComposition()
-    {
-        try { return _compositionReader.Read(_engine.CurrentMemory, _engine.ProcessSampler.LastCaptureTotals); }
-        catch (Exception exception)
-        {
-            Log.Warning("Memory composition could not be read.", exception);
-            return null;
-        }
-    }
-
-    public bool IsHealthWindowVisible => false;
-    public void KeepHealthSelfReading() { }
-    public void AfterHealthStored() { }
-    public void AfterRuleStatesObserved() { }
-    public void AfterReboundHistoryObserved() { }
-    public void AfterBenefitLearningObserved() { }
     public void AfterLongTermRetryPermissionsUpdated(MemorySnapshot memory) => UpdateMetricsIfDue(memory);
     // These two observations were embedded in the window's metric rendering. They mutate
     // tracker state, so the headless version must keep them even though it renders no text.

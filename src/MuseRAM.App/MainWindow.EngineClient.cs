@@ -30,8 +30,10 @@ public partial class MainWindow
         if (!_coreSnapshotRestored)
         {
             _coreSnapshotRestored = true;
+            RefreshLearningData();
+            RefreshHistoryData();
             _state.LastResult = snapshot.LastResult is { } result
-                ? FormatOptimizationResult(new EngineHost.OptimizationResultDisplay(result.WorkingSetReductionBytes, result.NetAvailableBytes))
+                ? FormatOptimizationResult(new EngineOptimizationResult(result.WorkingSetReductionBytes, result.NetAvailableBytes))
                 : T(snapshot.LastResultFallbackKey);
             _state.RecentTrim = snapshot.RecentTrimBytes is { } recent ? FormatMetricBytes(recent)
                 : snapshot.LastResultFallbackKey == "RuntimeNotRun" ? FormatMetricBytes(0) : "--";

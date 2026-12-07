@@ -194,8 +194,11 @@ public sealed class EngineRunCommandTests
             Assert.False(runtime.IsBusy);
             Assert.Single(engine.ActivityHistory);
             Assert.Equal("PlanNoCandidates", engine.HistoryStore.Load()[0].ResourceKey);
+            // The refresh inside the run also reports observation changes; the run events keep their exact order.
+            var observation = new[] { EngineEventKind.RuleStatesChanged, EngineEventKind.ReboundHistoryChanged, EngineEventKind.BenefitLearningChanged };
             Assert.Equal(new[] { EngineEventKind.RunStarted, EngineEventKind.Status, EngineEventKind.Plan,
-                EngineEventKind.ResultFallback, EngineEventKind.HistoryAdded, EngineEventKind.RunCompleted }, events.Select(item => item.Code));
+                EngineEventKind.ResultFallback, EngineEventKind.HistoryAdded, EngineEventKind.RunCompleted },
+                events.Select(item => item.Code).Where(code => !observation.Contains(code)));
             Assert.Equal(EngineRunResultCode.NoCandidates, events.Last().RunResult);
             events.Clear();
             Assert.Equal(EngineRunResultCode.NoTargets, (await client.GlobalReclaimAsync()).Run!.Code);

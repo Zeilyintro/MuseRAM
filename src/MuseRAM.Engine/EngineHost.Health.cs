@@ -8,12 +8,30 @@ public sealed partial class EngineHost
     private readonly HealthAccumulator _healthAccumulator = new();
     private readonly HealthDataStore _healthStore = new(AppDataPaths.HealthDirectory);
     private readonly object _healthStoreGate = new();
+    private readonly MemoryCompositionReader _healthCompositionReader = new();
+    internal bool HealthWindowVisible { get; set; }
+    internal Action<Action>? PostToOwner { get; set; }
     internal HealthAccumulator HealthAccumulator => _healthAccumulator;
 
     internal void ObserveHealth()
     {
         if (_currentMemory.TotalPhysicalBytes == 0) return;
         _subsystemHooks?.KeepHealthSelfReading();
+        MemoryComposition? composition;
+        if (_subsystemHooks is { } hooks) composition = hooks.ReadComposition();
+        else
+        {
+            try { composition = _healthCompositionReader.Read(_currentMemory, _processSampler.LastCaptureTotals); }
+            catch (Exception exception)
+            {
+                _diagnosticLog.Warning("Memory composition could not be read.", exception);
+                composition = null;
+            }
+        }
+        var sampledAt = DateTimeOffset.UtcNow;
+        var selfBytes = _processSampler.LastSelfPrivateWorkingSetBytes;
+        StateEvent?.Invoke(() => new(Protocol.EngineEventKind.HealthSampled,
+            HealthSample: new(sampledAt, selfBytes, composition)));
         HealthHour? finished;
         try
         {
@@ -21,9 +39,9 @@ public sealed partial class EngineHost
                 DateTimeOffset.Now,
                 _currentMemory,
                 _families,
-                _subsystemHooks?.ReadComposition(),
+                composition,
                 _processSampler.LastSelfPrivateWorkingSetBytes,
-                _subsystemHooks?.IsHealthWindowVisible ?? false);
+                _subsystemHooks?.IsHealthWindowVisible ?? HealthWindowVisible);
         }
         catch (Exception exception)
         {
@@ -39,6 +57,7 @@ public sealed partial class EngineHost
                 store.Prune(DateTimeOffset.Now);
             }, "append");
             _subsystemHooks?.AfterHealthStored();
+            PostToOwner?.Invoke(() => NotifyStateEvent(Protocol.EngineEventKind.HealthStored));
         });
     }
 

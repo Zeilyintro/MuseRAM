@@ -56,6 +56,7 @@ public sealed partial class EngineHost
         var candidateObservedAt = DateTimeOffset.Now;
         _candidateIdleReadiness = _candidateIdleTracker.Observe(_families, candidateIdleSettings, candidateObservedAt);
         _taskActivityTracker.Observe(_families, candidateObservedAt);
+        NotifyStateEvent(Protocol.EngineEventKind.RuleStatesChanged);
         hooks.AfterRuleStatesObserved();
         var learningRevision = _applicationBackoffTracker.LearningRevision;
         _applicationBackoffTracker.Observe(
@@ -76,6 +77,7 @@ public sealed partial class EngineHost
         SynchronizeReboundRunHistory(reboundObservedAt);
         SynchronizeGlobalReclaimRunHistory(reboundObservedAt);
         SaveReboundHistoryIfDue(reboundObservedAt);
+        NotifyStateEvent(Protocol.EngineEventKind.ReboundHistoryChanged);
         hooks.AfterReboundHistoryObserved();
         var activityProtection = CurrentProtectionRules();
         var activityProtectionContext = activityProtection.CreateContext(
@@ -153,6 +155,7 @@ public sealed partial class EngineHost
         }
         if (_applicationBackoffTracker.LearningRevision != learningRevision)
             SaveBenefitLearning();
+        NotifyStateEvent(Protocol.EngineEventKind.BenefitLearningChanged);
         hooks.AfterBenefitLearningObserved();
         _applicationBackoffTracker.UpdateLongTermRetryPermissions(
             _families,

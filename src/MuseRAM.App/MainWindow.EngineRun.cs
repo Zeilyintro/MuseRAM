@@ -10,6 +10,23 @@ public partial class MainWindow
         if (_exitRequested) return;
         switch (notification.Code)
         {
+            case EngineEventKind.HealthSampled:
+                ApplyHealthSample(notification.HealthSample!);
+                break;
+            case EngineEventKind.HealthStored:
+                RefreshHealthBadge();
+                if (HealthPage.IsVisible) RefreshHealthReport();
+                break;
+            case EngineEventKind.RuleStatesChanged:
+                RefreshProtectedList();
+                RefreshApplicationRuleList();
+                break;
+            case EngineEventKind.ReboundHistoryChanged:
+                UpdateApplicationReboundSummary();
+                break;
+            case EngineEventKind.BenefitLearningChanged:
+                RefreshLearningData();
+                break;
             case EngineEventKind.Thawed:
                 ApplyThawed(notification.Thawed!);
                 break;
@@ -40,7 +57,7 @@ public partial class MainWindow
                 UpdateApplicationReboundSummary();
                 break;
             case EngineEventKind.HistoryAdded:
-                RefreshActivityHistory();
+                RefreshHistoryData();
                 break;
         }
     }

@@ -50,9 +50,12 @@ public static class EngineMessageCodec
                     ValidPlan(notification.Plan) && (notification.Arguments is null || notification.Arguments.All(arg =>
                         arg is not null && Enum.IsDefined(arg.Kind))),
                 EngineMessageKind.Request => message.Request is not null && message.RequestId.HasValue && Enum.IsDefined(message.Request.Command) &&
-                    (message.Request.Optimize?.Target is not { } target || !string.IsNullOrWhiteSpace(target.FamilyKey)),
+                    (message.Request.Optimize?.Target is not { } target || !string.IsNullOrWhiteSpace(target.FamilyKey)) &&
+                    (message.Request.Learning is not { } learning || Enum.IsDefined(learning.Action)) &&
+                    (message.Request.UiLog is not { } uiLog || Enum.IsDefined(uiLog.Level)),
                 EngineMessageKind.Response => message.Response is not null && message.RequestId.HasValue &&
                     Enum.IsDefined(message.Response.Status) &&
+                    (message.Response.StateResult is not { } stateResult || Enum.IsDefined(stateResult.Code)) &&
                     (message.Response.ProcessSnapshot is not { } queriedProcesses ||
                         queriedProcesses.Revision == message.Revision && queriedProcesses.Families is not null) &&
                     (message.Response.Run is not { } run || Enum.IsDefined(run.Code) && ValidPlan(run.Plan)) && (message.Response.Snapshot is not { } queried ||

@@ -30,6 +30,7 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
     {
         _engine = engine;
         _context = context;
+        engine.PostToOwner = action => context.Post(_ => action(), null);
         _observationHooks = observationHooks;
         _yieldForRender = yieldForRender ?? (() => default);
         engine.YieldForRender = _yieldForRender;

@@ -19,7 +19,7 @@ public partial class MainWindow
     {
         ResumeFreezesLeftByPreviousRun();
         if (System.Windows.Application.Current is { } application)
-            application.SessionEnding += (_, _) => _runtime.OnSessionEnding();
+            application.SessionEnding += (_, _) => _ = _engineClient!.SessionEndingAsync();
     }
 
     private void UpdateFreezeMenuItems(ProcessRow? row)

@@ -89,7 +89,20 @@ public sealed partial class EngineClient : IDisposable
     public Task<EngineResponse> GlobalReclaimAsync() =>
         SendAsync(new(EngineRequestKind.GlobalReclaim), Timeout.InfiniteTimeSpan);
 
-    private async Task<EngineResponse> SendAsync(EngineRequest request, TimeSpan timeout)
+    private Task<EngineResponse> SendAsync(EngineRequest request, TimeSpan timeout)
+    {
+        // UI responsiveness and update logging may originate on a worker. Pending requests
+        // still belong exclusively to the client context, just like responses and timeouts.
+        var completion = new TaskCompletionSource<EngineResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _context.Post(async _ =>
+        {
+            try { completion.TrySetResult(await SendOnContextAsync(request, timeout)); }
+            catch (Exception exception) { completion.TrySetException(exception); }
+        }, null);
+        return completion.Task;
+    }
+
+    private async Task<EngineResponse> SendOnContextAsync(EngineRequest request, TimeSpan timeout)
     {
         if (_closed || _channel.IsClosed) return new(EngineResponseStatus.ChannelClosed);
         if (ConnectionStatus == EngineResponseStatus.ProtocolMismatch) return new(EngineResponseStatus.ProtocolMismatch);

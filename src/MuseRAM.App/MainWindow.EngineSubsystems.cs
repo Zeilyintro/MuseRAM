@@ -4,7 +4,7 @@ using MuseRAM.Engine.Protocol;
 
 namespace MuseRAM.App;
 
-public partial class MainWindow : IEngineSubsystemHooks
+public partial class MainWindow
 {
     private void ApplyThawed(EngineThawed notification)
     {
@@ -23,16 +23,10 @@ public partial class MainWindow : IEngineSubsystemHooks
         }
     }
 
-    void IEngineSubsystemHooks.KeepHealthSelfReading() => KeepHealthSelfReading();
-    MemoryComposition? IEngineSubsystemHooks.ReadComposition() => ReadComposition();
-    bool IEngineSubsystemHooks.IsHealthWindowVisible => IsVisible && WindowState != WindowState.Minimized;
-
-    void IEngineSubsystemHooks.AfterHealthStored()
+    private void ApplyHealthSample(HealthSampleData sample)
     {
-        Dispatcher.BeginInvoke(() =>
-        {
-            RefreshHealthBadge();
-            if (HealthPage.IsVisible) RefreshHealthReport();
-        });
+        KeepHealthSelfReading(sample.At, sample.SelfPrivateWorkingSetBytes);
+        _currentComposition = sample.Composition;
+        if (!_compositionAverage && HealthPage.IsVisible) RenderComposition();
     }
 }

@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using MuseRAM.Core;
+using MuseRAM.Engine.Protocol;
 using Clipboard = System.Windows.Clipboard;
 
 namespace MuseRAM.App;
@@ -59,7 +60,6 @@ public sealed record HealthTopRow(
 public partial class MainWindow
 {
     private static readonly TimeSpan HealthBadgeStartupDelay = TimeSpan.FromSeconds(30);
-    private HealthAccumulator _healthAccumulator => _engine.HealthAccumulator;
     private int _healthRangeHours = 168;
     private int _healthRefreshVersion;
     private string _healthReportText = string.Empty;
@@ -78,6 +78,8 @@ public partial class MainWindow
     private void InitializeHealth()
     {
         _runtime.PruneHealth();
+        _ = _engineClient!.SetHealthWindowVisibleAsync(IsVisible && WindowState != WindowState.Minimized);
+        StateChanged += (_, _) => _ = _engineClient!.SetHealthWindowVisibleAsync(IsVisible && WindowState != WindowState.Minimized);
         var timer = new DispatcherTimer { Interval = HealthBadgeStartupDelay };
         timer.Tick += (_, _) =>
         {
@@ -104,6 +106,7 @@ public partial class MainWindow
         // The tray should not keep a week of parsed hours around.
         IsVisibleChanged += (_, _) =>
         {
+            _ = _engineClient!.SetHealthWindowVisibleAsync(IsVisible && WindowState != WindowState.Minimized);
             if (!IsVisible) DropHealthData();
         };
         HealthTopBars.ItemActivated += (_, index) => ToggleHealthDetail(index);
@@ -116,22 +119,12 @@ public partial class MainWindow
         _healthReport = null;
     }
 
-    /// <summary>Called after each process capture, with the families it produced.</summary>
-    private void ObserveHealth() => _engine.ObserveHealth();
-
-    /// <summary>Writes the hour so far on exit; a later start in the same hour is merged on read.</summary>
-    private void FlushHealth() => _engine.FlushHealth();
-
-    private void RunHealthStore(Action<HealthDataStore> action, string operation) => _engine.RunHealthStore(action, operation);
-
-    /// <summary>Stored hours plus the hour in progress, so a fresh install shows something at once.</summary>
-    private IReadOnlyList<HealthHour> LoadHealthHours(DateTimeOffset now, HealthHour? live) => _engine.LoadHealthHours(now, live);
-
     private async void RefreshHealthBadge()
     {
         var now = DateTimeOffset.Now;
-        var live = _healthAccumulator.Snapshot();
-        var report = await Task.Run(() => HealthReportBuilder.Build(LoadHealthHours(now, live), now, 168));
+        var response = await _engineClient!.GetHealthHoursAsync(now);
+        if (response.HealthHours is not { } hours) return;
+        var report = await Task.Run(() => HealthReportBuilder.Build(hours, now, 168));
         ApplyHealthBadge(HealthBadgeCount(CreateObservationRows(report, report)));
     }
 
@@ -238,10 +231,11 @@ public partial class MainWindow
         var version = ++_healthRefreshVersion;
         var now = DateTimeOffset.Now;
         var range = _healthRangeHours;
-        var live = _healthAccumulator.Snapshot();
+        var response = await _engineClient!.GetHealthHoursAsync(now);
+        if (response.HealthHours is not { } queriedHours) return;
         var (report, weekly, hours) = await Task.Run(() =>
         {
-            var hours = LoadHealthHours(now, live);
+            var hours = queriedHours;
             var selected = HealthReportBuilder.Build(hours, now, range);
             return (selected, range == 168 ? selected : HealthReportBuilder.Build(hours, now, 168), hours);
         });
@@ -449,11 +443,10 @@ public partial class MainWindow
     /// After each background capture: keeps its reading of MuseRAM itself for the trace (no extra
     /// sampling). Skipped while the page reads every second itself.
     /// </summary>
-    private void KeepHealthSelfReading()
+    private void KeepHealthSelfReading(DateTimeOffset at, long bytes)
     {
         if (_healthSelfTimer is not null) return;
-        var bytes = _processSampler.LastSelfPrivateWorkingSetBytes;
-        if (bytes > 0) HealthSelfLive.Add(DateTimeOffset.UtcNow, bytes, double.NaN);
+        if (bytes > 0) HealthSelfLive.Add(at, bytes, double.NaN);
     }
 
     private void SampleHealthSelf()
@@ -757,7 +750,7 @@ public partial class MainWindow
     private double? RetainedShare()
     {
         double released = 0, retained = 0;
-        foreach (var record in _applicationBackoffTracker.LearningRecords)
+        foreach (var record in _learningData.Records)
         {
             if (record.ValidSampleCount <= 0 || record.AverageReleasedBytes <= 0) continue;
             released += (double)record.AverageReleasedBytes * record.ValidSampleCount;
@@ -814,7 +807,7 @@ public partial class MainWindow
         }
     }
 
-    private void ClearHealthData_OnClick(object sender, RoutedEventArgs e)
+    private async void ClearHealthData_OnClick(object sender, RoutedEventArgs e)
     {
         var confirmation = ShowThemedMessage(
             T("HealthClearData"),
@@ -825,8 +818,7 @@ public partial class MainWindow
             negativeText: T("Cancel"),
             destructiveAffirmative: true);
         if (confirmation != MessageBoxResult.Yes) return;
-        RunHealthStore(store => store.Clear(), "clear");
-        _healthAccumulator.Reset();
+        if ((await _engineClient!.ClearHealthDataAsync()).StateResult is not { Code: StateResultCode.Success }) return;
         _state.Status = T("HealthDataCleared");
         RefreshHealthReport();
         RefreshHealthBadge();

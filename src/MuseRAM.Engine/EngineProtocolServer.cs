@@ -26,6 +26,7 @@ public sealed class EngineProtocolServer : IDisposable
         engine.CoreSnapshotChanged += Publish;
         runtime.RunEvent += PublishEvent;
         engine.FreezeEvent += PublishEvent;
+        engine.StateEvent += PublishEvent;
     }
 
     private async void Receive(EngineDecodeResult decoded)
@@ -52,7 +53,38 @@ public sealed class EngineProtocolServer : IDisposable
                     Response = new(EngineResponseStatus.InvalidMessage) });
                 return;
             }
-            if (message.Request?.Command == EngineRequestKind.GetLongIdleStatus)
+            if (message.Request?.Command == EngineRequestKind.ClearDiagnosticData)
+            {
+                var result = await _engine.ClearDiagnosticDataAsync();
+                _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
+                    Response = new(EngineResponseStatus.Success, StateResult: result) });
+            }
+            else if (message.Request is { Command: EngineRequestKind.RefreshObservation or EngineRequestKind.SampleMemory or
+                EngineRequestKind.ForegroundProcessChanged or EngineRequestKind.SessionEnding } runtimeRequest)
+            {
+                var code = StateResultCode.Success;
+                switch (runtimeRequest.Command)
+                {
+                    case EngineRequestKind.RefreshObservation:
+                        if (!await _runtime.RefreshSnapshotAsync(runtimeRequest.WaitForRefresh)) code = StateResultCode.NoChange;
+                        break;
+                    case EngineRequestKind.SampleMemory: _runtime.SampleMemory(); break;
+                    case EngineRequestKind.ForegroundProcessChanged when runtimeRequest.ProcessId is > 0:
+                        _runtime.OnForegroundProcess(runtimeRequest.ProcessId.Value); break;
+                    case EngineRequestKind.SessionEnding: _runtime.OnSessionEnding(); break;
+                    default: code = StateResultCode.InvalidRequest; break;
+                }
+                _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
+                    Response = new(EngineResponseStatus.Success, StateResult: new(code)) });
+            }
+            else if (message.Request is { Command: EngineRequestKind.ChangeLearning or EngineRequestKind.ClearDiagnosticData or
+                EngineRequestKind.ClearHealthData or EngineRequestKind.GetLearning or EngineRequestKind.GetHealthHours or
+                EngineRequestKind.GetActivityHistory or EngineRequestKind.AddActivityHistory or EngineRequestKind.RecordUiCalibration or EngineRequestKind.GetRuleStates or EngineRequestKind.GetReboundData or EngineRequestKind.ObserveReboundRate or EngineRequestKind.WriteUiLog or EngineRequestKind.SetHealthWindowVisible } stateRequest)
+            {
+                var response = ExecuteStateRequest(stateRequest);
+                _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId, Response = response });
+            }
+            else if (message.Request?.Command == EngineRequestKind.GetLongIdleStatus)
             {
                 _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
                     Response = new(EngineResponseStatus.Success, LongIdleStatus: _engine.GetLongIdleStatus()) });
@@ -112,6 +144,43 @@ public sealed class EngineProtocolServer : IDisposable
                     Revision = snapshot.Revision, Response = new(EngineResponseStatus.Success, snapshot) });
             }
         }
+    }
+
+    private StateCommandResult SetHealthWindowVisible(bool visible)
+    {
+        _engine.HealthWindowVisible = visible;
+        return new(StateResultCode.Success);
+    }
+
+    private StateCommandResult WriteUiLog(UiLogCommand command)
+    {
+        _engine.DiagnosticLog.WriteUiLog(command);
+        return new(StateResultCode.Success);
+    }
+
+    private EngineResponse ExecuteStateRequest(EngineRequest request)
+    {
+        var now = request.QueryTime ?? DateTimeOffset.Now;
+        var result = request.Command switch
+        {
+            EngineRequestKind.ChangeLearning when request.Learning is { } learning => _engine.ChangeLearning(learning),
+            EngineRequestKind.ClearDiagnosticData => _engine.ClearDiagnosticData(),
+            EngineRequestKind.SetHealthWindowVisible when request.HealthWindowVisible is { } visible => SetHealthWindowVisible(visible),
+            EngineRequestKind.ClearHealthData => _engine.ClearHealthData(),
+            EngineRequestKind.WriteUiLog when request.UiLog is { } log && Enum.IsDefined(log.Level) => WriteUiLog(log),
+            EngineRequestKind.AddActivityHistory when request.HistoryEntry is { } entry && request.HistoryLogText is { } log => _engine.AddActivityHistory(entry, log),
+            EngineRequestKind.RecordUiCalibration when request.UiCalibration is { } calibration => _engine.RecordUiCalibration(calibration),
+            EngineRequestKind.GetLearning or EngineRequestKind.GetHealthHours or EngineRequestKind.GetActivityHistory or EngineRequestKind.GetRuleStates or EngineRequestKind.GetReboundData => null,
+            EngineRequestKind.ObserveReboundRate when request.ReboundRate is not null => null,
+            _ => new StateCommandResult(StateResultCode.InvalidRequest)
+        };
+        return new(EngineResponseStatus.Success, StateResult: result,
+            Learning: request.Command is EngineRequestKind.GetLearning or EngineRequestKind.ChangeLearning ? _engine.GetLearning(now) : null,
+            HealthHours: request.Command == EngineRequestKind.GetHealthHours ? _engine.LoadHealthHours(now, _engine.HealthAccumulator.Snapshot()).ToArray() : null,
+            Rate: request.Command == EngineRequestKind.ObserveReboundRate && request.ReboundRate is { } rate ? _engine.ObserveReboundRate(rate) : null,
+            Rebound: request.Command == EngineRequestKind.GetReboundData ? _engine.GetReboundData(now, request.IncludeGlobalReclaim) : null,
+            Rules: request.Command == EngineRequestKind.GetRuleStates ? _engine.GetRuleStates(now) : null,
+            History: request.Command is EngineRequestKind.GetActivityHistory or EngineRequestKind.AddActivityHistory ? _engine.ActivityHistory.ToArray() : null);
     }
 
     public long EventsBuilt { get; private set; }
@@ -224,6 +293,10 @@ public sealed class EngineProtocolServer : IDisposable
             LastSuccessfulOptimizationAt = _engine.LastSuccessfulOptimizationAt,
             LastLongIdleEvaluationAt = _engine.LastLongIdleEvaluationAt,
             MemoryCapCount = _engine.MemoryCaps.CappedProcesses.Count,
+            BenefitLearningLoadError = _engine.BenefitLearningLoad.ErrorMessage,
+            BenefitLearningMigrated = _engine.BenefitLearningLoad.Migrated,
+            CaptureDurationMilliseconds = _engine.LastProcessCaptureDuration.TotalMilliseconds,
+            CaptureDiagnostics = _engine.LastProcessCaptureDiagnostics,
             FrozenCount = _engine.Freezes.FrozenApplications.Count
         };
     }
@@ -234,6 +307,7 @@ public sealed class EngineProtocolServer : IDisposable
         _engine.CoreSnapshotChanged -= Publish;
         _runtime.RunEvent -= PublishEvent;
         _engine.FreezeEvent -= PublishEvent;
+        _engine.StateEvent -= PublishEvent;
         _ = _runtime.ClientDisconnectedAsync();
         _channel.HostReceived -= Receive;
         _channel.HostClosed -= OnClosed;

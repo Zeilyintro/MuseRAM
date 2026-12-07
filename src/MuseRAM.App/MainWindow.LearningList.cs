@@ -72,7 +72,7 @@ public partial class MainWindow
     }
 
     /// <summary>Removes learning records of old versions only (fixed anchors and settings stay).</summary>
-    private void ClearStaleLearning_OnClick(object sender, RoutedEventArgs e)
+    private async void ClearStaleLearning_OnClick(object sender, RoutedEventArgs e)
     {
         var stale = StaleLearningRows();
         if (stale.Count == 0) return;
@@ -86,26 +86,14 @@ public partial class MainWindow
             negativeText: T("Cancel"),
             destructiveAffirmative: true);
         if (confirmation != MessageBoxResult.Yes) return;
-        var removed = 0;
-        foreach (var row in stale)
-        {
-            var records = _applicationBackoffTracker.LearningRecords
-                .Where(record => string.Equals(record.FamilyKey, row.FamilyKey, StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-            var suggestionIds = records
-                .Where(record => !string.IsNullOrWhiteSpace(record.ComponentKey))
-                .Select(ProtectionSuggestionPolicy.SuggestionId)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (_applicationBackoffTracker.RemoveLearningForFamily(row.FamilyKey) == 0) continue;
-            removed++;
-            _dismissedSuggestionIds.RemoveWhere(suggestionIds.Contains);
-        }
-        if (removed == 0) return;
+        var result = await ChangeLearningAsync(new(MuseRAM.Engine.Protocol.LearningAction.RemoveFamilies,
+            stale.Select(row => row.FamilyKey).ToArray()));
+        if (result is not { Code: MuseRAM.Engine.Protocol.StateResultCode.Success }) return;
+        var removed = result.FamiliesRemoved;
         var staleKeys = stale.Select(row => row.FamilyKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
         _displayedProtectionSuggestions = _displayedProtectionSuggestions
             .Where(suggestion => !staleKeys.Contains(suggestion.FamilyKey))
             .ToArray();
-        SaveBenefitLearning();
         UpdateBenefitLearningStatus();
         RefreshBenefitLearningAnalysis();
         _state.Status = TF("ClearStaleLearningDoneFormat", removed);
