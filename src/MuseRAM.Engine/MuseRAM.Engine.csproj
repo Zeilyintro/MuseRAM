@@ -8,6 +8,9 @@
     <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../MuseRAM.App/MuseRAM.App.csproj')), '&lt;Version&gt;([^&lt;]+)&lt;/Version&gt;').Groups[1].Value)</Version>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Needed only for Microsoft.Win32.SystemEvents. No UseWPF/UseWindowsForms: the guard tests check
+         that the compiled engine references no UI framework assembly. The executable supplies the runtime. -->
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <ProjectReference Include="..\MuseRAM.Core\MuseRAM.Core.csproj" />
     <InternalsVisibleTo Include="MuseRAM" />
     <InternalsVisibleTo Include="MuseRAM.App.Tests" />

@@ -173,7 +173,7 @@ public partial class MainWindow : Window
         InitializeTrayFlyout();
         InitializeCustomTitleBar();
         InitializeSelfTrim();
-        _engineLifetime.Prepare(EngineStartupStage.Subsystems, InitializeMemoryCaps, InitializeFreeze);
+        _engineLifetime.Prepare(EngineStartupStage.Subsystems);
         InitializeHealth();
         InitializePageTiming();
         ProtectionPage.IsVisibleChanged += (_, _) =>
@@ -5973,6 +5973,7 @@ public partial class MainWindow : Window
 
     private async void UpdateApplicationReboundSummary()
     {
+        if (DeferWhileHidden(HiddenStale.Rebound)) return;
         if (!await QueryReboundDataAsync(DateTimeOffset.Now)) return;
         IReadOnlyList<ApplicationReboundDetail> details = _reboundData.Details;
         _state.HasReboundDetails = details.Count > 0 || _reboundRunHistory.Count > 0;
@@ -8374,14 +8375,14 @@ public partial class MainWindow : Window
         _ = dialog.ShowDialog();
     }
 
-    private void OpenDataFolder_OnClick(object sender, RoutedEventArgs e)
+    private async void OpenDataFolder_OnClick(object sender, RoutedEventArgs e)
     {
         try
         {
-            System.IO.Directory.CreateDirectory(AppDataPaths.RootDirectory);
+            var directory = (await ReadConfigTransferAsync(new(ConfigTransferAction.EnsureDataDirectory))).Path!;
             Process.Start(new ProcessStartInfo
             {
-                FileName = AppDataPaths.RootDirectory,
+                FileName = directory,
                 UseShellExecute = true
             });
         }
@@ -9771,7 +9772,7 @@ public partial class MainWindow : Window
         async Task DrainAsync()
         {
             await _engineLifetime.CloseAsync(
-                () => _engineClient!.DrainStateRequestsAsync(), ShutdownMemoryCaps, () =>
+                () => _engineClient!.DrainStateRequestsAsync(), () => { }, () =>
                 {
                     _exitRequested = true;
                     _engineClient?.Dispose();

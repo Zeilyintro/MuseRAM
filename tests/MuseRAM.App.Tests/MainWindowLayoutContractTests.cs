@@ -3850,15 +3850,20 @@ public sealed class MainWindowLayoutContractTests
             MethodBody(code, "internal IReadOnlyList<NaturalStableStateSnapshot> ExcludeMemoryCapped", "return snapshots"));
         Assert.Contains("? ExcludeMemoryCapped(hooks, ApplyFirstBootStableReviewGate(hooks,", code);
         // No cap outlives MuseRAM.
-        // The window's exit drain hands its foreground-hook removal to the role, which runs it between
-        // BeginShutdown and SaveShutdownState (where every cap is lifted).
-        Assert.Contains("() => _engineClient!.DrainStateRequestsAsync(), ShutdownMemoryCaps, () =>", code);
+        // The role owns the foreground hook and removes it between BeginShutdown and SaveShutdownState
+        // (where every cap is lifted); the window no longer holds a hook and passes an empty callback.
+        Assert.Contains("() => _engineClient!.DrainStateRequestsAsync(), () => { }, () =>", code);
         var close = MethodBody(code, "private async Task CloseCoreAsync(", "private void Step(");
+        Assert.True(close.IndexOf("Step(\"BeginShutdown\"", StringComparison.Ordinal) < close.IndexOf("_systemEvents?.RemoveForeground();", StringComparison.Ordinal));
+        Assert.True(close.IndexOf("_systemEvents?.RemoveForeground();", StringComparison.Ordinal) < close.IndexOf("Step(\"SaveShutdownState\"", StringComparison.Ordinal));
         Assert.True(close.IndexOf("Step(\"BeginShutdown\"", StringComparison.Ordinal) < close.IndexOf("removeForegroundHook?.Invoke();", StringComparison.Ordinal));
         Assert.True(close.IndexOf("removeForegroundHook?.Invoke();", StringComparison.Ordinal) < close.IndexOf("Step(\"SaveShutdownState\"", StringComparison.Ordinal));
         Assert.Contains("_engine.ReportMemoryCapActions(_engine.MemoryCaps.LiftAll(MemoryCapLiftReason.Exit));", MethodBody(code, "public void SaveShutdownState()", "public void StopMonitoring()"));
         Assert.Contains("Step(\"LiftCapsLeftByPreviousRun\", Runtime.LiftCapsLeftByPreviousRun);", code);
-        Assert.Contains("SetWinEventHook(EventSystemForeground", code);
+        // The hook is installed by the engine role right after stale caps are lifted.
+        Assert.Contains("_hook = SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, _callback, 0, 0, 0x0000);", code);
+        Assert.Contains("Step(\"LiftCapsLeftByPreviousRun\", Runtime.LiftCapsLeftByPreviousRun);\n                _systemEvents?.InstallForeground(Runtime.OnForegroundProcess);", code);
+        Assert.DoesNotContain("SetWinEventHook(EventSystemForeground", code);
         // A fixed anchor set in the anchor editor wins over the learned one.
         Assert.Contains("anchor.Mode == StableAnchorMode.Fixed", code);
         Assert.Contains("fixedAnchors.TryGetValue(ApplicationStableScopeIdentity.For(record)", code);
@@ -3890,7 +3895,7 @@ public sealed class MainWindowLayoutContractTests
             .Concat(Directory.GetFiles(directory, "EngineRuntime*.cs").OrderBy(path => path, StringComparer.Ordinal))
             .Concat(Directory.GetFiles(directory, "EngineProtocolServer*.cs").OrderBy(path => path, StringComparer.Ordinal))
             .Concat(Directory.GetFiles(directory, "DeepRelease*.cs").OrderBy(path => path, StringComparer.Ordinal))
-            .Concat(new[] { Path.Combine(directory, "TrayIconHost.cs"), Path.Combine(directory, "AppEngineConnection.cs") })
+            .Concat(new[] { Path.Combine(directory, "TrayIconHost.cs"), Path.Combine(directory, "AppEngineConnection.cs"), Path.Combine(directory, "EngineSystemEvents.cs") })
             .Concat(new[] { "IEngineObservationHooks.cs", "EngineObservationOutcome.cs", "IEngineRunHooks.cs", "IEngineScheduleHooks.cs" }.Select(name => Path.Combine(directory, name)))
             .Concat(new[] { "DialogChrome.cs", "TrayFlyout.cs" }.Select(name => Path.Combine(directory, name)));
         return string.Join(Environment.NewLine, parts.Select(File.ReadAllText));

@@ -14,10 +14,6 @@ namespace MuseRAM.App;
 // Nothing here runs unless the user asks: no timers, no cached documents.
 public partial class MainWindow
 {
-    private const string ImportBackupReason = "import";
-
-    private static string ConfigSyncDirectory => AppDataPaths.RootDirectory;
-
     private static KnownFolderMap CurrentKnownFolders() => new(new Dictionary<string, string>
     {
         ["%USERPROFILE%"] = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
@@ -44,7 +40,7 @@ public partial class MainWindow
     private async void ConfigImport_OnClick(object sender, RoutedEventArgs e) => await ImportConfigurationAsync();
     private async void ConfigRestore_OnClick(object sender, RoutedEventArgs e) => await RestoreConfigurationBeforeImportAsync();
 
-    private void ExportConfiguration()
+    private async void ExportConfiguration()
     {
         var now = DateTimeOffset.UtcNow;
         var dialog = new Microsoft.Win32.SaveFileDialog
@@ -58,7 +54,7 @@ public partial class MainWindow
         try
         {
             var folders = CurrentKnownFolders();
-            var snapshot = SyncItems.Capture(_settings, SyncStateStore.Load(ConfigSyncDirectory), now, folders);
+            var snapshot = SyncItems.Capture(_settings, (await ReadConfigTransferAsync(new(ConfigTransferAction.LoadState))).State!, now, folders);
             var document = new SyncDocument
             {
                 ExportedAtUtc = now,
@@ -67,7 +63,7 @@ public partial class MainWindow
                 Items = snapshot.Items
             };
             using (var stream = File.Create(dialog.FileName)) ConfigFile.Write(stream, document);
-            var stateSaved = SaveConfigSyncState(snapshot.State);
+            var stateSaved = await SaveConfigSyncStateAsync(snapshot.State);
             var path = dialog.FileName;
             ShowToast(T("ConfigExported"), stateSaved ? Path.GetFileName(path) : T("ConfigStateSaveFailed"), stateSaved ? ToastKind.Success : ToastKind.Warning,
                 [new ToastAction(T("OpenFileLocation"), () => RevealInExplorer(path))]);
@@ -115,7 +111,7 @@ public partial class MainWindow
         {
             var now = DateTimeOffset.UtcNow;
             var folders = CurrentKnownFolders();
-            var state = SyncStateStore.Load(ConfigSyncDirectory);
+            var state = (await ReadConfigTransferAsync(new(ConfigTransferAction.LoadState))).State!;
             var local = SyncItems.Capture(_settings, state, now, folders);
             var plan = SyncMerge.Plan(local.Items, document.Items, SyncMergeMode.ImportFile);
             if (plan.Status != ConfigFileReadStatus.Success)
@@ -127,22 +123,21 @@ public partial class MainWindow
             var applied = SyncMerge.Apply(_settings, plan, folders);
             if (plan.Changes.Count == 0 && plan.SkippedItems.Count == 0 && plan.ConflictItems.Count == 0)
             {
-                var saved = SaveConfigSyncState(local.State);
+                var saved = await SaveConfigSyncStateAsync(local.State);
                 ShowToast(T("ConfigImportNothing"), saved ? null : T("ConfigStateSaveFailed"), saved ? ToastKind.Info : ToastKind.Warning);
                 return;
             }
             if (!ConfirmImport(Path.GetFileName(dialog.FileName), document, plan)) return;
             if (plan.Changes.Count == 0)
             {
-                if (!SaveConfigSyncState(local.State)) ShowToast(T("ConfigStateSaveFailed"), kind: ToastKind.Warning);
+                if (!await SaveConfigSyncStateAsync(local.State)) ShowToast(T("ConfigStateSaveFailed"), kind: ToastKind.Warning);
                 return;
             }
 
             string backupPath;
             try
             {
-                backupPath = ConfigBackups.Create(ConfigSyncDirectory, SerializeSettings(_settings), now, ImportBackupReason,
-                    (path, error) => _diagnosticLog.Warning($"Unable to retire settings backup: {path}", error));
+                backupPath = (await ReadConfigTransferAsync(new(ConfigTransferAction.CreateBackup, At: now))).Path!;
             }
             catch (Exception exception)
             {
@@ -155,7 +150,7 @@ public partial class MainWindow
             // CommitImport writes the recovery pointer first. If persistence fails, that backup
             // represents the configuration still in use; there is no compensating save.
             if (!await ReplaceSettingsAsync(applied, backupPath)) return;
-            var stateSaved = SaveConfigSyncState(local.State.Acknowledge(_settings, plan, now, folders));
+            var stateSaved = await SaveConfigSyncStateAsync(local.State.Acknowledge(_settings, plan, now, folders));
             var count = plan.Changes.Select(change => change.Key).Distinct(StringComparer.Ordinal).Count();
             ShowToast(TF("ConfigImportedFormat", count),
                 stateSaved ? ImportIssueSummary(plan) : T("ConfigStateSaveFailed"),
@@ -173,15 +168,15 @@ public partial class MainWindow
     {
         try
         {
-            var recovery = ConfigBackups.GetRestorePoint(ConfigSyncDirectory);
+            var recovery = (await ReadConfigTransferAsync(new(ConfigTransferAction.GetRestorePoint))).Path;
             // A stale toast must never restore an already consumed or superseded import.
             if (recovery is null || (backupPath is not null && !string.Equals(backupPath, recovery, StringComparison.OrdinalIgnoreCase)))
             {
                 ShowToast(T("ConfigRestoreNothing"), kind: ToastKind.Info);
                 return;
             }
-            var latest = ConfigBackups.List(ConfigSyncDirectory).Single(backup => string.Equals(backup.Path, recovery, StringComparison.OrdinalIgnoreCase));
-            var restored = ConfigSettingsTransfer.PrepareRestore(_settings, ParseSettings(File.ReadAllText(latest.Path)));
+            var latest = (await ReadConfigTransferAsync(new(ConfigTransferAction.ListBackups))).Backups!.Single(backup => string.Equals(backup.Path, recovery, StringComparison.OrdinalIgnoreCase));
+            var restored = ConfigSettingsTransfer.PrepareRestore(_settings, ParseSettings((await ReadConfigTransferAsync(new(ConfigTransferAction.ReadBackup, BackupPath: latest.Path))).Contents!));
             var folders = CurrentKnownFolders();
             var now = DateTimeOffset.UtcNow;
             var currentItems = SyncItems.Capture(_settings, new SyncState(), now, folders).Items;
@@ -189,14 +184,14 @@ public partial class MainWindow
             if (SyncMerge.Plan(currentItems, restoredItems, SyncMergeMode.ImportFile).Changes.Count == 0)
             {
                 // A failed import or a previous pointer-clear failure can leave a no-op point.
-                TryClearConfigRestorePoint();
+                await TryClearConfigRestorePointAsync();
                 ShowToast(T("ConfigRestoreNothing"), kind: ToastKind.Info);
                 return;
             }
             if (!ConfirmRestore(latest.CreatedAtUtc.ToLocalTime())) return;
             if (!await ReplaceSettingsAsync(restored)) return;
-            TryClearConfigRestorePoint();
-            var stateSaved = SaveConfigSyncState(SyncItems.Capture(_settings, SyncStateStore.Load(ConfigSyncDirectory), DateTimeOffset.UtcNow, CurrentKnownFolders()).State);
+            await TryClearConfigRestorePointAsync();
+            var stateSaved = await SaveConfigSyncStateAsync(SyncItems.Capture(_settings, (await ReadConfigTransferAsync(new(ConfigTransferAction.LoadState))).State!, DateTimeOffset.UtcNow, CurrentKnownFolders()).State);
             ShowToast(T("ConfigRestored"), stateSaved ? null : T("ConfigStateSaveFailed"), stateSaved ? ToastKind.Success : ToastKind.Warning);
         }
         catch (Exception exception)
@@ -207,13 +202,14 @@ public partial class MainWindow
         }
     }
 
-    private void TryClearConfigRestorePoint()
+    private async Task TryClearConfigRestorePointAsync() =>
+        _ = await _engineClient!.TransferConfigurationAsync(new(ConfigTransferAction.ClearRestorePoint));
+
+    private async Task<ConfigTransferResult> ReadConfigTransferAsync(ConfigTransferCommand command)
     {
-        try { ConfigBackups.ClearRestorePoint(ConfigSyncDirectory); }
-        catch (Exception exception)
-        {
-            _diagnosticLog.Warning("Settings were restored, but the recovery pointer could not be cleared. It will be validated on the next restore.", exception);
-        }
+        var result = await _engineClient!.TransferConfigurationAsync(command);
+        if (!result.Success) throw new EngineTransferException(result.Error, result.ErrorType);
+        return result;
     }
 
     /// <summary>Commit first; runtime/UI failures are logged independently of persistence.</summary>
@@ -252,16 +248,8 @@ public partial class MainWindow
         return true;
     }
 
-    private bool SaveConfigSyncState(SyncState state)
-    {
-        if (SyncStateStore.Save(ConfigSyncDirectory, state)) return true;
-        _diagnosticLog.Warning("Settings were saved, but sync-state.json could not be saved. The next transfer will retry.");
-        return false;
-    }
-
-    // The settings store owns the JSON format; go through it rather than serializing here.
-    private static string SerializeSettings(LocalSettings settings)
-        => ConfigSettingsTransfer.Serialize(settings, Path.GetTempPath());
+    private async Task<bool> SaveConfigSyncStateAsync(SyncState state) =>
+        (await _engineClient!.TransferConfigurationAsync(new(ConfigTransferAction.SaveState, State: state))).Success;
 
     private static LocalSettings ParseSettings(string json)
         => ConfigSettingsTransfer.Parse(json, Path.GetTempPath());

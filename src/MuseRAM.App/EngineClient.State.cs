@@ -31,7 +31,7 @@ public sealed partial class EngineClient
         public void Error(string message, Exception? exception = null) => Write(UiLogLevel.Error, message, exception);
         private void Write(UiLogLevel level, string message, Exception? exception) =>
             _ = client.SendAsync(new(EngineRequestKind.WriteUiLog,
-                UiLog: new(level, message, exception?.GetType().Name, exception?.Message)), Timeout.InfiniteTimeSpan);
+                UiLog: new(level, message, exception is EngineTransferException transfer ? transfer.RemoteType : exception?.GetType().Name, exception?.Message)), Timeout.InfiniteTimeSpan);
     }
 
     private Task _stateQueue = Task.CompletedTask;

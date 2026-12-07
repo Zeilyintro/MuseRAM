@@ -51,6 +51,7 @@ public partial class MainWindow
 
     private async void RefreshLearningData()
     {
+        if (DeferWhileHidden(HiddenStale.Learning)) return;
         var version = ++_learningQueryVersion;
         var response = await _engineClient!.GetLearningAsync();
         if (version != _learningQueryVersion || _exitRequested || response.Learning is not { } data) return;
@@ -61,7 +62,7 @@ public partial class MainWindow
     }
 
     [Flags]
-    private enum HiddenStale { None = 0, RuleStates = 1, Rebound = 2, Learning = 4 }
+    private enum HiddenStale { None = 0, RuleStates = 1, Rebound = 2, Learning = 4, HealthBadge = 8, History = 16 }
     private HiddenStale _hiddenStale;
 
     // These events arrive after every observation (~3 s). Each answer is a full query (the learning
@@ -78,6 +79,8 @@ public partial class MainWindow
     {
         var stale = _hiddenStale;
         _hiddenStale = HiddenStale.None;
+        if (stale.HasFlag(HiddenStale.History)) RefreshHistoryData();
+        if (stale.HasFlag(HiddenStale.HealthBadge)) RefreshHealthBadge();
         if (stale.HasFlag(HiddenStale.Learning)) RefreshLearningData();
         if (stale.HasFlag(HiddenStale.RuleStates))
         {
@@ -89,6 +92,7 @@ public partial class MainWindow
 
     private async void RefreshHistoryData()
     {
+        if (DeferWhileHidden(HiddenStale.History)) return;
         var response = await _engineClient!.GetActivityHistoryAsync();
         if (_exitRequested || response.History is not { } history) return;
         _activityHistory = history;

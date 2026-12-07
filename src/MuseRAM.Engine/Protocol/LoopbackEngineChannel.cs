@@ -1,7 +1,7 @@
 namespace MuseRAM.Engine.Protocol;
 
 // Endpoints are owned by their supplied contexts; only framed bytes cross the boundary.
-public sealed class LoopbackEngineChannel(SynchronizationContext hostContext) : IDisposable
+public sealed class LoopbackEngineChannel(SynchronizationContext hostContext) : IEngineTransport
 {
     private SynchronizationContext? _clientContext;
     private Action<EngineDecodeResult>? _clientHandler;

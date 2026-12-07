@@ -10,6 +10,7 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
     private readonly SynchronizationContext _context;
     private readonly Func<UiYield> _yieldForRender;
     private readonly string _currentBuildId;
+    internal string CurrentBuildId => _currentBuildId;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private readonly AsyncLocal<bool> _ownsRefreshGate = new();
     private readonly long _sessionStartedTimestamp = Stopwatch.GetTimestamp();

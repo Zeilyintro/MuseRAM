@@ -12,19 +12,21 @@ public sealed class EngineHostRole : IDisposable
     internal EngineRuntime Runtime { get; }
     private readonly SynchronizationContext _context;
     private EngineProtocolServer? _server;
-    private LoopbackEngineChannel? _channel;
+    private IEngineHostTransport? _channel;
+    private readonly IEngineSystemEvents? _systemEvents;
     private int _preparedStages;
     private Task? _close;
     internal Action<string>? LifecycleStep { get; set; }
 
     public EngineHostRole(string version, SynchronizationContext context, Func<UiYield>? yieldForRender = null,
         string? buildId = null, string? dataDirectory = null)
-        : this(new EngineHost(version, dataDirectory), context, yieldForRender, buildId) { }
+        : this(new EngineHost(version, dataDirectory), context, yieldForRender, buildId, new EngineSystemEvents(context)) { }
 
     internal EngineHostRole(EngineHost engine, SynchronizationContext context, Func<UiYield>? yieldForRender = null,
-        string? buildId = null)
+        string? buildId = null, IEngineSystemEvents? systemEvents = null)
     {
         Engine = engine;
+        _systemEvents = systemEvents;
         _context = context;
         Runtime = new(engine, context, yieldForRender: yieldForRender, currentBuildId: buildId);
     }
@@ -60,8 +62,10 @@ public sealed class EngineHostRole : IDisposable
                 break;
             case EngineStartupStage.Subsystems:
                 Step("LiftCapsLeftByPreviousRun", Runtime.LiftCapsLeftByPreviousRun);
+                _systemEvents?.InstallForeground(Runtime.OnForegroundProcess);
                 afterCaps?.Invoke();
                 Step("ResumeFreezesLeftByPreviousRun", Runtime.ResumeFreezesLeftByPreviousRun);
+                _systemEvents?.SubscribeSessionEnding(Runtime.OnSessionEnding);
                 afterFreezes?.Invoke();
                 Step("PruneHealth", Runtime.PruneHealth);
                 break;
@@ -70,14 +74,20 @@ public sealed class EngineHostRole : IDisposable
 
     // Must be called on the owner thread. Closing the previous endpoint clears leases before
     // a replacement server starts accepting commands, including asynchronous deep-release cleanup.
-    public async Task<LoopbackEngineChannel> OpenConnectionAsync()
+    public async Task<IEngineTransport> OpenConnectionAsync(Func<IEngineTransport> createTransport)
+    {
+        var transport = createTransport();
+        await OpenConnectionAsync(transport);
+        return transport;
+    }
+
+    public async Task OpenConnectionAsync(IEngineHostTransport transport)
     {
         _server?.Dispose();
         _channel?.Dispose();
         await Runtime.ClientDisconnectedAsync();
-        _channel = new(_context);
+        _channel = transport;
         _server = new(Engine, Runtime, _channel);
-        return _channel;
     }
 
     public Task StartAsync()
@@ -96,6 +106,7 @@ public sealed class EngineHostRole : IDisposable
         await Runtime.DrainRefreshAsync();
         if (drainClient is not null) await drainClient();
         Step("BeginShutdown", Runtime.BeginShutdown);
+        _systemEvents?.RemoveForeground();
         removeForegroundHook?.Invoke();
         Step("SaveShutdownState", Runtime.SaveShutdownState);
         Step("StopMonitoring", Runtime.StopMonitoring);
@@ -104,5 +115,5 @@ public sealed class EngineHostRole : IDisposable
     }
 
     private void Step(string name, Action action) { LifecycleStep?.Invoke(name); action(); }
-    public void Dispose() { _server?.Dispose(); Runtime.Dispose(); }
+    public void Dispose() { _systemEvents?.Dispose(); _server?.Dispose(); Runtime.Dispose(); }
 }

@@ -19,7 +19,7 @@ public sealed class HealthHoursConverter : JsonConverter<HealthHour[]>
             int count;
             while ((count = brotli.Read(buffer)) > 0)
             {
-                if (output.Length + count > 64 * EngineMessageCodec.MaximumPayloadBytes)
+                if (output.Length + count > 64 * 1024 * 1024)
                     throw new JsonException("Expanded health query is too large.");
                 output.Write(buffer, 0, count);
             }
@@ -32,7 +32,7 @@ public sealed class HealthHoursConverter : JsonConverter<HealthHour[]>
     public override void Write(Utf8JsonWriter writer, HealthHour[] value, JsonSerializerOptions options)
     {
         var json = JsonSerializer.SerializeToUtf8Bytes(value, HealthJsonContext.Default.HealthHourArray);
-        if (json.Length > 64 * EngineMessageCodec.MaximumPayloadBytes) throw new JsonException("Expanded health query is too large.");
+        if (json.Length > 64 * 1024 * 1024) throw new JsonException("Expanded health query is too large.");
         using var output = new MemoryStream();
         using (var brotli = new BrotliStream(output, CompressionLevel.Fastest, leaveOpen: true)) brotli.Write(json);
         writer.WriteBase64StringValue(output.GetBuffer().AsSpan(0, (int)output.Length));

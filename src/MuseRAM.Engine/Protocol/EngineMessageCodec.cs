@@ -8,7 +8,9 @@ public sealed record EngineDecodeResult(EngineDecodeStatus Status, EngineMessage
 
 public static class EngineMessageCodec
 {
-    public const int MaximumPayloadBytes = 1024 * 1024;
+    // Includes a 168-hour x 200-app health reply with independent long names (~6 MiB).
+    // Expanded health JSON has its own fixed 64 MiB cap.
+    public const int MaximumPayloadBytes = 16 * 1024 * 1024;
 
     public static byte[] Encode(EngineMessage message)
     {

@@ -1,5 +1,6 @@
 using System.Windows.Threading;
 using MuseRAM.Core;
+using MuseRAM.Engine.Protocol;
 
 namespace MuseRAM.App;
 
@@ -19,8 +20,8 @@ internal sealed class AppEngineConnection(EngineHostRole role) : IEngineLifetime
         var role = new EngineHostRole(typeof(App).Assembly.GetName().Version?.ToString() ?? "unknown", context,
             () => new UiYield(continuation => Dispatcher.Yield(DispatcherPriority.Render).GetAwaiter().OnCompleted(continuation)),
             typeof(App).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
-        var client = new EngineClient(await role.OpenConnectionAsync(), context);
-        await client.ConnectAsync();
+        var client = new EngineClient(await role.OpenConnectionAsync(() => new LoopbackEngineChannel(context)), context);
+        await client.ConnectAsync(buildId: typeof(App).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
         return (client, new AppEngineConnection(role));
     }
 

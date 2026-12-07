@@ -237,8 +237,13 @@ public sealed class ConfigSyncTransferTests
         Assert.Contains("UpdateProcessRows();", source);
         // Preview is computed by the engine now; the window requests a fresh process snapshot instead of planning locally.
         Assert.Contains("RequestProcessRefresh();", source);
-        Assert.Contains("if (SyncStateStore.Save(ConfigSyncDirectory, state)) return true;", source);
-        Assert.Contains("_diagnosticLog.Warning(", source);
+        // Sync-state IO moved to the engine; a failed save is still reported as a failure, never as success.
+        var transfer = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "EngineHost.ConfigTransfer.cs"));
+        Assert.Contains("var saved = SyncStateStore.Save(directory, state);", transfer);
+        Assert.Contains("return new(saved);", transfer);
+        Assert.Contains("(await _engineClient!.TransferConfigurationAsync(new(ConfigTransferAction.SaveState, State: state))).Success", source);
+        // The sync-state and backup-retire warnings are written where the IO now happens.
+        Assert.Contains("_diagnosticLog.Warning(", transfer);
         Assert.DoesNotContain("plan.Changes.Count - plan.SkippedItems.Count", source);
         Assert.DoesNotContain("ReplaceSettings(previous)", source);
         Assert.DoesNotContain("ReplaceSettings(previous)", engine);
@@ -250,7 +255,10 @@ public sealed class ConfigSyncTransferTests
         var restoreEnd = source.IndexOf("private async Task<bool> ReplaceSettingsAsync(", restoreStart, StringComparison.Ordinal);
         Assert.True(restoreStart >= 0 && restoreEnd > restoreStart);
         var restore = source[restoreStart..restoreEnd];
-        Assert.True(restore.IndexOf("try", StringComparison.Ordinal) < restore.IndexOf("ConfigBackups.GetRestorePoint", StringComparison.Ordinal));
+        // A broken restore point is still caught: the window's try wraps the engine query, and a failed
+        // engine result is raised as an exception inside it.
+        Assert.True(restore.IndexOf("try", StringComparison.Ordinal) < restore.IndexOf("ConfigTransferAction.GetRestorePoint", StringComparison.Ordinal));
+        Assert.Contains("if (!result.Success) throw new EngineTransferException(result.Error, result.ErrorType);", source);
         // A stale toast is rejected before anything is prepared; confirmation precedes the commit.
         Assert.True(restore.IndexOf("!string.Equals(backupPath, recovery", StringComparison.Ordinal) < restore.IndexOf("ConfigSettingsTransfer.PrepareRestore", StringComparison.Ordinal));
         Assert.True(restore.IndexOf("ConfigSettingsTransfer.PrepareRestore", StringComparison.Ordinal) < restore.IndexOf("ConfirmRestore(", StringComparison.Ordinal));

@@ -15,12 +15,6 @@ namespace MuseRAM.App;
 // before they are suspended and resumed on the next start.
 public partial class MainWindow
 {
-    private void InitializeFreeze()
-    {
-        if (System.Windows.Application.Current is { } application)
-            application.SessionEnding += (_, _) => _ = _engineClient!.SessionEndingAsync();
-    }
-
     private void UpdateFreezeMenuItems(ProcessRow? row)
     {
         var family = row is null ? null : ResolveCurrentTargetFamily(row) ?? row.Family;

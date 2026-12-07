@@ -9,7 +9,7 @@ public enum EngineConnectionState { Disconnected, Connecting, Connected, Version
 // All state belongs to the supplied client context. Timeout continuations return to that context.
 public sealed partial class EngineClient : IDisposable
 {
-    private LoopbackEngineChannel _channel;
+    private IEngineClientTransport _channel;
     private readonly SynchronizationContext _context;
     private readonly Dictionary<long, TaskCompletionSource<EngineResponse>> _pending = new();
     private long _nextRequestId;
@@ -22,6 +22,7 @@ public sealed partial class EngineClient : IDisposable
     public event Action<EngineResponseStatus>? ConnectionChanged;
     public LocalSettings CurrentSettings => _settingsView.Settings;
     public long SettingsRevision => _settingsView.Revision;
+    private string _expectedBuildId = EngineMessage.DefaultBuildId;
     private bool _queryingSettings;
     private EngineCoreSnapshot? _queuedCore;
     private EngineProcessSnapshot? _queuedProcesses;
@@ -35,14 +36,14 @@ public sealed partial class EngineClient : IDisposable
     public event Action<EngineCoreSnapshot>? SnapshotReceived;
     public event Action<EngineEvent>? EventReceived;
 
-    public EngineClient(LoopbackEngineChannel channel, SynchronizationContext context)
+    public EngineClient(IEngineClientTransport channel, SynchronizationContext context)
     {
         _channel = channel;
         _context = context;
         AttachChannel(channel);
     }
 
-    private void AttachChannel(LoopbackEngineChannel channel)
+    private void AttachChannel(IEngineClientTransport channel)
     {
         var generation = ++_generation;
         channel.Connect(_context, decoded => { if (generation == _generation) Receive(decoded); },
@@ -53,12 +54,13 @@ public sealed partial class EngineClient : IDisposable
     public Task<EngineResponseStatus> ConnectAsync(int protocolVersion = EngineMessage.CurrentProtocolVersion, string? buildId = null)
     {
         State = EngineConnectionState.Connecting;
+        _expectedBuildId = buildId ?? EngineMessage.DefaultBuildId;
         if (!_channel.SendToHost(new() { Kind = EngineMessageKind.Hello, Hello = new(),
-            ProtocolVersion = protocolVersion, BuildId = buildId ?? typeof(EngineClient).Assembly.ManifestModule.ModuleVersionId.ToString("N") })) ClosePending();
+            ProtocolVersion = protocolVersion, BuildId = _expectedBuildId })) ClosePending();
         return _handshake.Task;
     }
 
-    public Task<EngineResponseStatus> ReconnectAsync(LoopbackEngineChannel channel)
+    public Task<EngineResponseStatus> ReconnectAsync(IEngineClientTransport channel)
     {
         if (_disposed) return Task.FromResult(EngineResponseStatus.ChannelClosed);
         ClosePending();
@@ -78,7 +80,7 @@ public sealed partial class EngineClient : IDisposable
 
         async Task<EngineResponseStatus> ReconnectCoreAsync()
         {
-            var status = await ConnectAsync();
+            var status = await ConnectAsync(buildId: _expectedBuildId);
             if (status == EngineResponseStatus.Success)
                 await SetProcessSubscriptionAsync(_desiredProcessSubscription);
             return status;
@@ -94,8 +96,14 @@ public sealed partial class EngineClient : IDisposable
             return;
         }
         var message = decoded.Message!;
+        if (State == EngineConnectionState.VersionMismatch) return;
         if (message.Hello is { } hello)
         {
+            if (hello.Status == EngineResponseStatus.Success && message.BuildId != _expectedBuildId)
+            {
+                FailPending(EngineResponseStatus.ProtocolMismatch);
+                return;
+            }
             ConnectionStatus = hello.Status;
             if (hello.Status != EngineResponseStatus.Success) FailPending(hello.Status);
         }

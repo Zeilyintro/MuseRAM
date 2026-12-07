@@ -120,6 +120,7 @@ public partial class MainWindow
 
     private async void RefreshHealthBadge()
     {
+        if (DeferWhileHidden(HiddenStale.HealthBadge)) return;
         var now = DateTimeOffset.Now;
         var response = await _engineClient!.GetHealthHoursAsync(now);
         if (response.HealthHours is not { } hours) return;

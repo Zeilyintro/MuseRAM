@@ -13,14 +13,14 @@ public sealed class EngineConnectionTests(ITestOutputHelper output)
     public void HandshakeIncludesSettingsAndRejectsVersionBeforeCommands()
     {
         using var fixture = new Fixture();
-        using var channel = fixture.Wait(fixture.Role.OpenConnectionAsync());
+        using var channel = fixture.Wait(fixture.Role.OpenConnectionAsync(() => new LoopbackEngineChannel(fixture.Context)));
         using var client = new EngineClient(channel, fixture.Context);
-        Assert.Equal(EngineResponseStatus.Success, fixture.Wait(client.ConnectAsync(buildId: "test-ui")));
+        Assert.Equal(EngineResponseStatus.Success, fixture.Wait(client.ConnectAsync(buildId: EngineMessage.DefaultBuildId)));
         Assert.Equal(EngineConnectionState.Connected, client.State);
         Assert.NotNull(client.LatestSnapshot!.Settings);
         Assert.Equal(fixture.Host.Settings.LanguageCode, client.CurrentSettings.LanguageCode);
         Assert.NotSame(fixture.Host.Settings, client.CurrentSettings);
-        using var incompatible = fixture.Wait(fixture.Role.OpenConnectionAsync());
+        using var incompatible = fixture.Wait(fixture.Role.OpenConnectionAsync(() => new LoopbackEngineChannel(fixture.Context)));
         using var other = new EngineClient(incompatible, fixture.Context);
         var commands = 0;
         incompatible.HostReceived += decoded => { if (decoded.Message?.Kind == EngineMessageKind.Request) commands++; };
@@ -91,14 +91,14 @@ public sealed class EngineConnectionTests(ITestOutputHelper output)
     public void ReplacementDisconnectsOldClientAndReconnectResetsSettingsAndProcessRevisions()
     {
         using var fixture = new Fixture();
-        using var channel = fixture.Wait(fixture.Role.OpenConnectionAsync());
+        using var channel = fixture.Wait(fixture.Role.OpenConnectionAsync(() => new LoopbackEngineChannel(fixture.Context)));
         using var client = new EngineClient(channel, fixture.Context);
         fixture.Wait(client.ConnectAsync());
         fixture.Wait(client.SetProcessSubscriptionAsync(new(true)));
         fixture.Wait(client.UpdateSettingsAsync(settings => settings.LanguageCode = "en"));
         Assert.Equal("en", client.CurrentSettings.LanguageCode);
         fixture.Wait(client.AcquireBusyLeaseAsync("old client", TimeSpan.FromMinutes(1)));
-        using var replacement = fixture.Wait(fixture.Role.OpenConnectionAsync());
+        using var replacement = fixture.Wait(fixture.Role.OpenConnectionAsync(() => new LoopbackEngineChannel(fixture.Context)));
         using var second = new EngineClient(replacement, fixture.Context);
         fixture.Wait(second.ConnectAsync());
         Assert.Equal(EngineConnectionState.Disconnected, client.State);
@@ -106,7 +106,7 @@ public sealed class EngineConnectionTests(ITestOutputHelper output)
         Assert.Null(second.LatestProcessSnapshot);
         Assert.Equal("en", second.CurrentSettings.LanguageCode);
         Assert.Equal(EngineResponseStatus.ChannelClosed, fixture.Wait(client.GetCoreSnapshotAsync()).Status);
-        using var thirdChannel = fixture.Wait(fixture.Role.OpenConnectionAsync());
+        using var thirdChannel = fixture.Wait(fixture.Role.OpenConnectionAsync(() => new LoopbackEngineChannel(fixture.Context)));
         var restores = 0;
         client.ConnectionChanged += status =>
         {

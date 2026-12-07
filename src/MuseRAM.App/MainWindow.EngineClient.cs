@@ -26,7 +26,7 @@ public partial class MainWindow
             _connectionStatusBeforeDisconnect ??= _state.Status;
             _coreSnapshotRestored = false;
             _processSubscription = new();
-            _state.Status = T(status == EngineResponseStatus.ProtocolMismatch ? "EngineVersionMismatch" : "EngineDisconnected");
+            _state.Status = T(status == EngineResponseStatus.ProtocolMismatch ? "EngineRestartRequired" : "EngineDisconnected");
         }
         else
         {

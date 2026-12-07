@@ -27,6 +27,8 @@
     <None Include="..\..\src\MuseRAM.App\ActivityHistoryText.cs" Link="Fixtures\ActivityHistoryText.cs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="..\..\src\MuseRAM.Engine\EngineSystemEvents.cs" Link="Fixtures\EngineSystemEvents.cs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\MuseRAM.Engine\EngineHost.ConfigTransfer.cs" Link="Fixtures\EngineHost.ConfigTransfer.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.Engine\EngineRuntime*.cs" Link="Fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.Engine\EngineHost*.cs" Link="Fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.Engine\EngineProtocolServer*.cs" Link="Fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

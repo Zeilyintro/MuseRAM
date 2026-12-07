@@ -7,7 +7,7 @@ public sealed class EngineProtocolServer : IDisposable
 {
     private readonly EngineHost _engine;
     private readonly EngineRuntime _runtime;
-    private readonly LoopbackEngineChannel _channel;
+    private readonly IEngineHostTransport _channel;
     private bool _subscribed;
     private long _sentSettingsRevision = -1;
     private long _revision;
@@ -17,7 +17,7 @@ public sealed class EngineProtocolServer : IDisposable
     public long ProcessSnapshotsEncoded { get; private set; }
     public long SnapshotsBuilt { get; private set; }
 
-    public EngineProtocolServer(EngineHost engine, EngineRuntime runtime, LoopbackEngineChannel channel)
+    public EngineProtocolServer(EngineHost engine, EngineRuntime runtime, IEngineHostTransport channel)
     {
         _engine = engine;
         _runtime = runtime;
@@ -34,6 +34,7 @@ public sealed class EngineProtocolServer : IDisposable
     {
         if (decoded.Status == EngineDecodeStatus.ProtocolMismatch)
         {
+            _engine.DiagnosticLog.Warning("Engine protocol version mismatch; restart MuseRAM.");
             OnClosed();
             _channel.SendToClient(new() { Kind = EngineMessageKind.Hello,
                 Hello = new(EngineResponseStatus.ProtocolMismatch) });
@@ -42,9 +43,17 @@ public sealed class EngineProtocolServer : IDisposable
         if (decoded.Status != EngineDecodeStatus.Success || decoded.Message is not { } message) return;
         if (message.Kind == EngineMessageKind.Hello)
         {
+            if (!string.Equals(message.BuildId, _runtime.CurrentBuildId, StringComparison.Ordinal))
+            {
+                _engine.DiagnosticLog.Warning("Engine build mismatch; restart MuseRAM.");
+                OnClosed();
+                _channel.SendToClient(new() { Kind = EngineMessageKind.Hello, BuildId = _runtime.CurrentBuildId,
+                    Hello = new(EngineResponseStatus.ProtocolMismatch) });
+                return;
+            }
             _subscribed = true;
             _engine.EnsureProtocolMemory();
-            _channel.SendToClient(new() { Kind = EngineMessageKind.Hello, Hello = new() });
+            _channel.SendToClient(new() { Kind = EngineMessageKind.Hello, BuildId = _runtime.CurrentBuildId, Hello = new() });
             Publish(EngineSnapshotReason.Connected);
         }
         else if (message.Kind == EngineMessageKind.Request)
@@ -55,7 +64,12 @@ public sealed class EngineProtocolServer : IDisposable
                     Response = new(EngineResponseStatus.InvalidMessage) });
                 return;
             }
-            if (message.Request?.Command == EngineRequestKind.ClearDiagnosticData)
+            if (message.Request is { Command: EngineRequestKind.TransferConfiguration, ConfigTransfer: { } transfer })
+            {
+                _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
+                    Response = new(EngineResponseStatus.Success, ConfigTransfer: _engine.TransferConfiguration(transfer)) });
+            }
+            else if (message.Request?.Command == EngineRequestKind.ClearDiagnosticData)
             {
                 var result = await _engine.ClearDiagnosticDataAsync();
                 _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId,
