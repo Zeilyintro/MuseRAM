@@ -10,12 +10,16 @@ All notable changes to MuseRAM are listed here, newest first. Each entry has an 
 - Memory health check: memory composition, top process trends, load heatmap, and runtime notes on long-term growth and persistent background usage.
 - Smarter automatic optimization: pacing follows the actual results, so apps that quickly grow back are trimmed less often.
 - New: optimize while away, manual freeze / unfreeze, background memory limits (experimental, off by default), tray quick panel, settings import and export, process search.
+- New: automatic update check that also runs while only the tray is up (about a minute after start, then at most once a day). New versions are offered in the tray menu and the window; nothing downloads until you choose to, and "manual only" is still available.
 - Changed: opening the main window now requires the .NET 10 Desktop Runtime (previously .NET 8); MuseRAM explains this and offers the download page if it is missing.
 - Fixed: several issues, including a system process being handled by the pre-run check, blurry dialog text at 125% scaling, and an unresponsive window when the engine stopped unexpectedly.
+- Fixed: the tray icon disappearing or losing its position after tray tools such as MyDock restart; it also comes back by itself after Explorer restarts.
 - 距离上一个版本将近两个月，MuseRAM 迎来一次大更新：1.0.0.0 正式版。
 - 全新界面：布局、配色到动画全部重做，提供三套配色（简约黑白 / 蓝色 / 活力橙）与明暗主题。
 - 针对程序自身做了大量优化：后台引擎与界面分离，托盘常驻时只运行原生编译的引擎，托盘常驻内存约 45 MB → 约 13 MB，托盘常驻不再需要安装 .NET。
 - 新增内存体检、运行观察、离开时优化、应用冻结、后台内存限额（实验）、托盘快捷面板、配置导入导出等。
+- 新增自动检查更新：只开托盘时也会检查，发现新版本时在托盘菜单和窗口中提示，不会自动下载。
+- 修复：托盘图标在 MyDock 等托盘工具重启后消失或位置复原；资源管理器重启后图标会自动恢复。
 - 自动优化按实际效果调整节奏，减少无效的反复释放。
 - 变更：打开主窗口需要 .NET 10 桌面运行时（原为 .NET 8），未安装时会提示并提供下载入口。
 - 完整更新条见 [1.0.0.0 更新说明](./docs/releases/1.0.0.0.md)。
