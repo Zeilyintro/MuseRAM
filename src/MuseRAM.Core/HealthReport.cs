@@ -798,6 +798,17 @@ public sealed record HealthSelfTrend(
     /// tray, which a live reading taken with the window open can never show. Null without such hours.
     /// </summary>
     public long? TrayAverage { get; init; }
+
+    /// <summary>
+    /// <see cref="TrayAverage"/> over hours starting at or after <paramref name="since"/> only (the
+    /// user started the record over); null when no such hour stayed in the tray.
+    /// </summary>
+    public long? TrayAverageSince(DateTimeOffset? since) => since is not { } from
+        ? TrayAverage
+        : HealthReportBuilder.TrayAverage(Hours.Zip(Values)
+            .Where(pair => pair.First >= from && pair.Second is not null)
+            .Select(pair => pair.Second!)
+            .ToArray());
 }
 
 /// <summary>One hour of the heat grid: what the hover card shows.</summary>
@@ -1020,7 +1031,7 @@ public static class HealthReportBuilder
         };
     }
 
-    private static long? TrayAverage(IReadOnlyList<HealthSelfHour> hours)
+    internal static long? TrayAverage(IReadOnlyList<HealthSelfHour> hours)
     {
         var tray = hours.Where(hour => hour.WindowOpenSeconds <= 0).ToArray();
         var coverage = tray.Sum(hour => hour.CoverageSeconds);

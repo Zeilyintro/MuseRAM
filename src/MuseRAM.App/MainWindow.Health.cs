@@ -189,6 +189,21 @@ public partial class MainWindow
         RefreshHealthReport();
     }
 
+    private bool _healthHistoryShown;
+
+    private void ApplyHealthHistoryToggle(int endedCount)
+    {
+        HealthHistoryToggle.Visibility = endedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        HealthHistoryToggle.Content = _healthHistoryShown ? T("HealthHistoryHide") : TF("HealthHistoryShowFormat", endedCount);
+        HealthAnomalyHistoryList.Visibility = _healthHistoryShown && endedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void HealthHistoryToggle_OnClick(object sender, RoutedEventArgs e)
+    {
+        _healthHistoryShown = !_healthHistoryShown;
+        ApplyHealthHistoryToggle(HealthAnomalyHistoryList.Items.Count);
+    }
+
     private async void HealthRestoreAcknowledged_OnClick(object sender, RoutedEventArgs e)
     {
         if (!await TryUpdateSettingsAsync(settings => settings.HealthAcknowledgedIds.Clear())) return;
@@ -291,11 +306,19 @@ public partial class MainWindow
         var names = HealthPageNames(report);
         string Name(string key, string fallback) => names.TryGetValue(key, out var name) ? name : fallback;
         var anomalies = CreateObservationRows(report, weekly);
-        HealthAnomalyList.ItemsSource = anomalies;
-        HealthAnomalyEmpty.Text = anomalies.Count > 0
+        // Ongoing findings stay in view; ended ones are a record behind the history button (2026-12-08).
+        var ongoing = anomalies.Where(row => !row.IsEnded).ToArray();
+        var ended = anomalies.Where(row => row.IsEnded).ToArray();
+        HealthAnomalyList.ItemsSource = ongoing;
+        HealthAnomalyHistoryList.ItemsSource = ended;
+        if (ended.Length == 0) _healthHistoryShown = false;
+        ApplyHealthHistoryToggle(ended.Length);
+        HealthAnomalyEmpty.Text = ongoing.Length > 0
             ? string.Empty
-            : T(weekly.CoveredHours >= 24 ? "HealthAnomalyNone" : "HealthAnomalyNoneYet");
-        HealthAnomalyEmpty.Visibility = anomalies.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+            : ended.Length > 0
+                ? T("HealthAnomalyNoneOngoing")
+                : T(weekly.CoveredHours >= 24 ? "HealthAnomalyNone" : "HealthAnomalyNoneYet");
+        HealthAnomalyEmpty.Visibility = ongoing.Length > 0 ? Visibility.Collapsed : Visibility.Visible;
         var acknowledgedCount = AcknowledgedObservationCount(report);
         HealthAcknowledgedText.Text = TF("HealthAcknowledgedFormat", acknowledgedCount);
         HealthAcknowledgedPanel.Visibility = acknowledgedCount > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -413,7 +436,7 @@ public partial class MainWindow
 
     /// <summary>The tray average for the live chart's reference line; the live part runs on its own timer.</summary>
     private void RenderHealthSelf(HealthSelfTrend? self) =>
-        HealthSelfLive.TrayAverage = self?.TrayAverage is { } tray ? tray : null;
+        HealthSelfLive.TrayAverage = self?.TrayAverageSince(_settings.HealthSelfSince) is { } tray ? tray : null;
 
     // Runs only while the health page is on screen; null otherwise, so the tray holds no timer.
     private DispatcherTimer? _healthSelfTimer;
@@ -448,7 +471,9 @@ public partial class MainWindow
     private void KeepHealthSelfReading(DateTimeOffset at, long bytes)
     {
         if (_healthSelfTimer is not null) return;
-        if (bytes > 0) HealthSelfLive.Add(at, bytes, double.NaN);
+        // The sample is the engine's own reading; this window adds the interface (2026-12-08:
+        // the trace showed the engine alone while the figure beside it included both).
+        if (bytes > 0) HealthSelfLive.Add(at, bytes + (IsInterfaceRole ? SelfMemory.Read()?.PrivateWorkingSet ?? 0 : 0), double.NaN);
     }
 
     private void SampleHealthSelf()
@@ -460,15 +485,20 @@ public partial class MainWindow
             HealthSelfPanel.Visibility = Visibility.Collapsed;
             return;
         }
-        var engineBytes = _engineClient?.LatestSnapshot?.EnginePrivateWorkingSetBytes ?? 0;
-        HealthSelfLive.Add(DateTimeOffset.UtcNow, IsInterfaceRole ? engineBytes : reading.PrivateWorkingSet,
-            IsInterfaceRole ? double.NaN : reading.Reclaimable);
-        HealthSelfValue.Text = IsInterfaceRole ? FormatRoleMemory(engineBytes, reading.PrivateWorkingSet)
-            : DisplayFormat.Bytes(reading.PrivateWorkingSet);
-        HealthSelfReclaimable.Text = IsInterfaceRole
-            ? TF("InterfaceReclaimableFormat", DisplayFormat.Bytes(reading.Reclaimable))
-            : TF("HealthSelfReclaimableFormat", DisplayFormat.Bytes(reading.Reclaimable));
+        // One figure for MuseRAM as a whole: engine plus this interface, and the trace follows it.
+        var engineBytes = IsInterfaceRole ? _engineClient?.LatestSnapshot?.EnginePrivateWorkingSetBytes ?? 0 : 0;
+        if (IsInterfaceRole && engineBytes <= 0) return;
+        var total = engineBytes + reading.PrivateWorkingSet;
+        HealthSelfLive.Add(DateTimeOffset.UtcNow, total, double.NaN);
+        HealthSelfValue.Text = DisplayFormat.Bytes(total);
         HealthSelfPanel.Visibility = Visibility.Visible;
+    }
+
+    private async void HealthSelfReset_OnClick(object sender, RoutedEventArgs e)
+    {
+        var since = DateTimeOffset.Now;
+        if (!await TryUpdateSettingsAsync(settings => settings.HealthSelfSince = since)) return;
+        RenderHealthSelf(_healthReport?.Self);
     }
 
     private void SetHealthTrendFocus(int focus)

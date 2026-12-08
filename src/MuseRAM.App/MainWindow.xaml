@@ -1494,62 +1494,66 @@
 
                 <Border Style="{StaticResource CardStyle}" Margin="0,12,0,0">
                   <StackPanel>
+                    <StackPanel.Resources>
+                      <DataTemplate x:Key="HealthObservationTemplate">
+                        <!-- Observations state facts in neutral colours; only machine-level risks (IsRisk) use the warning look. -->
+                        <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,4">
+                          <Grid x:Name="ObservationContent">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="150"/></Grid.ColumnDefinitions>
+                            <Border x:Name="ObservationIconBox" Width="22" Height="22" CornerRadius="6" Background="{DynamicResource SurfaceRaisedBrush}" VerticalAlignment="Top" HorizontalAlignment="Left">
+                              <Path x:Name="ObservationIcon" Style="{StaticResource LucideIconPathStyle}" Stroke="{DynamicResource MutedBrush}" Width="13" Height="13" Data="{StaticResource IconActivity}" />
+                            </Border>
+                            <StackPanel Grid.Column="1">
+                              <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="320" />
+                                <!-- The recording rule is the same for every row of a kind: shown on hover, not repeated under each row. -->
+                                <TextBlock x:Name="ObservationKind" Text="{Binding KindLabel}" Foreground="{DynamicResource MutedBrush}" Margin="10,0,0,0"
+                                           ToolTip="{Binding Note}" Cursor="Help" TextDecorations="{x:Null}" />
+                                <TextBlock Text="{Binding Period}" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center"
+                                           Visibility="{Binding HasPeriod, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                              </StackPanel>
+                              <TextBlock Text="{Binding Evidence}" Style="{StaticResource CaptionStyle}" Foreground="{DynamicResource TextBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                              <TextBlock x:Name="ObservationNote" Text="{Binding Note}" Style="{StaticResource CaptionStyle}" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
+                              <Button Style="{StaticResource InlineActionButtonStyle}" HorizontalAlignment="Left" Margin="-7,4,0,0" Content="{DynamicResource HealthMarkNormal}"
+                                      Tag="{Binding Id}" Click="HealthAcknowledge_OnClick" ToolTip="{DynamicResource HealthMarkNormalHelp}"
+                                      Visibility="{Binding CanAcknowledge, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                            </StackPanel>
+                            <local:HealthSparkline x:Name="ObservationSparkline" Grid.Column="3" Height="40" VerticalAlignment="Top" Values="{Binding Series}" Stroke="{DynamicResource AccentBrush}"
+                                                   Visibility="{Binding HasSeries, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{Binding SeriesHelp}" />
+                          </Grid>
+                        </Border>
+                        <DataTemplate.Triggers>
+                          <!-- Ended episodes stay as a record, quieter than ongoing ones. -->
+                          <DataTrigger Binding="{Binding IsEnded}" Value="True">
+                            <Setter TargetName="ObservationContent" Property="Opacity" Value="0.62" />
+                          </DataTrigger>
+                          <DataTrigger Binding="{Binding IsRisk}" Value="True">
+                            <Setter TargetName="ObservationIconBox" Property="Background" Value="{DynamicResource WarningSoftBrush}" />
+                            <Setter TargetName="ObservationIcon" Property="Stroke" Value="{DynamicResource WarningBrush}" />
+                            <Setter TargetName="ObservationIcon" Property="Data" Value="{StaticResource IconAlertTriangle}" />
+                            <Setter TargetName="ObservationKind" Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                            <!-- A machine-level risk's note says what can be done, so it stays visible. -->
+                            <Setter TargetName="ObservationNote" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="ObservationKind" Property="ToolTip" Value="{x:Null}" />
+                            <Setter TargetName="ObservationKind" Property="Cursor" Value="{x:Null}" />
+                            <Setter TargetName="ObservationSparkline" Property="Stroke" Value="{DynamicResource WarningBrush}" />
+                          </DataTrigger>
+                        </DataTemplate.Triggers>
+                      </DataTemplate>
+                    </StackPanel.Resources>
                     <TextBlock Text="{DynamicResource HealthAnomaliesTitle}" FontSize="16" FontWeight="SemiBold" />
                     <TextBlock Text="{DynamicResource HealthAnomaliesDescription}" Style="{StaticResource CaptionStyle}" Margin="0,4,0,0" TextWrapping="Wrap" />
-                    <ItemsControl x:Name="HealthAnomalyList" Margin="0,8,0,0" Focusable="False">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                          <!-- Observations state facts in neutral colours; only machine-level risks (IsRisk) use the warning look. -->
-                          <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,4">
-                            <Grid x:Name="ObservationContent">
-                              <Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="150"/></Grid.ColumnDefinitions>
-                              <Border x:Name="ObservationIconBox" Width="22" Height="22" CornerRadius="6" Background="{DynamicResource SurfaceRaisedBrush}" VerticalAlignment="Top" HorizontalAlignment="Left">
-                                <Path x:Name="ObservationIcon" Style="{StaticResource LucideIconPathStyle}" Stroke="{DynamicResource MutedBrush}" Width="13" Height="13" Data="{StaticResource IconActivity}" />
-                              </Border>
-                              <StackPanel Grid.Column="1">
-                                <StackPanel Orientation="Horizontal">
-                                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="320" />
-                                  <!-- The recording rule is the same for every row of a kind: shown on hover, not repeated under each row. -->
-                                  <TextBlock x:Name="ObservationKind" Text="{Binding KindLabel}" Foreground="{DynamicResource MutedBrush}" Margin="10,0,0,0"
-                                             ToolTip="{Binding Note}" Cursor="Help" TextDecorations="{x:Null}" />
-                                  <TextBlock Text="{Binding Period}" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="10,0,0,0" VerticalAlignment="Center"
-                                             Visibility="{Binding HasPeriod, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                                </StackPanel>
-                                <TextBlock Text="{Binding Evidence}" Style="{StaticResource CaptionStyle}" Foreground="{DynamicResource TextBrush}" Margin="0,4,0,0" TextWrapping="Wrap" />
-                                <TextBlock x:Name="ObservationNote" Text="{Binding Note}" Style="{StaticResource CaptionStyle}" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
-                                <Button Style="{StaticResource InlineActionButtonStyle}" HorizontalAlignment="Left" Margin="-7,4,0,0" Content="{DynamicResource HealthMarkNormal}"
-                                        Tag="{Binding Id}" Click="HealthAcknowledge_OnClick" ToolTip="{DynamicResource HealthMarkNormalHelp}"
-                                        Visibility="{Binding CanAcknowledge, Converter={StaticResource BooleanToVisibilityConverter}}" />
-                              </StackPanel>
-                              <local:HealthSparkline x:Name="ObservationSparkline" Grid.Column="3" Height="40" VerticalAlignment="Top" Values="{Binding Series}" Stroke="{DynamicResource AccentBrush}"
-                                                     Visibility="{Binding HasSeries, Converter={StaticResource BooleanToVisibilityConverter}}" ToolTip="{Binding SeriesHelp}" />
-                            </Grid>
-                          </Border>
-                          <DataTemplate.Triggers>
-                            <!-- Ended episodes stay as a record, quieter than ongoing ones. -->
-                            <DataTrigger Binding="{Binding IsEnded}" Value="True">
-                              <Setter TargetName="ObservationContent" Property="Opacity" Value="0.62" />
-                            </DataTrigger>
-                            <DataTrigger Binding="{Binding IsRisk}" Value="True">
-                              <Setter TargetName="ObservationIconBox" Property="Background" Value="{DynamicResource WarningSoftBrush}" />
-                              <Setter TargetName="ObservationIcon" Property="Stroke" Value="{DynamicResource WarningBrush}" />
-                              <Setter TargetName="ObservationIcon" Property="Data" Value="{StaticResource IconAlertTriangle}" />
-                              <Setter TargetName="ObservationKind" Property="Foreground" Value="{DynamicResource WarningBrush}" />
-                              <!-- A machine-level risk's note says what can be done, so it stays visible. -->
-                              <Setter TargetName="ObservationNote" Property="Visibility" Value="Visible" />
-                              <Setter TargetName="ObservationKind" Property="ToolTip" Value="{x:Null}" />
-                              <Setter TargetName="ObservationKind" Property="Cursor" Value="{x:Null}" />
-                              <Setter TargetName="ObservationSparkline" Property="Stroke" Value="{DynamicResource WarningBrush}" />
-                            </DataTrigger>
-                          </DataTemplate.Triggers>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                    <ItemsControl x:Name="HealthAnomalyList" Margin="0,8,0,0" Focusable="False" ItemTemplate="{StaticResource HealthObservationTemplate}" />
+                    <!-- Ended episodes are a record, not something to act on: kept behind a button (2026-12-08). -->
+                    <ItemsControl x:Name="HealthAnomalyHistoryList" Margin="0,4,0,0" Focusable="False" Visibility="Collapsed" ItemTemplate="{StaticResource HealthObservationTemplate}" />
                     <TextBlock x:Name="HealthAnomalyEmpty" Style="{StaticResource CaptionStyle}" Margin="0,12,0,0" TextWrapping="Wrap" />
-                    <StackPanel x:Name="HealthAcknowledgedPanel" Orientation="Horizontal" Margin="0,10,0,0" Visibility="Collapsed">
-                      <TextBlock x:Name="HealthAcknowledgedText" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" />
-                      <Button Style="{StaticResource InlineActionButtonStyle}" Margin="4,0,0,0" Content="{DynamicResource HealthRestoreAcknowledged}" Click="HealthRestoreAcknowledged_OnClick" />
-                    </StackPanel>
+                    <WrapPanel Margin="0,10,0,0">
+                      <Button x:Name="HealthHistoryToggle" Style="{StaticResource InlineActionButtonStyle}" Margin="-7,0,16,0" Visibility="Collapsed" Click="HealthHistoryToggle_OnClick" />
+                      <StackPanel x:Name="HealthAcknowledgedPanel" Orientation="Horizontal" Visibility="Collapsed">
+                        <TextBlock x:Name="HealthAcknowledgedText" Style="{StaticResource CaptionStyle}" VerticalAlignment="Center" />
+                        <Button Style="{StaticResource InlineActionButtonStyle}" Margin="4,0,0,0" Content="{DynamicResource HealthRestoreAcknowledged}" Click="HealthRestoreAcknowledged_OnClick" />
+                      </StackPanel>
+                    </WrapPanel>
                   </StackPanel>
                 </Border>
 
@@ -1678,13 +1682,14 @@
                         <TextBlock x:Name="HealthTrendNowCaption" Style="{StaticResource CaptionStyle}" FontSize="12" TextTrimming="CharacterEllipsis" />
                         <TextBlock x:Name="HealthTrendNowValue" FontSize="26" FontWeight="SemiBold" Margin="0,2,0,0" />
                       </StackPanel>
-                      <!-- Three short lines (name, figure, reclaimable part) beside the trace, so the block stays narrow. -->
+                      <!-- Name, one combined figure (engine + interface) and "start over" beside the trace, so the block stays narrow (2026-12-08). -->
                       <StackPanel x:Name="HealthSelfPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Bottom" Margin="16,0,0,0" Visibility="Collapsed">
                         <StackPanel x:Name="HealthSelfSummary" Background="Transparent" Cursor="Help" VerticalAlignment="Bottom"
                                     ToolTip="{DynamicResource HealthSelfHelp}">
                           <TextBlock Text="{DynamicResource HealthSelfName}" Style="{StaticResource CaptionStyle}" FontSize="12" />
                           <TextBlock x:Name="HealthSelfValue" FontSize="16" FontWeight="SemiBold" Margin="0,1,0,0" />
-                          <TextBlock x:Name="HealthSelfReclaimable" Style="{StaticResource CaptionStyle}" FontSize="11" />
+                          <Button x:Name="HealthSelfReset" Style="{StaticResource InlineActionButtonStyle}" HorizontalAlignment="Left" Margin="-7,0,0,-4" FontSize="11"
+                                  Content="{DynamicResource HealthSelfReset}" ToolTip="{DynamicResource HealthSelfResetHelp}" Click="HealthSelfReset_OnClick" />
                         </StackPanel>
                         <local:HealthSelfLiveChart x:Name="HealthSelfLive" Width="120" Height="40" Margin="14,0,0,3" VerticalAlignment="Bottom"
                                                    Stroke="{DynamicResource AccentBrush}"

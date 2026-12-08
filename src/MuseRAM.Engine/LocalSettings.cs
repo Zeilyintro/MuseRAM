@@ -114,6 +114,11 @@ public sealed class LocalSettings
     public List<string> HealthAcknowledgedIds { get; set; } = new();
     /// <summary>Health observations already seen on the health page; only new ones light the sidebar dot.</summary>
     public List<string> HealthSeenIds { get; set; } = new();
+    /// <summary>
+    /// MuseRAM's own tray average counts hours from here on; set by "start over" on the health
+    /// page so readings from older builds stop weighing on it. Null: every recorded hour.
+    /// </summary>
+    public DateTimeOffset? HealthSelfSince { get; set; }
 
     public CustomOptimizationProfile? ActiveCustomProfile => CustomProfiles.FirstOrDefault(profile =>
         string.Equals(profile.Id, ActiveCustomProfileId, StringComparison.OrdinalIgnoreCase));
@@ -232,7 +237,8 @@ public sealed class LocalSettings
         FirstBootStableReviewBootUtcTicks = FirstBootStableReviewBootUtcTicks,
         FirstBootStableReviewLaunches = FirstBootStableReviewLaunches.ToList(),
         HealthAcknowledgedIds = HealthAcknowledgedIds.ToList(),
-        HealthSeenIds = HealthSeenIds.ToList()
+        HealthSeenIds = HealthSeenIds.ToList(),
+        HealthSelfSince = HealthSelfSince
     };
 
     internal static List<string> NormalizeIds(List<string>? ids) => (ids ?? new List<string>())

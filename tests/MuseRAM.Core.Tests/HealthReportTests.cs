@@ -340,6 +340,11 @@ public sealed class HealthReportTests
         Assert.Equal(600, trend.WindowOpenSeconds);
         // Only hours with the window closed throughout count as the tray level.
         Assert.Equal(32 * Mb, trend.TrayAverage);
+        // "Start over": only tray hours starting at or after the reset count; none yet gives null.
+        Assert.Equal(32 * Mb, trend.TrayAverageSince(null));
+        Assert.Equal(34 * Mb, trend.TrayAverageSince(Day.AddHours(1).AddMinutes(10)));
+        Assert.Equal(34 * Mb, trend.TrayAverageSince(Day.AddHours(4)));
+        Assert.Null(trend.TrayAverageSince(Day.AddHours(4).AddMinutes(1)));
         Assert.Equal(20 * Mb, SelfMemory.Reclaimable(80 * Mb, 60 * Mb, 50 * Mb));
         Assert.Equal(10 * Mb, SelfMemory.Reclaimable(80 * Mb, 60 * Mb, 10 * Mb));
         Assert.Equal(0, SelfMemory.Reclaimable(50 * Mb, 60 * Mb, 50 * Mb));

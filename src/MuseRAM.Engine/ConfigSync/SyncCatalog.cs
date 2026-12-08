@@ -82,7 +82,8 @@ public static class SyncCatalog
         Scalar(nameof(LocalSettings.FirstBootStableReviewBootUtcTicks), null, s => s.FirstBootStableReviewBootUtcTicks, (s, v) => s.FirstBootStableReviewBootUtcTicks = v!),
         List(nameof(LocalSettings.FirstBootStableReviewLaunches), null, s => s.FirstBootStableReviewLaunches, (s, v) => s.FirstBootStableReviewLaunches = v!),
         List(nameof(LocalSettings.HealthAcknowledgedIds), null, s => s.HealthAcknowledgedIds, (s, v) => s.HealthAcknowledgedIds = v!),
-        List(nameof(LocalSettings.HealthSeenIds), null, s => s.HealthSeenIds, (s, v) => s.HealthSeenIds = v!)
+        List(nameof(LocalSettings.HealthSeenIds), null, s => s.HealthSeenIds, (s, v) => s.HealthSeenIds = v!),
+        Scalar(nameof(LocalSettings.HealthSelfSince), null, s => s.HealthSelfSince, (s, v) => s.HealthSelfSince = v!)
     };
 
     private static SyncField Scalar<T>(string name, SyncCategory? category, Func<LocalSettings, T> get,
