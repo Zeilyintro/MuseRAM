@@ -276,7 +276,10 @@
                   <Grid.ColumnDefinitions><ColumnDefinition Width="150"/><ColumnDefinition Width="20"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                   <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="{DynamicResource MemoryChange}" Style="{StaticResource CaptionStyle}" />
-                    <TextBlock Text="{Binding MemoryChange}" FontSize="30" FontWeight="SemiBold" Margin="0,3,0,7" />
+                    <!-- Values such as "+140.0 KB" are wider than the column at 30 px: shrink instead of clipping. -->
+                    <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left" Margin="0,3,0,7">
+                      <TextBlock Text="{Binding MemoryChange}" FontSize="30" FontWeight="SemiBold" />
+                    </Viewbox>
                     <TextBlock Text="{DynamicResource ComparedWithPreviousSample}" Style="{StaticResource CaptionStyle}" TextWrapping="Wrap" />
                   </StackPanel>
                   <Grid Grid.Column="2">

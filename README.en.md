@@ -2,28 +2,44 @@
 
 [简体中文](./README.md) | [English](./README.en.md)
 
-![MuseRAM animated demo](./docs/images/museram-morph.gif)
+![MuseRAM 1.0: a new interface with three palettes in light and dark](./docs/images/hero-en.png)
 
 MuseRAM is a memory management tool for Windows. It quietly observes system activity, helps identify background applications suitable for optimization, and reduces memory usage while minimizing disruption to your work.
 
-> Current version: `0.1.7.11`
+> Current version: `1.0.0.0`
 
-This update reduces MuseRAM's sampling and interface refresh overhead and fixes the Optimize Now button being disabled during update checks.
+After almost two months, MuseRAM gets its biggest update yet:
 
-![MuseRAM overview and candidate list](./docs/images/overview-dark.png)
+- **A new interface**: layout, colors, and animation rebuilt from scratch, with three palettes in light and dark.
+- **Much lighter on its own resources**: the background engine and the window are now separate. In the tray only the natively compiled engine runs, and resident memory drops from about 45 MB to about 13 MB.
+- **Memory health check**: see where memory goes, with automatic notes on long-term growth and persistent background usage.
+- **Smarter automatic optimization**: pacing follows the actual results, reducing repeated trims that do not last.
+- **More new features**: optimize while away, freeze applications, background memory limits, settings import and export, and more.
+
+See the [1.0.0.0 release notes](./docs/releases/1.0.0.0.md) (Chinese) for the full list.
+
+![MuseRAM 1.0.0.0 compared with 0.1.7.11](./docs/images/release-performance-1.0.0.png)
 
 ## Main Features
 
 - **Clear memory overview**: View memory usage, recent changes, optimization results, and MuseRAM's own resource usage in one place.
-- **Manual or automatic optimization**: Optimize immediately or let MuseRAM act automatically according to the current system state.
+- **Memory health check**: Memory composition, top process trends, and load distribution, with automatic notes on unusual patterns.
+- **Manual or automatic optimization**: Optimize immediately or let MuseRAM act automatically according to the current system state and actual results.
+- **Optimize while away**: Handles idle applications after a long period without input; skipped while video plays or an app is full screen.
 - **Global reclaim**: Quickly reclaim memory used by unprotected background processes when you need to free more memory in a short time.
 - **Transparent candidate decisions**: See which applications are eligible for optimization and why others are temporarily deferred.
-- **Application protection**: Protect an entire application or only selected executables within it.
+- **Protection and freezing**: Protect an entire application or selected executables, or manually freeze applications you are not using.
 - **Benefit learning**: Learn from previous optimization results to make future decisions better suited to real usage.
 - **Multiple profiles**: Choose Lite, Turbo, or Ultimate, or adjust a custom profile to suit your needs.
-- **Light and dark themes with Chinese and English interfaces**: Follow the Windows theme or switch manually.
+- **Three palettes, light and dark themes, Chinese and English interfaces**: Follow the Windows theme or switch manually.
 
 ## Interface Preview
+
+### Memory Health Check
+
+Review memory composition, high-load periods, and top processes; runtime notes record changes worth a look.
+
+![MuseRAM memory health check](./docs/images/health.png)
 
 ### Running Processes
 
@@ -39,7 +55,7 @@ Protect an entire application or selected executables, and expand an entry to vi
 
 ### Benefit Learning
 
-Review historical optimization results, stable memory release, and sample progress for each application.
+Review historical optimization results, stable memory release, and sample progress for each application, with sorting and search.
 
 ![MuseRAM benefit learning](./docs/images/benefit-learning.png)
 
@@ -49,18 +65,27 @@ Adjust optimization scope, waiting periods, and other preferences beyond the bui
 
 ![MuseRAM custom profile](./docs/images/custom-profile.png)
 
+### Settings
+
+Grouped by category, with search.
+
+![MuseRAM settings](./docs/images/settings.png)
+
 ## Download and Use
 
-1. Visit [GitHub Releases](https://github.com/Zeilyintro/MuseRAM/releases) and download the portable `MuseRAM.zip` or the standalone `MuseRAM.exe`.
-2. Extract the portable package and run it. A permanent folder is recommended.
+1. Visit [GitHub Releases](https://github.com/Zeilyintro/MuseRAM/releases) and download `MuseRAM.exe`.
+2. Put it in a permanent folder before running it; settings and records are stored in the same folder.
 3. Grant administrator permission when prompted by Windows.
 4. For your first use, keep the default settings and protect important applications used for work, creative tasks, or games.
 
 Requirements:
 
 - 64-bit Windows 10 or Windows 11
-- 64-bit .NET 10 Desktop Runtime ([official download page](https://dotnet.microsoft.com/download/dotnet/10.0); choose the Windows x64 installer under ".NET Desktop Runtime")
+- The tray and automatic optimization need no .NET installation
+- Opening the main window requires the 64-bit .NET 10 Desktop Runtime ([official download page](https://dotnet.microsoft.com/download/dotnet/10.0); choose the Windows x64 installer under ".NET Desktop Runtime"). MuseRAM tells you and offers the download page if it is missing
 - Administrator permission when performing memory optimization
+
+MuseRAM is not code-signed yet. On first run Windows may show "Windows protected your PC". After confirming the file came from this repository's Releases, choose "More info" → "Run anyway".
 
 ## Usage Notes
 
@@ -74,8 +99,8 @@ Global reclaim bypasses some normal limits to free more background memory quickl
 
 MuseRAM stores settings, protection rules, history, and learning data locally. Diagnostic data collection is disabled by default. When enabled manually, diagnostics are written only to local files and are never uploaded automatically.
 
-## Current Status
+## Feedback
 
-MuseRAM is still in beta. The interface, default settings, and some behavior may continue to change. Start with the default profiles and report reproducible problems through [GitHub Issues](https://github.com/Zeilyintro/MuseRAM/issues).
+Start with the default profiles and report reproducible problems through [GitHub Issues](https://github.com/Zeilyintro/MuseRAM/issues).
 
 When reporting an issue, include the MuseRAM version, Windows version, steps leading to the problem, and relevant screenshots when possible. Remove usernames, file paths, and other private information before sharing screenshots or logs.
