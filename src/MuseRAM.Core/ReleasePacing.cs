@@ -50,6 +50,29 @@ public sealed class ReleasePacingPolicy
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
+    // Persisted so an engine restart does not reset the backoff (2026-12-08: ~100 restarts in a day of testing
+    // let one background family be trimmed every 8 minutes, each trim regrowing 50-65% within two minutes).
+    public IReadOnlyList<ReleasePacingState> Export() =>
+        _families.Select(pair => new ReleasePacingState(
+            pair.Key, pair.Value.Interval, pair.Value.BlockedUntil, pair.Value.LastOutcomeAt)).ToArray();
+
+    public void Import(IEnumerable<ReleasePacingState> states, DateTimeOffset now)
+    {
+        foreach (var state in states)
+        {
+            if (string.IsNullOrWhiteSpace(state.FamilyKey) || now - state.LastOutcomeAt > ForgetAfter ||
+                state.LastOutcomeAt > now + MaximumInterval) continue;
+            _families[state.FamilyKey] = new State
+            {
+                Interval = TimeSpan.FromTicks(Math.Clamp(state.Interval.Ticks, MinimumInterval.Ticks, MaximumInterval.Ticks)),
+                BlockedUntil = state.BlockedUntil > now + MaximumInterval ? now + MaximumInterval : state.BlockedUntil,
+                LastOutcomeAt = state.LastOutcomeAt
+            };
+        }
+        while (_families.Count > MaximumFamilies)
+            _families.Remove(_families.MinBy(pair => pair.Value.BlockedUntil).Key);
+    }
+
     private bool HasActiveBlock(string familyKey, DateTimeOffset now) =>
         _families.TryGetValue(familyKey, out var state) && state.BlockedUntil > now;
 
@@ -67,3 +90,5 @@ public sealed class ReleasePacingPolicy
         public DateTimeOffset LastOutcomeAt;
     }
 }
+
+public sealed record ReleasePacingState(string FamilyKey, TimeSpan Interval, DateTimeOffset BlockedUntil, DateTimeOffset LastOutcomeAt);

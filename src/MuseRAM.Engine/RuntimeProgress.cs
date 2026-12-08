@@ -54,7 +54,9 @@ public sealed record RuntimeProgressDocument(
     double SessionUptimeSeconds = 0,
     IReadOnlyList<ApplicationOptimizationRuleTargetProgress>? ApplicationRuleTargets = null,
     IReadOnlyList<NaturalStableObservationProgress>? NaturalStableObservations = null,
-    IReadOnlyList<HistoricalReviewSessionProgress>? HistoricalReviewSessions = null);
+    IReadOnlyList<HistoricalReviewSessionProgress>? HistoricalReviewSessions = null,
+    IReadOnlyList<ReleasePacingState>? ReleasePacing = null,
+    IReadOnlyList<SustainedReleasePendingState>? SustainedReleaseTrims = null);
 
 public sealed record RuntimeProgressLoadResult(
     RuntimeProgressDocument? Progress,
@@ -220,6 +222,16 @@ public sealed class RuntimeProgressStore
             {
                 CompletedReviewCount = Math.Clamp(item.CompletedReviewCount, 0, 3)
             })
+            .Take(MaximumEntries)
+            .ToArray(),
+        ReleasePacing = (progress.ReleasePacing ?? Array.Empty<ReleasePacingState>())
+            .Where(item => !string.IsNullOrWhiteSpace(item.FamilyKey) && item.LastOutcomeAt != default)
+            .Take(ReleasePacingPolicy.MaximumFamilies)
+            .ToArray(),
+        SustainedReleaseTrims = (progress.SustainedReleaseTrims ?? Array.Empty<SustainedReleasePendingState>())
+            .Where(item => !string.IsNullOrWhiteSpace(item.FamilyKey) && item.StartedAt != default &&
+                           item.ReleasedBytes > 0 && item.Processes is { Count: > 0 })
+            .Select(item => item with { Processes = item.Processes.Take(MaximumEntries).ToArray() })
             .Take(MaximumEntries)
             .ToArray()
     };

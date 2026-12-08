@@ -52,6 +52,9 @@ public sealed partial class EngineHost
             progress.HistoricalReviewSessions);
         _pendingApplicationRuleProgress = progress.ApplicationRuleTargets ??
                                           Array.Empty<ApplicationOptimizationRuleTargetProgress>();
+        _releasePacingPolicy.Import(progress.ReleasePacing ?? Array.Empty<ReleasePacingState>(), now);
+        _sustainedReleaseTracker.RestorePending(
+            progress.SustainedReleaseTrims ?? Array.Empty<SustainedReleasePendingState>(), now);
     }
 
     internal void InsertActivityHistory(ActivityHistoryEntry entry)

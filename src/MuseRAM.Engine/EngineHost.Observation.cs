@@ -792,7 +792,9 @@ public sealed partial class EngineHost
                 ApplicationOptimizationRuleSettings.Resolve(_settings),
                 now),
             _applicationBackoffTracker.CaptureNaturalStableObservationProgress(),
-            _applicationBackoffTracker.CaptureHistoricalReviewSessionProgress());
+            _applicationBackoffTracker.CaptureHistoricalReviewSessionProgress(),
+            _releasePacingPolicy.Export(),
+            _sustainedReleaseTracker.ExportPending());
     }
 
     internal void QueueCalibrationWrite(Action write)

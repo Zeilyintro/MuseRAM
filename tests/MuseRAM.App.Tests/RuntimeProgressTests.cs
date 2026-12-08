@@ -210,6 +210,69 @@ public sealed class RuntimeProgressTests
         Assert.False(File.Exists(path + ".tmp"));
     }
 
+    [Fact]
+    public void SaveAndLoadKeepsReleasePacingAndTrackedTrims()
+    {
+        var path = TestPath();
+        var savedAt = new DateTimeOffset(2026, 12, 8, 2, 0, 0, TimeSpan.Zero);
+        try
+        {
+            var store = new RuntimeProgressStore(path);
+            store.Save(Document(savedAt) with
+            {
+                ReleasePacing = new[]
+                {
+                    new ReleasePacingState("edge", TimeSpan.FromMinutes(20), savedAt.AddMinutes(15), savedAt.AddMinutes(-5)),
+                    new ReleasePacingState(" ", TimeSpan.FromMinutes(20), savedAt, savedAt)
+                },
+                SustainedReleaseTrims = new[]
+                {
+                    new SustainedReleasePendingState("edge", null, new[] { new SustainedReleaseProcessIdentity(42, 1001) },
+                        savedAt.AddMinutes(-3), 900, 800, 100, 300, 320, null, false, 0),
+                    new SustainedReleasePendingState("empty", null, Array.Empty<SustainedReleaseProcessIdentity>(),
+                        savedAt.AddMinutes(-3), 900, 800, 100, 300, 320, null, false, 0)
+                }
+            });
+
+            var progress = Assert.IsType<RuntimeProgressDocument>(store.LoadWithStatus(savedAt.AddMinutes(1)).Progress);
+
+            var pacing = Assert.Single(progress.ReleasePacing!);
+            Assert.Equal(TimeSpan.FromMinutes(20), pacing.Interval);
+            Assert.Equal(savedAt.AddMinutes(15), pacing.BlockedUntil);
+            var trim = Assert.Single(progress.SustainedReleaseTrims!);
+            Assert.Equal(1001, Assert.Single(trim.Processes).StartTimeFileTimeUtc);
+            Assert.Equal(300, trim.LastWorkingSetBytes);
+        }
+        finally
+        {
+            DeleteFiles(path);
+        }
+    }
+
+    [Fact]
+    public void ProgressWrittenBeforePacingWasAddedStillLoads()
+    {
+        var path = TestPath();
+        var savedAt = new DateTimeOffset(2026, 12, 8, 2, 0, 0, TimeSpan.Zero);
+        try
+        {
+            new RuntimeProgressStore(path).Save(Document(savedAt));
+            var json = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+            json.Remove("ReleasePacing");
+            json.Remove("SustainedReleaseTrims");
+            File.WriteAllText(path, json.ToJsonString());
+
+            var progress = Assert.IsType<RuntimeProgressDocument>(
+                new RuntimeProgressStore(path).LoadWithStatus(savedAt.AddMinutes(1)).Progress);
+            Assert.Empty(progress.ReleasePacing!);
+            Assert.Empty(progress.SustainedReleaseTrims!);
+        }
+        finally
+        {
+            DeleteFiles(path);
+        }
+    }
+
     private static RuntimeProgressDocument Document(DateTimeOffset savedAt) => new(
         RuntimeProgressStore.CurrentSchemaVersion,
         savedAt,

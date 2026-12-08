@@ -290,6 +290,85 @@ public sealed class ReleasePacingTests
         Assert.True(policy.IsBlocked("overflow", Start.AddMinutes(5)));
     }
 
+    [Fact]
+    public void ExportedPacingSurvivesARestart()
+    {
+        var policy = new ReleasePacingPolicy();
+        policy.RecordOutcome(Outcome(30));
+        policy.RecordOutcome(Outcome(30));
+        policy.RecordOutcome(Outcome(30) with { FamilyKey = "other", EndedAt = Start.AddHours(-30) });
+
+        var restarted = new ReleasePacingPolicy();
+        restarted.Import(policy.Export(), Start.AddMinutes(5));
+
+        Assert.Equal(1, restarted.TrackedFamilyCount);
+        Assert.True(restarted.IsBlocked("APP", Start.AddMinutes(20).AddTicks(-1)));
+        Assert.False(restarted.IsBlocked("app", Start.AddMinutes(20)));
+        restarted.RecordOutcome(Outcome(30) with { EndedAt = Start.AddMinutes(30) });
+        Assert.True(restarted.IsBlocked("app", Start.AddMinutes(69)));
+        Assert.False(restarted.IsBlocked("app", Start.AddMinutes(70)));
+    }
+
+    [Fact]
+    public void ImportClampsCorruptIntervalsAndDeadlines()
+    {
+        var policy = new ReleasePacingPolicy();
+        policy.Import([
+            new ReleasePacingState("app", TimeSpan.FromDays(30), Start.AddDays(30), Start),
+            new ReleasePacingState("future", TimeSpan.FromMinutes(10), Start.AddDays(2), Start.AddDays(1)),
+            new ReleasePacingState("", TimeSpan.FromMinutes(10), Start.AddMinutes(10), Start)
+        ], Start);
+
+        Assert.Equal(1, policy.TrackedFamilyCount);
+        Assert.True(policy.IsBlocked("app", Start + ReleasePacingPolicy.MaximumInterval - TimeSpan.FromTicks(1)));
+        Assert.False(policy.IsBlocked("app", Start + ReleasePacingPolicy.MaximumInterval));
+    }
+
+    [Fact]
+    public void RestoredTrackedTrimKeepsTheRegrowHoldAfterARestart()
+    {
+        var tracker = new SustainedReleaseTracker();
+        tracker.Begin(Family(1000), [10001], 100, 900, null, Start);
+        tracker.Observe([Family(400)], Start.AddMinutes(2));
+        var saved = tracker.ExportPending();
+
+        var policy = new ReleasePacingPolicy();
+        var restarted = new SustainedReleaseTracker();
+        restarted.RestorePending(saved, Start.AddMinutes(3));
+        Assert.Contains("app", policy.BlockedFamilyKeys(Start.AddMinutes(3), restarted));
+        restarted.Observe([Family(700)], Start.AddMinutes(4));
+        Assert.Contains("app", policy.BlockedFamilyKeys(Start.AddMinutes(4), restarted));
+        restarted.Observe([Family(1001)], Start.AddMinutes(5));
+        Assert.Empty(policy.BlockedFamilyKeys(Start.AddMinutes(5), restarted));
+
+        restarted.Observe([Family(950)], Start.AddMinutes(15));
+        var outcome = Assert.Single(restarted.DrainCompleted());
+        Assert.Equal(SustainedReleaseEndReason.Horizon, outcome.EndReason);
+        Assert.Equal(900, outcome.ReleasedBytes);
+        Assert.Equal(50, outcome.SustainedReleasedBytes);
+        policy.RecordOutcome(outcome);
+        Assert.True(policy.IsBlocked("app", Start.AddMinutes(24)));
+    }
+
+    [Fact]
+    public void RestoreDropsTrimsPastTheHorizonAndTrimsOfExitedProcesses()
+    {
+        var tracker = new SustainedReleaseTracker();
+        tracker.Begin(Family(1000), [10001], 100, 900, null, Start);
+        var saved = tracker.ExportPending();
+
+        var late = new SustainedReleaseTracker();
+        late.RestorePending(saved, Start + SustainedReleaseTracker.Horizon);
+        Assert.Empty(late.TrackingFamilyKeys());
+
+        var reused = new SustainedReleaseTracker();
+        reused.RestorePending(saved, Start.AddMinutes(1));
+        var newProcess = Family(100) with { Processes = [Family(100).Processes[0] with { StartTimeFileTimeUtc = 999 }] };
+        reused.Observe([newProcess], Start.AddMinutes(2));
+        Assert.Equal(SustainedReleaseEndReason.ProcessesExited, Assert.Single(reused.DrainCompleted()).EndReason);
+        Assert.Empty(new ReleasePacingPolicy().BlockedFamilyKeys(Start.AddMinutes(2), reused));
+    }
+
     private static readonly OptimizationSettings Settings = OptimizationSettings.For(OptimizationProfile.Turbo) with
     {
         IgnoreMemoryPressureThreshold = true,

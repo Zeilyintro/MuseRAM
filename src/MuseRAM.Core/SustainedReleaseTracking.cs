@@ -22,6 +22,22 @@ public sealed record SustainedReleaseOutcome(
     bool HadVisibleWindowAtTrim,
     int ForegroundEntriesLast2HoursAtTrim);
 
+public sealed record SustainedReleaseProcessIdentity(int ProcessId, long? StartTimeFileTimeUtc);
+
+public sealed record SustainedReleasePendingState(
+    string FamilyKey,
+    OptimizationRunContext? RunContext,
+    IReadOnlyList<SustainedReleaseProcessIdentity> Processes,
+    DateTimeOffset StartedAt,
+    long FamilyBytesBeforeTrim,
+    long ReleasedBytes,
+    long WorkingSetAfterTrimBytes,
+    long LastWorkingSetBytes,
+    long MaxWorkingSetBytes,
+    double? SecondsSinceLastForegroundAtTrim,
+    bool HadVisibleWindowAtTrim,
+    int ForegroundEntriesLast2HoursAtTrim);
+
 public sealed class SustainedReleaseTracker
 {
     public static readonly TimeSpan Horizon = TimeSpan.FromMinutes(15);
@@ -141,6 +157,44 @@ public sealed class SustainedReleaseTracker
         var regrowth = Math.Max(0, pending.Last - pending.AfterTrim);
         return (double)Math.Clamp(pending.ReleasedBytes - regrowth, 0, pending.ReleasedBytes) /
             pending.ReleasedBytes;
+    }
+
+    /// <summary>Trims still being tracked, so a restarted engine keeps the regrow-before-retrim hold.</summary>
+    public IReadOnlyList<SustainedReleasePendingState> ExportPending() =>
+        _pending.Values.Select(pending => new SustainedReleasePendingState(
+            pending.FamilyKey, pending.RunContext,
+            pending.ProcessStartTimes.Select(pair => new SustainedReleaseProcessIdentity(pair.Key, pair.Value)).ToArray(),
+            pending.StartedAt, pending.FamilyBytesBeforeTrim, pending.ReleasedBytes, pending.AfterTrim, pending.Last,
+            pending.Maximum, pending.SecondsSinceLastForeground, pending.HadVisibleWindow, pending.ForegroundEntries)).ToArray();
+
+    /// <summary>
+    /// Resumes trims saved by <see cref="ExportPending"/>. Ones already past the horizon are dropped: their end
+    /// size was never seen. Resumed trims count as not grown past their pre-trim size until the next sample.
+    /// </summary>
+    public void RestorePending(IEnumerable<SustainedReleasePendingState> states, DateTimeOffset now)
+    {
+        foreach (var state in states)
+        {
+            if (string.IsNullOrWhiteSpace(state.FamilyKey) || state.ReleasedBytes <= 0 || state.Processes.Count == 0 ||
+                state.StartedAt > now || now - state.StartedAt >= Horizon || _pending.ContainsKey(state.FamilyKey)) continue;
+            var processes = new Dictionary<int, long?>();
+            foreach (var process in state.Processes) processes.TryAdd(process.ProcessId, process.StartTimeFileTimeUtc);
+            _pending[state.FamilyKey] = new Pending
+            {
+                FamilyKey = state.FamilyKey,
+                RunContext = state.RunContext,
+                ProcessStartTimes = processes,
+                StartedAt = state.StartedAt,
+                FamilyBytesBeforeTrim = state.FamilyBytesBeforeTrim,
+                ReleasedBytes = state.ReleasedBytes,
+                AfterTrim = Math.Max(0, state.WorkingSetAfterTrimBytes),
+                Last = Math.Max(0, state.LastWorkingSetBytes),
+                Maximum = Math.Max(Math.Max(0, state.MaxWorkingSetBytes), Math.Max(0, state.LastWorkingSetBytes)),
+                SecondsSinceLastForeground = state.SecondsSinceLastForegroundAtTrim,
+                HadVisibleWindow = state.HadVisibleWindowAtTrim,
+                ForegroundEntries = state.ForegroundEntriesLast2HoursAtTrim
+            };
+        }
     }
 
     public void Stop(DateTimeOffset now)
