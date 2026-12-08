@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -25,6 +26,7 @@ public static class SmoothScroll
     private static bool _hooked;
     private static DateTime _lastWheel = DateTime.MinValue;
     private static TimeSpan _lastFrame;
+    private static readonly long ClockOrigin = Stopwatch.GetTimestamp();
 
     /// <summary>
     /// True while a wheel scroll is still settling. Rows slide under a still cursor then, and
@@ -115,9 +117,14 @@ public static class SmoothScroll
 
     private static void OnRendering(object? sender, EventArgs e)
     {
-        var now = e is RenderingEventArgs rendering ? rendering.RenderingTime : TimeSpan.Zero;
+        // Wall-clock time, not RenderingTime: WPF also raises Rendering for render passes without an
+        // animation tick, where RenderingTime repeats. Skipping those left the frame unchanged, so
+        // nothing was committed and WPF fell back to its 60 Hz timer: a ~16 ms hitch every few
+        // frames on a 180 Hz screen (ETW, 2026-12-08). Every pass now moves the glide by the time
+        // that really passed.
+        var now = Stopwatch.GetElapsedTime(ClockOrigin);
         var elapsed = _lastFrame == TimeSpan.Zero ? 16 : (now - _lastFrame).TotalMilliseconds;
-        if (elapsed <= 0) return; // The same frame reported twice.
+        if (elapsed <= 0) return;
         if (_lastFrame != TimeSpan.Zero)
         {
             _glideFrames++;

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using MuseRAM.Core;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
@@ -768,6 +769,70 @@ public sealed class HealthTrendChart : HoverChart
     private string HourText(DateTimeOffset hour) =>
         hour.ToString(Hours.Count > 0 && (Hours[^1] - Hours[0]).TotalHours > 30 ? "MM-dd HH:00" : "HH:00", CultureInfo.InvariantCulture);
 
+    // Scrolling the Health page made WPF's render thread re-tessellate this chart's ~45 lines,
+    // fills, dashes and dots on every frame: 2.6-3.8 ms a frame on top of a fixed ~3.5 ms
+    // present, past the 5.6 ms budget at 180 Hz, so the page ran at 90 fps (ETW, 2026-12-08).
+    // Once nothing is animating, those shapes are drawn once into a device-pixel bitmap and the
+    // chart draws that image; the cursor and the text stay vector so they keep ClearType and
+    // move freely. While the chart rises, cross-fades or the theme fades, it draws as before.
+    private RenderTargetBitmap? _shapes;
+    private (Size Size, double ScaleX, double ScaleY, int Focus, int Preview, int Outgoing) _shapesKey;
+    // Theme brushes change colour in place (with a fade) and do not re-run OnRender; the bitmap
+    // has to watch them and wait for the fade to finish before drawing itself again.
+    private Freezable[] _watchedBrushes = Array.Empty<Freezable>();
+    private long _brushesChangedAt = long.MinValue / 2;
+    private const long BrushSettleMilliseconds = 350;
+    private System.Windows.Threading.DispatcherTimer? _brushSettleTimer;
+
+    public HealthTrendChart()
+    {
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) ReleaseShapes();
+        };
+    }
+
+    private void ReleaseShapes()
+    {
+        _shapes = null;
+        foreach (var brush in _watchedBrushes) brush.Changed -= OnWatchedBrushChanged;
+        _watchedBrushes = Array.Empty<Freezable>();
+    }
+
+    private void OnWatchedBrushChanged(object? sender, EventArgs e)
+    {
+        _shapes = null;
+        _brushesChangedAt = Environment.TickCount64;
+        InvalidateVisual();
+        _brushSettleTimer ??= new System.Windows.Threading.DispatcherTimer(
+            TimeSpan.FromMilliseconds(BrushSettleMilliseconds), System.Windows.Threading.DispatcherPriority.Background,
+            (_, _) => { _brushSettleTimer!.Stop(); InvalidateVisual(); }, Dispatcher);
+        _brushSettleTimer.Stop();
+        _brushSettleTimer.Start();
+    }
+
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        // The cursor is drawn over the bitmap; everything else that affects rendering redraws it.
+        if (_shapes is not null && e.Property != CursorPositionProperty &&
+            e.Property.GetMetadata(this) is FrameworkPropertyMetadata { AffectsRender: true })
+            _shapes = null;
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        InvalidateVisual();
+    }
+
+    /// <summary>True when no rise, preview fade or theme fade is in progress.</summary>
+    private bool IsSettled() =>
+        (double)GetValue(ProgressProperty) >= 1 &&
+        (double)GetValue(OutgoingLevelProperty) == 0 &&
+        (double)GetValue(PreviewLevelProperty) is var level && (level == 0 || level == 1) &&
+        Environment.TickCount64 - _brushesChangedAt >= BrushSettleMilliseconds;
+
     protected override void OnRender(DrawingContext context)
     {
         context.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
@@ -781,18 +846,19 @@ public sealed class HealthTrendChart : HoverChart
         _lastMax = max;
         var progress = (double)GetValue(ProgressProperty);
         double Y(double value) => plot.Bottom - plot.Height * value / max * progress;
-
-        context.DrawLine(new Pen(BaselineBrush, 1) { DashStyle = BaselineDash },
-            new Point(plot.Left, Math.Round(plot.Bottom) + 0.5), new Point(plot.Right + EndPad - SidePad, Math.Round(plot.Bottom) + 0.5));
-
-        // Where recording resumed after a pause: a faint dotted divider between the two slots.
         var resumptions = Resumptions(_slots);
-        var dividerPen = new Pen(BaselineBrush, 1) { DashStyle = BaselineDash };
-        foreach (var slot in resumptions)
-        {
-            var x = Math.Round((X(slot - 1, plot) + X(slot, plot)) / 2) + 0.5;
-            context.DrawLine(dividerPen, new Point(x, plot.Top), new Point(x, plot.Bottom));
-        }
+
+        // Each line's look, plus the preview while every line is shown.
+        var preview = _shownPreview >= 0 && _shownPreview < Series.Count ? _shownPreview : -1;
+        var previewLevel = focus < 0 && preview >= 0 ? (double)GetValue(PreviewLevelProperty) : 0;
+        var outgoing = _outgoingPreview >= 0 && _outgoingPreview < Series.Count && _outgoingPreview != preview ? _outgoingPreview : -1;
+        var outgoingLevel = focus < 0 && outgoing >= 0 ? (double)GetValue(OutgoingLevelProperty) : 0;
+        var markers = Math.Clamp((progress - 0.6) / 0.4, 0, 1);
+        var (peakIndex, peak, lastIndex, last, change) = focus >= 0 ? FocusMarkers(focus) : (-1, 0d, -1, null, null);
+
+        void Shapes(DrawingContext target) => DrawShapes(target, plot, focus, max, Y, resumptions, preview, previewLevel, outgoing, outgoingLevel, markers, peakIndex, peak, lastIndex, last);
+        if (IsSettled()) DrawShapesCached(context, Shapes, focus, preview, outgoing);
+        else Shapes(context);
 
         var cursor = (double)GetValue(CursorPositionProperty);
         double CursorX() => SlotCount <= 1 ? plot.Left + plot.Width / 2 : plot.Left + plot.Width * cursor / (SlotCount - 1);
@@ -803,11 +869,118 @@ public sealed class HealthTrendChart : HoverChart
             context.DrawLine(new Pen(CursorBrush, 1), new Point(x, plot.Top - 6), new Point(x, plot.Bottom));
         }
 
-        // Each line's look, plus the preview while every line is shown.
-        var preview = _shownPreview >= 0 && _shownPreview < Series.Count ? _shownPreview : -1;
-        var previewLevel = focus < 0 && preview >= 0 ? (double)GetValue(PreviewLevelProperty) : 0;
-        var outgoing = _outgoingPreview >= 0 && _outgoingPreview < Series.Count && _outgoingPreview != preview ? _outgoingPreview : -1;
-        var outgoingLevel = focus < 0 && outgoing >= 0 ? (double)GetValue(OutgoingLevelProperty) : 0;
+        if (focus < 0)
+        {
+            if (cursorVisible) DrawCursorDots(context, plot, Y, CursorX(), cursor, preview >= 0 && previewLevel > 0.5 ? preview : -1);
+            DrawHourLabels(context, plot, resumptions, -1, null);
+            return;
+        }
+        var focusBrush = Series[focus].Brush;
+        var peakLabel = Rect.Empty;
+        // Peak and change labels appear as the lines finish rising.
+        context.PushOpacity(markers);
+        if (peakIndex >= 0 && peakIndex != lastIndex)
+        {
+            var point = new Point(X(peakIndex, plot), Y(peak));
+            var label = HealthChartText.Format(this, this, string.Format(CultureInfo.CurrentCulture, PeakFormat, DisplayFormat.Bytes((long)peak)), focusBrush, 12, semiBold: true);
+            var labelX = Math.Clamp(point.X - label.Width / 2, plot.Left, plot.Right + EndPad - SidePad - label.Width);
+            var labelY = Math.Max(0, point.Y - 16 - label.Height);
+            context.DrawText(label, new Point(labelX, labelY));
+            peakLabel = new Rect(labelX, labelY, label.Width, label.Height);
+        }
+        if (lastIndex >= 0 && last is { } lastValue && change is { } percent && Math.Abs(percent) >= 1)
+        {
+            // The change since the first reading in the range, above the latest reading's dot.
+            var point = new Point(X(lastIndex, plot), Y(lastValue));
+            var brush = percent >= 5 ? UpBrush : percent <= -5 ? DownBrush : LabelBrush;
+            var text = HealthChartText.Format(this, this, (percent > 0 ? "+" : string.Empty) + percent.ToString("0", CultureInfo.InvariantCulture) + "%", brush, 12, semiBold: true);
+            var textX = Math.Clamp(point.X - text.Width / 2, plot.Left, ActualWidth - text.Width);
+            var textY = Math.Max(0, point.Y - 10 - text.Height);
+            // When the peak is next to the end, the two labels would collide: go below the dot.
+            if (peakLabel.IntersectsWith(new Rect(textX - 4, textY, text.Width + 8, text.Height)))
+                textY = Math.Min(plot.Bottom - text.Height, point.Y + 8);
+            context.DrawText(text, new Point(textX, textY));
+        }
+        context.Pop();
+
+        if (cursorVisible) DrawCursorDots(context, plot, Y, CursorX(), cursor, focus);
+        DrawHourLabels(context, plot, resumptions, peakIndex != lastIndex ? peakIndex : -1, markers > 0.5 ? focusBrush : null);
+    }
+
+    /// <summary>The focused line's peak and latest reading, and its change over the range.</summary>
+    private (int PeakIndex, double Peak, int LastIndex, double? Last, double? Change) FocusMarkers(int focus)
+    {
+        var peakIndex = -1;
+        double peak = double.MinValue;
+        for (var hour = 0; hour < SlotCount; hour++)
+        {
+            if (ValueAt(focus, hour) is { } value && value > peak)
+            {
+                peak = value;
+                peakIndex = hour;
+            }
+        }
+        var (_, last, change) = Change(Series[focus].Values);
+        var lastIndex = -1;
+        for (var hour = SlotCount - 1; hour >= 0; hour--)
+        {
+            if (ValueAt(focus, hour).HasValue) { lastIndex = hour; break; }
+        }
+        return (peakIndex, peak, lastIndex, last, change);
+    }
+
+    private void DrawShapesCached(DrawingContext context, Action<DrawingContext> shapes, int focus, int preview, int outgoing)
+    {
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var key = (RenderSize, dpi.DpiScaleX, dpi.DpiScaleY, focus, preview, outgoing);
+        if (_shapes is null || _shapesKey != key)
+        {
+            var width = (int)Math.Ceiling(RenderSize.Width * dpi.DpiScaleX);
+            var height = (int)Math.Ceiling(RenderSize.Height * dpi.DpiScaleY);
+            if (width <= 0 || height <= 0 || (long)width * height > 16_000_000)
+            {
+                shapes(context);
+                return;
+            }
+            var visual = new DrawingVisual();
+            using (var inner = visual.RenderOpen()) shapes(inner);
+            var bitmap = new RenderTargetBitmap(width, height, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            bitmap.Freeze();
+            WatchBrushes();
+            _shapes = bitmap;
+            _shapesKey = key;
+        }
+        // One bitmap pixel per device pixel; layout rounding keeps the chart on whole pixels.
+        context.DrawImage(_shapes, new Rect(0, 0, _shapes.PixelWidth / dpi.DpiScaleX, _shapes.PixelHeight / dpi.DpiScaleY));
+    }
+
+    private void WatchBrushes()
+    {
+        var brushes = new[] { BaselineBrush, SurfaceBrush }.Concat(Series.Select(series => series.Brush))
+            .OfType<Freezable>().Where(brush => !brush.IsFrozen).Distinct().ToArray();
+        if (brushes.SequenceEqual(_watchedBrushes)) return;
+        foreach (var brush in _watchedBrushes) brush.Changed -= OnWatchedBrushChanged;
+        foreach (var brush in brushes) brush.Changed += OnWatchedBrushChanged;
+        _watchedBrushes = brushes;
+    }
+
+    /// <summary>Everything except the cursor and text: baseline, dividers, lines, fills and marker dots.</summary>
+    private void DrawShapes(DrawingContext context, Rect plot, int focus, double max, Func<double, double> Y,
+        IReadOnlyList<int> resumptions, int preview, double previewLevel, int outgoing, double outgoingLevel,
+        double markers, int peakIndex, double peak, int lastIndex, double? last)
+    {
+        context.DrawLine(new Pen(BaselineBrush, 1) { DashStyle = BaselineDash },
+            new Point(plot.Left, Math.Round(plot.Bottom) + 0.5), new Point(plot.Right + EndPad - SidePad, Math.Round(plot.Bottom) + 0.5));
+
+        // Where recording resumed after a pause: a faint dotted divider between the two slots.
+        var dividerPen = new Pen(BaselineBrush, 1) { DashStyle = BaselineDash };
+        foreach (var slot in resumptions)
+        {
+            var x = Math.Round((X(slot - 1, plot) + X(slot, plot)) / 2) + 0.5;
+            context.DrawLine(dividerPen, new Point(x, plot.Top), new Point(x, plot.Bottom));
+        }
+
         // During a cross-fade the two levels add up to about one, so the other lines stay dimmed.
         var dimLevel = Math.Min(1, previewLevel + outgoingLevel);
         var looks = new (double Opacity, double Thickness, double Fill)[Series.Count];
@@ -854,35 +1027,10 @@ public sealed class HealthTrendChart : HoverChart
             }
         }
 
-        if (focus < 0)
-        {
-            if (cursorVisible) DrawCursorDots(context, plot, Y, CursorX(), cursor, preview >= 0 && previewLevel > 0.5 ? preview : -1);
-            DrawHourLabels(context, plot, resumptions, -1, null);
-            return;
-        }
+        if (focus < 0) return;
         var focusBrush = Series[focus].Brush;
-        var peakLabel = Rect.Empty;
-        // Peak and change labels appear as the lines finish rising.
-        var markers = Math.Clamp((progress - 0.6) / 0.4, 0, 1);
         context.PushOpacity(markers);
-
-        // Peak marker with a soft glow and its value above.
-        var peakIndex = -1;
-        double peak = double.MinValue;
-        for (var hour = 0; hour < SlotCount; hour++)
-        {
-            if (ValueAt(focus, hour) is { } value && value > peak)
-            {
-                peak = value;
-                peakIndex = hour;
-            }
-        }
-        var (_, last, change) = Change(Series[focus].Values);
-        var lastIndex = -1;
-        for (var hour = SlotCount - 1; hour >= 0; hour--)
-        {
-            if (ValueAt(focus, hour).HasValue) { lastIndex = hour; break; }
-        }
+        // Peak marker with a soft glow (its value is drawn as text over the bitmap).
         if (peakIndex >= 0 && peakIndex != lastIndex)
         {
             var point = new Point(X(peakIndex, plot), Y(peak));
@@ -891,34 +1039,11 @@ public sealed class HealthTrendChart : HoverChart
             glow.Freeze();
             context.DrawEllipse(glow, null, point, 9, 9);
             context.DrawEllipse(focusBrush, new Pen(SurfaceBrush, 2), point, 4.5, 4.5);
-            var label = HealthChartText.Format(this, this, string.Format(CultureInfo.CurrentCulture, PeakFormat, DisplayFormat.Bytes((long)peak)), focusBrush, 12, semiBold: true);
-            var labelX = Math.Clamp(point.X - label.Width / 2, plot.Left, plot.Right + EndPad - SidePad - label.Width);
-            var labelY = Math.Max(0, point.Y - 16 - label.Height);
-            context.DrawText(label, new Point(labelX, labelY));
-            peakLabel = new Rect(labelX, labelY, label.Width, label.Height);
         }
-
-        // Latest reading: a dot and the change since the first reading in the range.
+        // Latest reading: a dot.
         if (lastIndex >= 0 && last is { } lastValue)
-        {
-            var point = new Point(X(lastIndex, plot), Y(lastValue));
-            context.DrawEllipse(focusBrush, new Pen(SurfaceBrush, 1.5), point, 3.5, 3.5);
-            if (change is { } percent && Math.Abs(percent) >= 1)
-            {
-                var brush = percent >= 5 ? UpBrush : percent <= -5 ? DownBrush : LabelBrush;
-                var text = HealthChartText.Format(this, this, (percent > 0 ? "+" : string.Empty) + percent.ToString("0", CultureInfo.InvariantCulture) + "%", brush, 12, semiBold: true);
-                var textX = Math.Clamp(point.X - text.Width / 2, plot.Left, ActualWidth - text.Width);
-                var textY = Math.Max(0, point.Y - 10 - text.Height);
-                // When the peak is next to the end, the two labels would collide: go below the dot.
-                if (peakLabel.IntersectsWith(new Rect(textX - 4, textY, text.Width + 8, text.Height)))
-                    textY = Math.Min(plot.Bottom - text.Height, point.Y + 8);
-                context.DrawText(text, new Point(textX, textY));
-            }
-        }
+            context.DrawEllipse(focusBrush, new Pen(SurfaceBrush, 1.5), new Point(X(lastIndex, plot), Y(lastValue)), 3.5, 3.5);
         context.Pop();
-
-        if (cursorVisible) DrawCursorDots(context, plot, Y, CursorX(), cursor, focus);
-        DrawHourLabels(context, plot, resumptions, peakIndex != lastIndex ? peakIndex : -1, markers > 0.5 ? focusBrush : null);
     }
 
     /// <summary>Fill strength of every line while all are shown: a soft fade, lighter than a focused line's.</summary>

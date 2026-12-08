@@ -226,8 +226,23 @@ public abstract class HoverChart : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        // When scrolling slides the chart under a still pointer, WPF reports a move on every frame.
+        // Following those rebuilt the card and switched the highlighted line mid-scroll (and the
+        // trend chart's cached drawing with it). Only a pointer that moved in the window updates
+        // the hover; content moving under it just puts the card away (2026-12-08).
+        var inWindow = PresentationSource.FromVisual(this)?.RootVisual is IInputElement root ? e.GetPosition(root) : (Point?)null;
+        if (inWindow is { } now && _lastPointerInWindow == now)
+        {
+            SetHoverIndex(-1);
+            _tooltip.Present(false);
+            return;
+        }
+        _lastPointerInWindow = inWindow;
         UpdateHover(e.GetPosition(this));
     }
+
+    // Shared by every chart: a chart that slides in under a still pointer must not take it as a move.
+    private static Point? _lastPointerInWindow;
 
     protected override void OnMouseLeave(MouseEventArgs e)
     {
