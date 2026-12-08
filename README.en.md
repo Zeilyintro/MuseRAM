@@ -27,7 +27,7 @@ After almost two months, MuseRAM gets its biggest update yet:
 
 See the [1.0.0.0 release notes](./docs/releases/1.0.0.0.md) (Chinese) for the full list.
 
-![MuseRAM 1.0.0.0 compared with 0.1.7.11](./docs/images/release-performance-1.0.0.png)
+![MuseRAM 1.0.0.0 compared with 0.1.7.11](./docs/images/release-performance-1.0.0.0.png)
 
 ## Why MuseRAM
 

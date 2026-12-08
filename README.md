@@ -27,7 +27,7 @@ MuseRAM 会安静地观察系统状态，帮助你识别适合处理的后台应
 
 完整更新内容见 [1.0.0.0 更新说明](./docs/releases/1.0.0.0.md)。
 
-![MuseRAM 1.0.0.0 与 0.1.7.11 性能对比](./docs/images/release-performance-1.0.0.png)
+![MuseRAM 1.0.0.0 与 0.1.7.11 性能对比](./docs/images/release-performance-1.0.0.0.png)
 
 ## 为什么选择 MuseRAM
 
