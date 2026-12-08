@@ -1,4 +1,4 @@
-﻿
+
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
@@ -17,6 +17,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MuseRAM.App.Tests", "tests\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MuseRAM.Engine", "src\MuseRAM.Engine\MuseRAM.Engine.csproj", "{F41C1F41-91AF-46B7-8422-0B91885E4816}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "MuseRAM.EngineHost", "src\MuseRAM.EngineHost\MuseRAM.EngineHost.csproj", "{BEDBC189-8537-4071-AD5A-A22DCA55D10E}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -26,6 +28,11 @@ Global
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{BEDBC189-8537-4071-AD5A-A22DCA55D10E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BEDBC189-8537-4071-AD5A-A22DCA55D10E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BEDBC189-8537-4071-AD5A-A22DCA55D10E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BEDBC189-8537-4071-AD5A-A22DCA55D10E}.Release|Any CPU.Build.0 = Release|Any CPU
+
 		{F41C1F41-91AF-46B7-8422-0B91885E4816}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{F41C1F41-91AF-46B7-8422-0B91885E4816}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{F41C1F41-91AF-46B7-8422-0B91885E4816}.Release|Any CPU.ActiveCfg = Release|Any CPU
@@ -48,6 +55,7 @@ Global
 		{A6B70F13-06D8-4622-93A4-B7B33B23981D}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
+		{BEDBC189-8537-4071-AD5A-A22DCA55D10E} = {BD0413EE-B3C1-4425-89CF-EB5399664635}
 		{F41C1F41-91AF-46B7-8422-0B91885E4816} = {BD0413EE-B3C1-4425-89CF-EB5399664635}
 		{417BB26D-3030-44AE-A2C0-2BB4B6AA800A} = {BD0413EE-B3C1-4425-89CF-EB5399664635}
 		{D67FE88E-A096-4A06-8FF3-F144C6D84CD1} = {BD0413EE-B3C1-4425-89CF-EB5399664635}

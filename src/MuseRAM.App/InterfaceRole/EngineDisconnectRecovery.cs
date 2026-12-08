@@ -16,7 +16,7 @@ internal sealed class EngineDisconnectRecovery
             if (!closing && mainVisible && askRestart())
             {
                 releaseInstance();
-                start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true });
+                start(new ProcessStartInfo(TaskbarIdentity.EnginePath) { UseShellExecute = true });
             }
         }
         catch (Exception exception) { failed(exception); }

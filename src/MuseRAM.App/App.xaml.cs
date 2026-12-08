@@ -19,32 +19,6 @@ public partial class App : System.Windows.Application
         HoverTip.Install();
         SmoothScroll.Install();
         base.OnStartup(e);
-        if (UpdateCompletionService.IsRequested(e.Args))
-        {
-            AppDataPaths.MigrateLegacyAuxiliaryFiles();
-            try
-            {
-                if (!await UpdateCompletionService.TryCompleteAsync(e.Args))
-                    throw new InvalidOperationException("更新启动参数无效。");
-                Shutdown();
-                return;
-            }
-            catch (Exception exception)
-            {
-                var diagnosticEnabled = new LocalSettingsStore().Load().DiagnosticDataCollectionEnabled;
-                new DiagnosticLog(isEnabled: () => diagnosticEnabled)
-                    .Error("Update replacement failed.", exception);
-                StartupThemedDialog.Show(
-                    "MuseRAM 更新失败",
-                    exception.Message,
-                    "确定",
-                    SystemThemeService.IsLightTheme(),
-                    error: true);
-                Shutdown(1);
-                return;
-            }
-        }
-
         _singleInstance = new SingleInstanceGuard(ProcessInstanceNames.InterfaceMutexName);
         if (!_singleInstance.IsPrimary) { Shutdown(); return; }
         try

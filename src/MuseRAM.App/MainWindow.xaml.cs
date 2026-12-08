@@ -33,7 +33,7 @@ public partial class MainWindow : Window
     private static readonly string CurrentAppVersion =
         typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "unknown";
     private static readonly string CurrentBuildId =
-        typeof(MainWindow).Assembly.ManifestModule.ModuleVersionId.ToString("N");
+        BuildIdentity.Current;
     private readonly AppState _state = new();
     private readonly AppOverheadSampler _overheadSampler = new();
     private IReadOnlyList<ActivityHistoryEntry> _activityHistory = Array.Empty<ActivityHistoryEntry>();
@@ -6501,6 +6501,8 @@ public partial class MainWindow : Window
 
     private void MainWindow_OnSourceInitialized(object? sender, EventArgs e)
     {
+        try { TaskbarIdentity.SetWindowIdentity(new WindowInteropHelper(this).Handle); }
+        catch (Exception exception) { _diagnosticLog.Warning("Unable to set taskbar relaunch properties.", exception); }
         if (PresentationSource.FromVisual(this) is HwndSource source)
             source.AddHook(WindowAnimationMessageHook);
         ApplyNativeWindowTheme(IsLightThemeActive());
@@ -8593,8 +8595,7 @@ public partial class MainWindow : Window
             var directory = UpdateStorage.Resolve(_settings.UpdateDirectory);
             _ = await Task.Run(() =>
             {
-                if (!string.IsNullOrWhiteSpace(Environment.ProcessPath))
-                    UpdateStorage.CleanupRollback(Environment.ProcessPath);
+                UpdateStorage.CleanupRollback(TaskbarIdentity.EnginePath);
                 return UpdateStorage.CleanupExpired(
                     directory, DateTimeOffset.UtcNow, UpdateConfiguration.CacheLifetime);
             });

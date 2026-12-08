@@ -23,13 +23,15 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <ProjectReference Include="..\..\src\MuseRAM.App\MuseRAM.App.csproj" />
+    <ProjectReference Include="..\..\src\MuseRAM.EngineHost\MuseRAM.EngineHost.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../../src/MuseRAM.Engine/ProcessInstanceNames.cs" Link="Fixtures/EngineRole/ProcessInstanceNames.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\InterfaceRole\*.cs" Link="Fixtures\InterfaceRole\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\Program.cs" Link="Fixtures\Program.cs" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\src\MuseRAM.App\EngineRole\*.cs" Link="Fixtures\EnginePoc\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\src\MuseRAM.App\EngineRole\*.cs" Link="Fixtures\EngineRole\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\src\MuseRAM.App\UiLocalization.cs" Link="Fixtures\UiLocalization.cs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\MuseRAM.EngineHost\EngineRole\*.cs" Link="Fixtures\EnginePoc\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\MuseRAM.EngineHost\EngineRole\*.cs" Link="Fixtures\EngineRole\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\MuseRAM.Engine\UiLocalization.cs" Link="Fixtures\UiLocalization.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\MuseRAM.App\ActivityHistoryText.cs" Link="Fixtures\ActivityHistoryText.cs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>

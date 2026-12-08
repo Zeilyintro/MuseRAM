@@ -33,7 +33,7 @@ public sealed partial class EngineRuntime : IDisposable, IEngineObservationHooks
         engine.YieldForRender = _yieldForRender;
         engine.ApplicationRuleStartedAt = ApplicationRuleMuseRamStartedAt;
         engine.InitializeGlobalReclaimStartupDelayEligibility(_museRamStartedAt);
-        _currentBuildId = currentBuildId ?? typeof(EngineRuntime).Assembly.ManifestModule.ModuleVersionId.ToString("N");
+        _currentBuildId = currentBuildId ?? BuildIdentity.Current;
     }
 
     public bool IsBusy { get; private set; }

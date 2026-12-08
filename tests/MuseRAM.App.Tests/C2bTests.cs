@@ -199,7 +199,8 @@ public sealed class C2bTests
             () => { steps.Add("dialog"); return restart; }, () => steps.Add("release"),
             info =>
             {
-                Assert.Equal(Environment.ProcessPath, info.FileName);
+                Assert.Equal(TaskbarIdentity.EnginePath, info.FileName);
+                Assert.Equal("MuseRAM.exe", Path.GetFileName(info.FileName));
                 Assert.Empty(info.ArgumentList);
                 Assert.Empty(info.Arguments);
                 steps.Add("start");

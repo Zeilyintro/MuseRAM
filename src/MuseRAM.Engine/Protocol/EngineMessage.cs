@@ -12,7 +12,7 @@ public sealed class EngineMessage
 {
     public const int CurrentProtocolVersion = 1;
     public int ProtocolVersion { get; init; } = CurrentProtocolVersion;
-    public static string DefaultBuildId { get; } = typeof(EngineMessage).Assembly.ManifestModule.ModuleVersionId.ToString("N");
+    public static string DefaultBuildId { get; } = BuildIdentity.Current;
     public string BuildId { get; init; } = DefaultBuildId;
     public EngineMessageKind Kind { get; init; }
     public long? RequestId { get; init; }

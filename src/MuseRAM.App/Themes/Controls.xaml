@@ -5,8 +5,8 @@
                     xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework">
   <!-- Control styles shared by the main window, dialogs and the tray panel. -->
   <ResourceDictionary.MergedDictionaries>
-    <ResourceDictionary Source="/MuseRAM;component/IconResources.xaml" />
-    <ResourceDictionary Source="/MuseRAM;component/Themes/Tokens.xaml" />
+    <ResourceDictionary Source="/MuseRAM.UI;component/IconResources.xaml" />
+    <ResourceDictionary Source="/MuseRAM.UI;component/Themes/Tokens.xaml" />
   </ResourceDictionary.MergedDictionaries>
 
   <Style x:Key="LucideIconPathStyle" TargetType="Path">

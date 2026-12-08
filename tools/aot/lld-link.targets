@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <IlcUseEnvironmentalTools>true</IlcUseEnvironmentalTools>
+    <EnableSourceLink>false</EnableSourceLink>
+  </PropertyGroup>
+  <ItemGroup>
+    <LinkerArg Include="/NODEFAULTLIB:oldnames.lib" />
+  </ItemGroup>
+</Project>

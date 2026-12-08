@@ -1,3 +1,5 @@
+using MuseRAM.Engine;
+
 namespace MuseRAM.App;
 
 public static class UiTextCatalog

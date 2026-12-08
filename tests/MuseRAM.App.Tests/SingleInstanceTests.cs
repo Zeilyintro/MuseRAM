@@ -7,12 +7,17 @@ public sealed class SingleInstanceTests
     [Fact]
     public void UpdateCompletionRunsBeforeSingleInstanceGuard()
     {
-        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "App.xaml.cs"));
-        var updateIndex = source.IndexOf("if (UpdateCompletionService.IsRequested(e.Args))", StringComparison.Ordinal);
-        var guardIndex = source.IndexOf("new SingleInstanceGuard", StringComparison.Ordinal);
+        // MuseRAM.exe (engine) owns --apply-update and dispatches it before EngineRoleHost.Run,
+        // which is where the instance mutex is taken; the old engine must not block the update.
+        var engineRuns = 0;
+        IReadOnlyList<string>? completed = null;
+        var code = EngineProgram.Run(["--apply-update", "1", "target", "backup", "dir"],
+            _ => { engineRuns++; return 0; }, arguments => { completed = arguments; return Task.FromResult(true); },
+            _ => { }, _ => { });
 
-        Assert.True(updateIndex >= 0);
-        Assert.True(guardIndex > updateIndex);
+        Assert.Equal(0, code);
+        Assert.Equal(0, engineRuns);
+        Assert.NotNull(completed);
     }
 
     [Fact]

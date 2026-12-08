@@ -12,9 +12,22 @@ public sealed class EngineRoleHostTests
     [InlineData("--engine-poc", "Engine")]
     [InlineData("--ui", "Interface")]
     [InlineData("--background --ui --pipe example", "Interface")]
-    [InlineData("--apply-update --ui", "UpdateCompletion")]
-    public void DispatchKeepsCompletionPriorityAndDefaultsToEngine(string args, string expected) =>
+    public void InterfaceExeRunsInterfaceOnlyWithUiArgumentAndOtherwiseForwardsToEngine(string args, string expected) =>
         Assert.Equal(expected, Program.SelectRole(args.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToString());
+
+    [Theory]
+    [InlineData("", "Engine")]
+    [InlineData("--background", "Engine")]
+    [InlineData("--engine-poc", "Engine")]
+    [InlineData("--apply-update --ui", "UpdateCompletion")]
+    public void EngineExeKeepsCompletionPriorityAndDefaultsToEngine(string args, string expected)
+    {
+        var role = "";
+        EngineProgram.Run(args.Split(' ', StringSplitOptions.RemoveEmptyEntries),
+            _ => { role = "Engine"; return 0; }, _ => { role = "UpdateCompletion"; return Task.FromResult(true); },
+            _ => { }, _ => { });
+        Assert.Equal(expected, role);
+    }
 
     [Fact]
     public void InterfaceLaunchCoalescesActivatesAndCanRelaunchAfterExit()

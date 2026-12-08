@@ -69,7 +69,7 @@ internal sealed class EngineRoleHost : IDisposable
         AppDataPaths.MigrateLegacyAuxiliaryFiles();
         var assembly = typeof(EngineRoleHost).Assembly;
         return new EngineHostRole(assembly.GetName().Version?.ToString() ?? "unknown", context,
-            yieldForRender: () => default, buildId: assembly.ManifestModule.ModuleVersionId.ToString("N"));
+            yieldForRender: () => default, buildId: BuildIdentity.Current);
     }
 
     internal EngineRoleHost(SynchronizationContext context, EngineHostRole role, bool registerActivation = false)
@@ -137,6 +137,8 @@ internal sealed class EngineRoleHost : IDisposable
     private async Task InitializeAsync(bool openInterface)
     {
         PrepareStartup(CreateTray);
+        try { InterfacePayload.CleanupOldFiles(); }
+        catch (Exception exception) { Engine.DiagnosticLog.Warning("Unable to clean old interface payload.", exception); }
         if (Engine.SettingsLoad.ErrorMessage is null)
         {
             var registration = Engine.SynchronizeStartupRegistration();

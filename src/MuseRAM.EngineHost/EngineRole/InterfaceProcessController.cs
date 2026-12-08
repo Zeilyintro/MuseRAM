@@ -63,7 +63,7 @@ internal sealed class InterfaceProcessController : IDisposable
 
     internal static IInterfaceProcess Start(string pipeName, SynchronizationContext context, Action exited, InterfaceOpenRequest? request = null)
     {
-        var info = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+        var info = new ProcessStartInfo(InterfacePayload.EnsureAvailable()) { UseShellExecute = false };
         info.ArgumentList.Add("--ui");
         info.ArgumentList.Add("--pipe");
         info.ArgumentList.Add(pipeName);

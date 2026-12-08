@@ -23,7 +23,7 @@ internal sealed class AppEngineConnection(EngineHostRole role) : IEngineLifetime
         var client = new EngineClient(transport, context);
         try
         {
-            var status = await client.ConnectAsync(buildId: typeof(AppEngineConnection).Assembly.ManifestModule.ModuleVersionId.ToString("N"))
+            var status = await client.ConnectAsync(buildId: BuildIdentity.Current)
                 .WaitAsync(TimeSpan.FromSeconds(5));
             if (status != EngineResponseStatus.Success || client.LatestSnapshot is null)
                 throw new InvalidOperationException(status.ToString());
@@ -37,9 +37,9 @@ internal sealed class AppEngineConnection(EngineHostRole role) : IEngineLifetime
         var context = new DispatcherSynchronizationContext(dispatcher, DispatcherPriority.Background);
         var role = new EngineHostRole(typeof(App).Assembly.GetName().Version?.ToString() ?? "unknown", context,
             () => new UiYield(continuation => Dispatcher.Yield(DispatcherPriority.Render).GetAwaiter().OnCompleted(continuation)),
-            typeof(App).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
+            BuildIdentity.Current);
         var client = new EngineClient(await role.OpenConnectionAsync(() => new LoopbackEngineChannel(context)), context);
-        await client.ConnectAsync(buildId: typeof(App).Assembly.ManifestModule.ModuleVersionId.ToString("N"));
+        await client.ConnectAsync(buildId: BuildIdentity.Current);
         return (client, new AppEngineConnection(role));
     }
 

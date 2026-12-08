@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <ProjectReference Include="..\MuseRAM.Engine\MuseRAM.Engine.csproj" />
@@ -29,7 +29,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\MuseRAM.ico</ApplicationIcon>
-    <AssemblyName>MuseRAM</AssemblyName>
+    <AssemblyName>MuseRAM.UI</AssemblyName>
     <Product>MuseRAM</Product>
     <Version>0.1.7.11</Version>
   </PropertyGroup>

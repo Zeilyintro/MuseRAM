@@ -40,7 +40,7 @@ public sealed class EnginePocTests
     [Fact]
     public void EntryPreservesGeneratedStartupBehindNonInlinedBoundary()
     {
-        var type = typeof(UiTextCatalog).Assembly.GetType("MuseRAM.App.Program", throwOnError: true)!;
+        var type = typeof(Program).Assembly.GetType("MuseRAM.App.Program", throwOnError: true)!;
         var entry = type.Assembly.EntryPoint!;
         Assert.Equal(type, entry.DeclaringType);
         Assert.NotNull(entry.GetCustomAttribute<STAThreadAttribute>());

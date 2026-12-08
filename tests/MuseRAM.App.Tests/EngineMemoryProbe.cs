@@ -24,7 +24,7 @@ internal static class EngineMemoryProbe
             var names = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetName().Name).Order().ToArray();
             foreach (var name in names) Console.WriteLine(name);
             var forbidden = new[] { "Microsoft.CSharp", "System.Linq.Expressions", "System.Reflection.Emit",
-                "System.Reflection.Emit.Lightweight", "PresentationFramework", "PresentationCore", "WindowsBase", "System.Xaml" };
+                "System.Reflection.Emit.Lightweight", "PresentationFramework", "PresentationCore", "WindowsBase", "System.Xaml", "System.Windows.Forms" };
             return names.Any(name => forbidden.Contains(name)) ? 3 : 0;
         }
         catch (Exception exception) { Console.Error.WriteLine(exception); return 1; }
@@ -97,6 +97,8 @@ internal static class EngineMemoryProbe
 
     private static async Task Run(string directory)
     {
+        // Load the real diagnostic engine assembly without executing its entry point.
+        _ = typeof(EngineRoleHost).Assembly.GetName();
         if (JsonSerializer.IsReflectionEnabledByDefault) throw new InvalidOperationException("Reflection switch was not applied.");
         var host = new EngineHost("memory-probe", directory, () => Array.Empty<ProcessSnapshot>());
         host.ReadHealthCompositionForTest = () => null;

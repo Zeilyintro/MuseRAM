@@ -17,6 +17,21 @@
     <PackageReference Include="Microsoft.Win32.SystemEvents" Version="10.0.0" />
     <ProjectReference Include="..\MuseRAM.Core\MuseRAM.Core.csproj" />
     <InternalsVisibleTo Include="MuseRAM" />
+    <InternalsVisibleTo Include="MuseRAM.UI" />
     <InternalsVisibleTo Include="MuseRAM.App.Tests" />
   </ItemGroup>
+  <Target Name="GenerateEngineBuildIdentity" BeforeTargets="CoreCompile" DependsOnTargets="PrepareForBuild">
+    <PropertyGroup>
+      <MuseBuildId Condition="'$(MuseBuildId)' == ''">$([System.Guid]::NewGuid().ToString('N'))</MuseBuildId>
+    </PropertyGroup>
+    <ItemGroup>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>MuseRAM.BuildId</_Parameter1>
+        <_Parameter2>$(MuseBuildId)</_Parameter2>
+      </AssemblyAttribute>
+    </ItemGroup>
+    <WriteCodeFragment Language="C#" OutputFile="$(IntermediateOutputPath)EngineBuildIdentity.g.cs" AssemblyAttributes="@(AssemblyAttribute->WithMetadataValue('Identity', 'System.Reflection.AssemblyMetadataAttribute'))">
+      <Output TaskParameter="OutputFile" ItemName="Compile" />
+    </WriteCodeFragment>
+  </Target>
 </Project>
