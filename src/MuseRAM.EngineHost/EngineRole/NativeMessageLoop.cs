@@ -42,6 +42,10 @@ internal sealed class NativeMessageLoop : SynchronizationContext, IDisposable
             throw error;
         }
         TaskbarCreated = NativeMethods.RegisterWindowMessage("TaskbarCreated");
+        // The engine runs elevated; without this, UIPI drops TaskbarCreated broadcast by a
+        // non-elevated shell (Explorer restarting, or a replacement tray such as MyDock starting),
+        // and the icon never comes back. MSGFLT_ALLOW = 1.
+        if (TaskbarCreated != 0) _ = NativeMethods.ChangeWindowMessageFilterEx(Handle, TaskbarCreated, 1, 0);
     }
 
     public override SynchronizationContext CreateCopy() => this;
@@ -281,6 +285,7 @@ internal static class NativeMethods
     [DllImport("user32.dll")] internal static extern void PostQuitMessage(int code);
     [DllImport("user32.dll")] internal static extern uint MsgWaitForMultipleObjectsEx(uint count, nint handles, uint timeout, uint wakeMask, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "RegisterWindowMessageW")] internal static extern uint RegisterWindowMessage(string message);
+    [DllImport("user32.dll", SetLastError = true)] internal static extern bool ChangeWindowMessageFilterEx(nint window, uint message, uint action, nint changeInfo);
     [DllImport("user32.dll", SetLastError = true)] internal static extern nuint SetTimer(nint window, nuint id, uint interval, nint callback);
     [DllImport("user32.dll")] internal static extern bool KillTimer(nint window, nuint id);
     [DllImport("user32.dll")] internal static extern bool GetCursorPos(out Point point);

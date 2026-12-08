@@ -110,6 +110,7 @@ public sealed class NativeTrayTests
         tray.UpdateTrayMemoryIcon(true, 37, "latest");
         var icon = shell.Calls[^1].Data.Icon;
         tray.OnMessage(loop.TaskbarCreated, 0, 0);
+        // Re-add without removing first: removing makes MyDock forget the icon's position.
         Assert.Equal(0u, shell.Calls[^1].Operation);
         Assert.Equal(icon, shell.Calls[^1].Data.Icon);
         Assert.Equal("latest", shell.Calls[^1].Data.Tip);

@@ -7,7 +7,9 @@ internal static class EngineProgram
     [STAThread]
     public static int Main(string[] args)
     {
-        TaskbarIdentity.SetProcessIdentity();
+        // No process-wide AppUserModelID here: this process owns the tray icon, and tray replacements
+        // such as MyDock then key the icon by that ID instead of the exe path when they restart, which
+        // loses its position and its show/hide switch. The UI windows carry the ID for the taskbar.
         if (UpdateCompletionService.IsRequested(args)) AppDataPaths.MigrateLegacyAuxiliaryFiles();
         return Run(args, EngineRoleHost.Run, UpdateCompletionService.TryCompleteAsync,
             exception =>

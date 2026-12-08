@@ -44,7 +44,7 @@ internal sealed class NativeTrayIconHost : IDisposable
     private nint _applicationIcon, _dynamicIcon;
     private string _tip = "MuseRAM";
     private int? _percent;
-    private bool _doubleClick, _added, _disposed, _failureLogged;
+    private bool _doubleClick, _added, _disposed, _failureLogged, _readdLogged;
     internal event Action<NativeTrayButton>? Clicked;
     internal event EventHandler? DoubleClicked;
 
@@ -68,10 +68,23 @@ internal sealed class NativeTrayIconHost : IDisposable
     private void Update()
     {
         var data = Data(1 | 2 | 4);
-        _shell.Notify(_added ? 1u : 0u, ref data);
+        if (_added && !_shell.Notify(1u, ref data))
+        {
+            // MODIFY fails when the shell no longer has the icon (Explorer or a replacement tray
+            // restarted and its TaskbarCreated never reached us): add it again. This runs on every
+            // memory tick, so the icon comes back within seconds.
+            if (_shell.Notify(0u, ref data) && !_readdLogged)
+            {
+                _readdLogged = true;
+                _log.Info("Tray icon was missing from the shell and has been added again.");
+            }
+            return;
+        }
+        if (!_added) _lastAddSucceeded = _shell.Notify(0u, ref data);
         // NotifyIcon also remembers an attempted ADD even when Explorer is not ready.
         _added = true;
     }
+    private bool _lastAddSucceeded;
 
     internal void UpdateTrayMemoryIcon(bool enabled, int? percent, string tooltip)
     {
@@ -120,7 +133,15 @@ internal sealed class NativeTrayIconHost : IDisposable
     {
         if (_disposed) return;
         if (message == _loop.TaskbarCreated)
-        { _added = false; ReloadApplicationIcon(); return; }
+        {
+            // After an Explorer restart this ADD brings the icon back. When a replacement tray such
+            // as MyDock restarts, Explorer still has the icon and refuses the ADD as a duplicate;
+            // that is fine, MyDock reads the existing icon back by itself. Never remove first:
+            // MyDock then treats it as a new icon and forgets its position.
+            _added = false; ReloadApplicationIcon();
+            _log.Info($"TaskbarCreated received; tray icon add {(_lastAddSucceeded ? "accepted" : "refused (already present)")}.");
+            return;
+        }
         if (message is 0x2E0 or 0x7E or 0x1A) { ReloadApplicationIcon(); return; }
         if (message != NativeMessageLoop.TrayMessage || wParam != 1) return;
         var button = (uint)lParam switch
