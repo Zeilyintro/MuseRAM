@@ -15,7 +15,13 @@ internal sealed class EngineRoleHost : IDisposable
     private readonly bool _ownsLoop;
     private readonly NativeMessageTimer _memoryTimer;
     private readonly NativeMessageTimer _trimTimer;
+    private readonly NativeMessageTimer _updateTimer;
+    private DateTimeOffset? _lastUpdateAttempt;
+    private bool _lastUpdateFailed;
     internal const int InterfaceExitTrimDelayMilliseconds = 5_000;
+    private const int UpdatePollMilliseconds = 60 * 60 * 1000;
+    /// <summary>Open trigger the window answers with the update dialog (tray menu "update available").</summary>
+    internal const string UpdateOpenTrigger = InterfaceOpenTriggers.Update;
     private readonly INativeTrayShell? _trayShell;
     private readonly INativeTrayMenuApi? _menuApi;
     private NativeTrayMenu? _menu;
@@ -86,6 +92,7 @@ internal sealed class EngineRoleHost : IDisposable
         _loop = context as NativeMessageLoop ?? new NativeMessageLoop();
         _memoryTimer = new(_loop, 3000);
         _trimTimer = new(_loop, 20_000);
+        _updateTimer = new(_loop, (int)UpdateCheckPolicy.FirstCheckDelay.TotalMilliseconds);
         _role = role;
         _interface = new(request =>
         {
@@ -130,6 +137,7 @@ internal sealed class EngineRoleHost : IDisposable
         };
         _memoryTimer.Tick += (_, _) => { Runtime.SampleMemory(); UpdateTray(); };
         _trimTimer.Tick += (_, _) => TrimIfIdle(() => SelfMemoryTrim.Run(Engine.DiagnosticLog));
+        _updateTimer.Tick += async (_, _) => await RunUpdateCheckAsync();
         if (registerActivation)
             _activation = new(ProcessInstanceNames.ActivationName, () => context.Post(_ => OpenInterface("Relaunch"), null));
     }
@@ -156,6 +164,7 @@ internal sealed class EngineRoleHost : IDisposable
         UpdateTray();
         _memoryTimer.Start();
         _trimTimer.Start();
+        _updateTimer.Start();
         if (_pendingStartupOpen is { } pending) OpenInterface(pending.Trigger, pending.Flyout, pending.Anchor, pending.TriggeredAt);
         else if (openInterface || _openWhenReady) OpenInterface();
         if (Engine.SettingsLoad.ErrorMessage is { } settingsError)
@@ -189,10 +198,14 @@ internal sealed class EngineRoleHost : IDisposable
             }
             else if (button == NativeTrayButton.Right)
             {
+                var update = Engine.AvailableUpdate is { } available &&
+                             !string.Equals(Engine.Settings.SuppressedUpdateVersion, available.Version.ToString(), StringComparison.OrdinalIgnoreCase)
+                    ? available.Version.ToString() : null;
                 var command = _menu.Show(NativeTrayMenu.Build(Engine.Settings.LanguageCode,
-                    Engine.Freezes.FrozenApplications.Count, _ready, Runtime.IsBusy, _shutdown is not null), GetCursorPosition());
+                    Engine.Freezes.FrozenApplications.Count, _ready, Runtime.IsBusy, _shutdown is not null, update), GetCursorPosition());
                 switch (command)
                 {
+                    case NativeTrayMenu.Update: OpenInterface(UpdateOpenTrigger); break;
                     case NativeTrayMenu.Open: OpenInterface("Menu"); break;
                     case NativeTrayMenu.Optimize: _ = OptimizeAsync(); break;
                     case NativeTrayMenu.Thaw: Engine.ReportThaw(Engine.Freezes.ThawAll(ThawReason.User), announce: true); break;
@@ -218,6 +231,58 @@ internal sealed class EngineRoleHost : IDisposable
         var tooltip = Engine.Settings.ShowMemoryUsageInTrayIcon && percent.HasValue
             ? Text("TrayMemoryUsageFormat", percent.Value) : "MuseRAM";
         _tray.UpdateTrayMemoryIcon(Engine.Settings.ShowMemoryUsageInTrayIcon, percent, tooltip[..Math.Min(63, tooltip.Length)]);
+    }
+
+    /// <summary>
+    /// Automatic update check, done here so it also runs while only the tray is up: once shortly
+    /// after start, then at most daily (hourly after a failure). It only finds the version; the
+    /// window offers it, and nothing is downloaded until the user asks.
+    /// </summary>
+    private async Task RunUpdateCheckAsync()
+    {
+        _updateTimer.Stop();
+        await CheckForUpdateIfDueAsync();
+        if (_shutdown is not null) return;
+        _updateTimer.Interval = UpdatePollMilliseconds;
+        _updateTimer.Start();
+    }
+
+    private async Task CheckForUpdateIfDueAsync()
+    {
+        var settings = Engine.Settings;
+        if (!UpdateCheckPolicy.IsDue(settings.UpdateCheckFrequency, _lastUpdateAttempt, _lastUpdateFailed, DateTimeOffset.UtcNow) ||
+            !Uri.TryCreate(settings.UpdateFeedUrl, UriKind.Absolute, out var feed)) return;
+        _lastUpdateAttempt = DateTimeOffset.UtcNow;
+        try
+        {
+            UpdateCheckResult result;
+            using (var http = new HttpClient { Timeout = UpdateConfiguration.FeedResponseTimeout })
+                result = await new UpdateFeedClient(http).CheckAsync(feed,
+                    typeof(EngineRoleHost).Assembly.GetName().Version ?? new Version(0, 1, 0));
+            _lastUpdateFailed = false;
+            var found = result.IsAvailable ? result.Asset : null;
+            Engine.DiagnosticLog.Info($"Engine update check completed. Available={found?.Version.ToString() ?? "<none>"}.");
+            if (found?.Version != Engine.AvailableUpdate?.Version)
+            {
+                Engine.AvailableUpdate = found;
+                Engine.NotifyCoreSnapshot(EngineSnapshotReason.StateChanged);
+            }
+        }
+        catch (Exception exception)
+        {
+            _lastUpdateFailed = true;
+            Engine.DiagnosticLog.Warning("Engine update check failed; retrying in an hour.", exception);
+        }
+        finally
+        {
+            // The HTTP stack grows the heap a little; give it back like after the window closes.
+            if (_shutdown is null && !_role.HasInterface)
+            {
+                _trimTimer.Stop();
+                _trimTimer.Interval = InterfaceExitTrimDelayMilliseconds;
+                _trimTimer.Start();
+            }
+        }
     }
 
     private async Task OptimizeAsync()
@@ -259,6 +324,9 @@ internal sealed class EngineRoleHost : IDisposable
             if (_interface.Open(request))
                 _openTimings[request.Id] = new(request, cold, dispatchedAt);
             Engine.InterfaceProcessId = _interface.ProcessId;
+            // Opened before the first automatic check (60 s after start): check now, so the
+            // window can offer an update while the user is looking at it.
+            if (_lastUpdateAttempt is null && _updateTimer.Enabled) _ = RunUpdateCheckAsync();
         }
         catch (Exception exception)
         {
@@ -337,7 +405,7 @@ internal sealed class EngineRoleHost : IDisposable
         _ready = false;
         // Send while the pipe is still open. The client acknowledges by disconnecting itself.
         _role.NotifyInterface(new(EngineEventKind.ConnectionClosing));
-        await _role.CloseAsync(stopInterface: () => { _memoryTimer.Stop(); _trimTimer.Stop(); });
+        await _role.CloseAsync(stopInterface: () => { _memoryTimer.Stop(); _trimTimer.Stop(); _updateTimer.Stop(); });
         // Do not cancel the pipe writer before it has delivered the ordered closing event.
         if (_role.HasInterface)
         {
@@ -368,6 +436,7 @@ internal sealed class EngineRoleHost : IDisposable
         _menu?.Dispose();
         _memoryTimer.Dispose();
         _trimTimer.Dispose();
+        _updateTimer.Dispose();
         if (_ownsLoop) _loop.Dispose();
     }
 }

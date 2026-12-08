@@ -79,6 +79,7 @@ internal sealed class InterfaceProcessController : IDisposable
             info.ArgumentList.Add("--open-id");
             info.ArgumentList.Add(request.Id.ToString(CultureInfo.InvariantCulture));
             if (request.Flyout) info.ArgumentList.Add("--flyout");
+            if (request.Trigger == InterfaceOpenTriggers.Update) info.ArgumentList.Add("--open-update");
             if (request.Anchor is { } anchor)
             {
                 info.ArgumentList.Add("--anchor");

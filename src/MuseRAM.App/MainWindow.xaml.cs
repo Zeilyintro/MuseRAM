@@ -62,7 +62,6 @@ public partial class MainWindow : Window
         Array.Empty<ProtectionSuggestion>();
     private UpdateAsset? _availableUpdate;
     private bool _updateCheckInProgress;
-    private bool _automaticUpdateRetryScheduled;
     private bool _protectionSuggestionShimmerActive;
     private IReadOnlyDictionary<string, BackgroundActivity> _activity => _processSnapshot.Activity;
     private IReadOnlyDictionary<int, CandidateIdleReadiness> _candidateIdleReadiness => _processSnapshot.CandidateIdleReadiness;
@@ -252,6 +251,7 @@ public partial class MainWindow : Window
         _interfaceTimersStarted = true;
         RefreshInterfaceActivity();
         _ = RunStartupUpdateMaintenanceAsync();
+        InitializeUpdatePrompt();
     }
 
     private void LoadSettingsIntoControls()
@@ -3050,19 +3050,15 @@ public partial class MainWindow : Window
 
     private void SynchronizeUpdateFrequencyPresentation()
     {
-        var key = _settings.UpdateCheckFrequency switch
-        {
-            UpdateCheckFrequency.Daily => "UpdateDaily",
-            UpdateCheckFrequency.Weekly => "UpdateWeekly",
-            UpdateCheckFrequency.ManualOnly => "UpdateManualOnly",
-            _ => "UpdateEveryStartup"
-        };
+        // Two choices only; older Daily and Weekly values count as automatic.
+        var frequency = UpdateCheckPolicy.Normalize(_settings.UpdateCheckFrequency);
+        var key = frequency == UpdateCheckFrequency.ManualOnly ? "UpdateManualOnly" : "UpdateEveryStartup";
         UpdateFrequencyMenuButton.ToolTip = $"{T("UpdateFrequency")}: {T(key)}";
         if (UpdateFrequencyPopup.Child is Border { Child: StackPanel panel })
         {
             foreach (var button in panel.Children.OfType<Button>())
             {
-                var selected = string.Equals(button.Tag?.ToString(), _settings.UpdateCheckFrequency.ToString(),
+                var selected = string.Equals(button.Tag?.ToString(), frequency.ToString(),
                     StringComparison.Ordinal);
                 button.FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal;
                 button.SetResourceReference(
@@ -8582,14 +8578,12 @@ public partial class MainWindow : Window
     }
 
     private async void CheckUpdate_OnClick(object sender, RoutedEventArgs e) =>
-        await CheckForUpdatesAsync(manual: true);
+        await CheckForUpdatesAsync();
 
     private async Task RunStartupUpdateMaintenanceAsync()
     {
-        _diagnosticLog.Info(
-            $"Startup update maintenance queued. Hidden={_startHidden}, Visible={IsVisible}, " +
-            $"Frequency={_settings.UpdateCheckFrequency}, " +
-            $"LastCheckUtc={_settings.LastAutomaticUpdateCheckUtc?.ToString("O") ?? "<none>"}.");
+        // The engine runs the automatic check (tray included) and reports it in its snapshot;
+        // the window only cleans old packages here and offers what the engine found.
         try
         {
             var directory = UpdateStorage.Resolve(_settings.UpdateDirectory);
@@ -8604,33 +8598,14 @@ public partial class MainWindow : Window
         {
             _diagnosticLog.Warning("Unable to clean expired update files.", exception);
         }
-
-        var updateDue = UpdateCheckPolicy.IsDue(
-            _settings.UpdateCheckFrequency,
-            _settings.LastAutomaticUpdateCheckUtc,
-            DateTimeOffset.UtcNow);
-        _diagnosticLog.Info($"Startup update due evaluation: Due={updateDue}.");
-        if (!updateDue)
-        {
-            _diagnosticLog.Info("Startup update check skipped because the configured frequency is not due.");
-            return;
-        }
-        await Task.Delay(TimeSpan.FromSeconds(10));
-        if (_exitRequested)
-        {
-            _diagnosticLog.Info("Startup update check skipped because application exit was requested.");
-            return;
-        }
-        _diagnosticLog.Info("Startup update check starting after the initial delay.");
-        await CheckForUpdatesAsync(manual: false);
     }
 
-    private async Task CheckForUpdatesAsync(bool manual)
+    private async Task CheckForUpdatesAsync()
     {
-        if (_updateCheckInProgress || (manual && _state.IsBusy)) return;
+        if (_updateCheckInProgress || _state.IsBusy) return;
         if (!Uri.TryCreate(_settings.UpdateFeedUrl, UriKind.Absolute, out var feedUri))
         {
-            if (manual) ShowToast(T("UpdateCheckFailed"), T("UpdateUnavailable"), ToastKind.Warning, [new ToastAction(T("OpenGitHub"), OpenGitHubRepository)]);
+            ShowToast(T("UpdateCheckFailed"), T("UpdateUnavailable"), ToastKind.Warning, [new ToastAction(T("OpenGitHub"), OpenGitHubRepository)]);
             return;
         }
 
@@ -8641,79 +8616,40 @@ public partial class MainWindow : Window
             using var httpClient = new HttpClient { Timeout = UpdateConfiguration.FeedResponseTimeout };
             var result = await new UpdateFeedClient(httpClient).CheckAsync(feedUri, AppVersion.Current);
             _diagnosticLog.Info(
-                $"Update check completed. Manual={manual}, Available={result.IsAvailable}, " +
+                $"Manual update check completed. Available={result.IsAvailable}, " +
                 $"Version={result.Asset?.Version.ToString() ?? "<none>"}.");
-            _ = await TryUpdateSettingsAsync(settings => settings.LastAutomaticUpdateCheckUtc = DateTimeOffset.UtcNow);
             if (!result.IsAvailable || result.Asset is null)
             {
                 _availableUpdate = null;
                 RefreshOverviewAttention();
-                if (manual) ShowToast(T("UpdateLatestTitle"),
-                    TF("UpdateLatestMessageFormat", AppVersion.Current), ToastKind.Success);
+                ShowToast(T("UpdateLatestTitle"), TF("UpdateLatestMessageFormat", AppVersion.Current), ToastKind.Success);
                 return;
             }
 
             _availableUpdate = result.Asset;
-            if (manual && string.Equals(_settings.SuppressedUpdateVersion,
+            // Asking by hand overrides an earlier "not this version" and "later".
+            if (string.Equals(_settings.SuppressedUpdateVersion,
                     result.Asset.Version.ToString(), StringComparison.OrdinalIgnoreCase))
             {
                 _ = await TryUpdateSettingsAsync(settings => settings.SuppressedUpdateVersion = string.Empty);
             }
             RefreshOverviewAttention();
-            _diagnosticLog.Info(
-                $"Available update applied to overview state. Version={result.Asset.Version}, " +
-                $"Hidden={_startHidden}, Visible={IsVisible}, " +
-                $"Suppressed={string.Equals(_settings.SuppressedUpdateVersion, result.Asset.Version.ToString(), StringComparison.OrdinalIgnoreCase)}.");
-            if (!manual && string.Equals(_settings.SuppressedUpdateVersion,
-                    result.Asset.Version.ToString(), StringComparison.OrdinalIgnoreCase)) return;
-            if (!manual)
-            {
-                // Automatic checks stay quiet in the tray; with the window open, offer the update
-                // without interrupting.
-                var asset = result.Asset;
-                if (IsVisible && WindowState != WindowState.Minimized)
-                {
-                    ShowToast(TF("UpdateAvailableVersionFormat", asset.Version), null, ToastKind.Info,
-                        [new ToastAction(T("UpdateViewDetails"), () => _ = HandleAvailableUpdateAsync(asset), Primary: true)]);
-                }
-                return;
-            }
-            await HandleAvailableUpdateAsync(result.Asset);
+            _updatePromptedVersion = result.Asset.Version.ToString();
+            _updateDialogOpen = true;
+            try { await HandleAvailableUpdateAsync(result.Asset); }
+            finally { _updateDialogOpen = false; }
         }
         catch (Exception exception)
         {
             _diagnosticLog.Warning("Update check failed.", exception);
-            if (!manual && !_exitRequested && !_automaticUpdateRetryScheduled)
-            {
-                _automaticUpdateRetryScheduled = true;
-                _diagnosticLog.Info(
-                    $"Automatic update check failed; scheduling one silent retry in " +
-                    $"{UpdateConfiguration.AutomaticRetryDelay.TotalSeconds:0} seconds.");
-                _ = RetryAutomaticUpdateCheckAsync();
-            }
-            if (manual) ShowToast(T("UpdateCheckFailed"), exception.Message, ToastKind.Error, [new ToastAction(T("OpenGitHub"), OpenGitHubRepository)]);
+            ShowToast(T("UpdateCheckFailed"), exception.Message, ToastKind.Error, [new ToastAction(T("OpenGitHub"), OpenGitHubRepository)]);
         }
         finally
         {
             _updateCheckInProgress = false;
             CheckUpdateButton.IsEnabled = true;
-            if (manual && !_exitRequested)
-            {
-                RefreshOverviewAttention();
-            }
+            if (!_exitRequested) RefreshOverviewAttention();
         }
-    }
-
-    private async Task RetryAutomaticUpdateCheckAsync()
-    {
-        await Task.Delay(UpdateConfiguration.AutomaticRetryDelay);
-        if (_exitRequested)
-        {
-            _diagnosticLog.Info("Automatic update retry skipped because application exit was requested.");
-            return;
-        }
-        _diagnosticLog.Info("Automatic update retry starting after the retry delay.");
-        await CheckForUpdatesAsync(manual: false);
     }
 
     private async Task HandleAvailableUpdateAsync(UpdateAsset asset)
@@ -8726,6 +8662,17 @@ public partial class MainWindow : Window
             _ = await TryUpdateSettingsAsync(settings => settings.SuppressedUpdateVersion = asset.Version.ToString());
             _availableUpdate = null;
             RefreshOverviewAttention();
+        }
+        else if (choice.Action == UpdateDialogAction.Later)
+        {
+            // Quiet for this version until the engine restarts; the overview notice and the tray
+            // menu item stay.
+            var version = asset.Version.ToString();
+            _ = await TryUpdateSettingsAsync(settings =>
+            {
+                settings.UpdatePromptDeferredVersion = version;
+                settings.UpdatePromptDeferredUtc = DateTimeOffset.UtcNow;
+            });
         }
         if (choice.Action == UpdateDialogAction.GitHub)
         {

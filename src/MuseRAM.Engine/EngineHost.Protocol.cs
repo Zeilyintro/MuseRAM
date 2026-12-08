@@ -9,6 +9,7 @@ public sealed partial class EngineHost
     internal MemorySnapshot ProtocolMemory { get; private set; }
     internal DateTimeOffset MemorySampledAt { get; private set; }
     internal string? StartupRegistrationError { get; set; }
+    internal UpdateAsset? AvailableUpdate { get; set; }
     private long _settingsCommandRevision;
     public long SettingsRevision => _settingsStore.WriteRevision + _settingsCommandRevision;
 

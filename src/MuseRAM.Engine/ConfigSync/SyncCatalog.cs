@@ -77,6 +77,8 @@ public static class SyncCatalog
         Scalar(nameof(LocalSettings.UpdateCheckFrequency), null, s => s.UpdateCheckFrequency, (s, v) => s.UpdateCheckFrequency = v!),
         Scalar(nameof(LocalSettings.LastAutomaticUpdateCheckUtc), null, s => s.LastAutomaticUpdateCheckUtc, (s, v) => s.LastAutomaticUpdateCheckUtc = v!),
         Scalar(nameof(LocalSettings.SuppressedUpdateVersion), null, s => s.SuppressedUpdateVersion, (s, v) => s.SuppressedUpdateVersion = v!),
+        Scalar(nameof(LocalSettings.UpdatePromptDeferredVersion), null, s => s.UpdatePromptDeferredVersion, (s, v) => s.UpdatePromptDeferredVersion = v!),
+        Scalar(nameof(LocalSettings.UpdatePromptDeferredUtc), null, s => s.UpdatePromptDeferredUtc, (s, v) => s.UpdatePromptDeferredUtc = v!),
         // Derived by the existing protection normalization, never transferred independently.
         List(nameof(LocalSettings.ProtectedPaths), null, s => s.ProtectedPaths, (s, v) => s.ProtectedPaths = v!),
         Scalar(nameof(LocalSettings.FirstBootStableReviewBootUtcTicks), null, s => s.FirstBootStableReviewBootUtcTicks, (s, v) => s.FirstBootStableReviewBootUtcTicks = v!),

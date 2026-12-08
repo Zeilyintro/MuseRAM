@@ -24,16 +24,40 @@ public static class UpdateConfiguration
     public static readonly TimeSpan AutomaticRetryDelay = TimeSpan.FromSeconds(60);
 }
 
+/// <summary>
+/// Two choices: automatic or manual. Automatic means the engine checks once shortly after it starts
+/// (tray included) and then at most once a day while it keeps running; the window offers the update
+/// when it opens. Daily and Weekly are kept only so older settings files still load: they count as
+/// automatic.
+/// </summary>
 public static class UpdateCheckPolicy
 {
-    public static bool IsDue(UpdateCheckFrequency frequency, DateTimeOffset? lastCheck, DateTimeOffset now) =>
-        frequency switch
-        {
-            UpdateCheckFrequency.EveryStartup => true,
-            UpdateCheckFrequency.Daily => !lastCheck.HasValue || now - lastCheck.Value >= TimeSpan.FromDays(1),
-            UpdateCheckFrequency.Weekly => !lastCheck.HasValue || now - lastCheck.Value >= TimeSpan.FromDays(7),
-            _ => false
-        };
+    public static readonly TimeSpan FirstCheckDelay = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan RecheckInterval = TimeSpan.FromDays(1);
+    public static readonly TimeSpan FailedRetryDelay = TimeSpan.FromHours(1);
+
+    public static bool IsAutomatic(UpdateCheckFrequency frequency) => frequency != UpdateCheckFrequency.ManualOnly;
+
+    public static UpdateCheckFrequency Normalize(UpdateCheckFrequency frequency) =>
+        IsAutomatic(frequency) ? UpdateCheckFrequency.EveryStartup : UpdateCheckFrequency.ManualOnly;
+
+    /// <param name="lastAttempt">Last automatic check of this engine run; null before the first.</param>
+    public static bool IsDue(UpdateCheckFrequency frequency, DateTimeOffset? lastAttempt, bool lastFailed, DateTimeOffset now) =>
+        IsAutomatic(frequency) &&
+        (!lastAttempt.HasValue || now - lastAttempt.Value >= (lastFailed ? FailedRetryDelay : RecheckInterval));
+
+    /// <summary>
+    /// Whether the window should pop the update dialog by itself. "Not this version" lasts until a
+    /// newer version; "later" lasts until the engine restarts.
+    /// </summary>
+    public static bool ShouldPrompt(Version available, string? suppressedVersion, string? deferredVersion,
+        DateTimeOffset? deferredAt, DateTimeOffset engineStartedAt)
+    {
+        var version = available.ToString();
+        if (string.Equals(suppressedVersion, version, StringComparison.OrdinalIgnoreCase)) return false;
+        return !(string.Equals(deferredVersion, version, StringComparison.OrdinalIgnoreCase) &&
+                 deferredAt is { } at && at >= engineStartedAt);
+    }
 }
 
 public sealed record UpdateAsset(Version Version, Uri DownloadUri, string Sha256, string FileName)

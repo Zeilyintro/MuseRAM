@@ -355,6 +355,8 @@ public sealed class EngineProtocolServer : IDisposable
             BenefitLearningMigrated = _engine.BenefitLearningLoad.Migrated,
             CaptureDurationMilliseconds = _engine.LastProcessCaptureDuration.TotalMilliseconds,
             CaptureDiagnostics = _engine.LastProcessCaptureDiagnostics,
+            AvailableUpdate = _engine.AvailableUpdate,
+            EngineStartedAt = _runtime.MuseRamStartedAt,
             FrozenCount = _engine.Freezes.FrozenApplications.Count
         };
     }

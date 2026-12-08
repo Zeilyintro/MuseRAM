@@ -103,6 +103,9 @@ public sealed class LocalSettings
     public UpdateCheckFrequency UpdateCheckFrequency { get; set; } = UpdateCheckFrequency.EveryStartup;
     public DateTimeOffset? LastAutomaticUpdateCheckUtc { get; set; }
     public string SuppressedUpdateVersion { get; set; } = string.Empty;
+    // "Later" in the update dialog: quiet for this version until the engine restarts.
+    public string UpdatePromptDeferredVersion { get; set; } = string.Empty;
+    public DateTimeOffset? UpdatePromptDeferredUtc { get; set; }
     // Null keeps legacy fields authoritative; an empty list explicitly means no protection rules.
     public List<ApplicationProtectionRule>? ApplicationProtectionRules { get; set; }
     public List<string> ProtectedPaths { get; set; } = new();
@@ -231,6 +234,8 @@ public sealed class LocalSettings
         UpdateCheckFrequency = UpdateCheckFrequency,
         LastAutomaticUpdateCheckUtc = LastAutomaticUpdateCheckUtc,
         SuppressedUpdateVersion = SuppressedUpdateVersion,
+        UpdatePromptDeferredVersion = UpdatePromptDeferredVersion,
+        UpdatePromptDeferredUtc = UpdatePromptDeferredUtc,
         ApplicationProtectionRules = ApplicationProtectionRules?.Select(CloneProtectionRule).ToList(),
         ProtectedPaths = ProtectedPaths.ToList(),
         ApplicationOptimizationRules = ApplicationOptimizationRules?.Select(CloneOptimizationRule).ToList(),
@@ -1106,8 +1111,10 @@ public sealed class LocalSettingsStore
             settings.LongIdleOptimizationMinutes);
         settings.CandidateDisplayLimit = CandidateDisplayLimitPolicy.Normalize(settings.CandidateDisplayLimit);
         settings.LanguageCode = UiLanguageCatalog.ToCode(UiLanguageCatalog.FromCode(settings.LanguageCode));
-        if (!Enum.IsDefined(settings.UpdateCheckFrequency))
-            settings.UpdateCheckFrequency = UpdateCheckFrequency.EveryStartup;
+        settings.UpdateCheckFrequency = Enum.IsDefined(settings.UpdateCheckFrequency)
+            ? UpdateCheckPolicy.Normalize(settings.UpdateCheckFrequency)
+            : UpdateCheckFrequency.EveryStartup;
+        settings.UpdatePromptDeferredVersion = settings.UpdatePromptDeferredVersion?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(settings.UpdateFeedUrl))
             settings.UpdateFeedUrl = UpdateConfiguration.FeedUrl;
         settings.SuppressedUpdateVersion = settings.SuppressedUpdateVersion?.Trim() ?? string.Empty;

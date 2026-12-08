@@ -7,19 +7,22 @@ internal sealed record NativeTrayMenuItem(uint Id, string Text, bool Enabled);
 
 internal sealed class NativeTrayMenu : IDisposable
 {
-    internal const uint Open = 1, Optimize = 2, Thaw = 3, Exit = 4;
+    internal const uint Open = 1, Optimize = 2, Thaw = 3, Exit = 4, Update = 5;
     private readonly nint Handle;
     private readonly INativeTrayMenuApi _api;
     internal NativeTrayMenu(nint handle, INativeTrayMenuApi? api = null)
     { Handle = handle; _api = api ?? new NativeTrayMenuApi(); }
 
-    internal static NativeTrayMenuItem[] Build(string language, int frozenCount, bool ready, bool busy, bool closing)
+    /// <param name="updateVersion">Newer version found by the automatic check; adds a first item that opens the update dialog.</param>
+    internal static NativeTrayMenuItem[] Build(string language, int frozenCount, bool ready, bool busy, bool closing,
+        string? updateVersion = null)
     {
         var state = EngineRoleHost.MenuState(language, frozenCount);
-        var items = new List<NativeTrayMenuItem>
-        {
-            new(Open, state.Open, true), new(Optimize, state.Optimize, ready && !busy && !closing)
-        };
+        var items = new List<NativeTrayMenuItem>();
+        if (updateVersion is not null && !closing)
+            items.Add(new(Update, string.Format(UiTextCatalog.For(UiLanguageCatalog.FromCode(language))["TrayUpdateAvailableFormat"], updateVersion), true));
+        items.Add(new(Open, state.Open, true));
+        items.Add(new(Optimize, state.Optimize, ready && !busy && !closing));
         if (state.ThawVisible) items.Add(new(Thaw, state.Thaw, ready && !closing));
         items.Add(new(Exit, state.Exit, true));
         return items.ToArray();

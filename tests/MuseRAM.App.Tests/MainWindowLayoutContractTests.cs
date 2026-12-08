@@ -3310,7 +3310,7 @@ public sealed class MainWindowLayoutContractTests
         var install = MethodBody(code, "private async Task HandleAvailableUpdateAsync", "private UpdateDialogChoice ShowUpdateDialog");
         var dialog = MethodBody(code, "private UpdateDialogChoice ShowUpdateDialog", "private void ShowUpdateStatusDialog");
 
-        var guard = update.IndexOf("if (_updateCheckInProgress || (manual && _state.IsBusy)) return;", StringComparison.Ordinal);
+        var guard = update.IndexOf("if (_updateCheckInProgress || _state.IsBusy) return;", StringComparison.Ordinal);
         var setBusy = update.IndexOf("CheckUpdateButton.IsEnabled = false;", StringComparison.Ordinal);
         var finallyBlock = update.IndexOf("finally", StringComparison.Ordinal);
         var clearBusy = update.IndexOf("CheckUpdateButton.IsEnabled = true;", StringComparison.Ordinal);
@@ -3331,14 +3331,13 @@ public sealed class MainWindowLayoutContractTests
         Assert.DoesNotContain("_startHidden || !IsVisible", update);
         Assert.Contains("RefreshOverviewAttention();", update[finallyBlock..]);
         Assert.Contains("asset.ReleaseNotes", dialog);
-        Assert.Contains("if (!manual)", update);
-        Assert.Contains("ShowToast(TF(\"UpdateAvailableVersionFormat\", asset.Version)", update);
-        Assert.DoesNotContain("_automaticUpdatePromptShown", update);
         Assert.Contains("UpdateConfiguration.FeedResponseTimeout", update);
-        Assert.Contains("_automaticUpdateRetryScheduled", update);
-        Assert.Contains("if (!manual && !_exitRequested && !_automaticUpdateRetryScheduled)", update);
-        Assert.Contains("RetryAutomaticUpdateCheckAsync();", update);
-        Assert.Contains("await Task.Delay(UpdateConfiguration.AutomaticRetryDelay);", code);
+        // The automatic check moved to the engine (tray included); the window only offers it.
+        Assert.DoesNotContain("UpdateCheckPolicy.IsDue", code);
+        Assert.DoesNotContain("RetryAutomaticUpdateCheckAsync", code);
+        Assert.Contains("UpdateCheckPolicy.ShouldPrompt(", code);
+        Assert.Contains("_updatePromptWaitingForIdle = true;", code);
+        Assert.Contains("settings.UpdatePromptDeferredVersion = version;", install);
     }
 
     [Fact]

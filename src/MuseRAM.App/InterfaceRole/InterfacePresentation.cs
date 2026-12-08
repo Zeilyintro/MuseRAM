@@ -42,7 +42,8 @@ internal static class InterfacePresentation
     internal static InterfaceOpenRequest Startup(string[] args)
     {
         long.TryParse(Argument(args, "--open-id"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id);
-        return new(id, "Activation", args.Contains("--flyout", StringComparer.Ordinal), 0, ParseAnchor(Argument(args, "--anchor")));
+        var trigger = args.Contains("--open-update", StringComparer.Ordinal) ? InterfaceOpenTriggers.Update : "Activation";
+        return new(id, trigger, args.Contains("--flyout", StringComparer.Ordinal), 0, ParseAnchor(Argument(args, "--anchor")));
     }
 
     internal static bool ShouldExit(bool mainVisible, bool flyoutVisible, bool changingPresentation,

@@ -84,11 +84,19 @@ public sealed class EngineCoreSnapshot
     public bool BenefitLearningMigrated { get; init; }
     public double CaptureDurationMilliseconds { get; init; }
     public ProcessCaptureDiagnostics CaptureDiagnostics { get; init; }
+    /// <summary>Newer version found by the engine's automatic check; null when none or not checked.</summary>
+    public UpdateAsset? AvailableUpdate { get; init; }
+    public DateTimeOffset EngineStartedAt { get; init; }
     public int FrozenCount { get; init; }
 }
 
 // Stopwatch timestamps are Windows QPC values: a common monotonic clock across both processes.
 public sealed record TrayAnchor(int X, int Y);
+public static class InterfaceOpenTriggers
+{
+    /// <summary>Tray menu "update available": the window opens with the update dialog.</summary>
+    public const string Update = "Update";
+}
 public sealed record InterfaceOpenRequest(long Id, string Trigger, bool Flyout, long TriggeredAt, TrayAnchor? Anchor = null);
 public sealed record InterfaceOpenReport(long Id, long ConnectedAt, long WindowCreatedAt, long FirstFrameAt, long ProcessStartedAt = 0,
     InterfaceConstructionTiming? Construction = null, InterfaceStartupTiming? Startup = null);

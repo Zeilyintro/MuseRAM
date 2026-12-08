@@ -99,6 +99,7 @@ public partial class MainWindow
         }
         AcceptSettings(_engineClient!.SettingsRevision, _engineClient.CurrentSettings);
         ApplyBusyState(snapshot.IsBusy);
+        ApplyEngineUpdate(snapshot);
         if (!_coreSnapshotRestored)
         {
             _coreSnapshotRestored = true;

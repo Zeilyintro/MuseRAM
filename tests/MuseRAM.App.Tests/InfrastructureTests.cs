@@ -1843,21 +1843,45 @@ public sealed class UpdateServicesTests
     }
 
     [Theory]
-    [InlineData(UpdateCheckFrequency.EveryStartup, null, true)]
-    [InlineData(UpdateCheckFrequency.Daily, 23, false)]
-    [InlineData(UpdateCheckFrequency.Daily, 24, true)]
-    [InlineData(UpdateCheckFrequency.Weekly, 167, false)]
-    [InlineData(UpdateCheckFrequency.Weekly, 168, true)]
-    [InlineData(UpdateCheckFrequency.ManualOnly, null, false)]
-    public void AutomaticCheckPolicyHonorsConfiguredFrequency(
+    [InlineData(UpdateCheckFrequency.EveryStartup, null, false, true)]
+    [InlineData(UpdateCheckFrequency.EveryStartup, 23, false, false)]
+    [InlineData(UpdateCheckFrequency.EveryStartup, 24, false, true)]
+    [InlineData(UpdateCheckFrequency.EveryStartup, 1, true, true)]
+    [InlineData(UpdateCheckFrequency.Weekly, null, false, true)]
+    [InlineData(UpdateCheckFrequency.Daily, 24, false, true)]
+    [InlineData(UpdateCheckFrequency.ManualOnly, null, false, false)]
+    public void AutomaticCheckRunsAtStartThenDailyAndHourlyAfterFailure(
         UpdateCheckFrequency frequency,
         int? elapsedHours,
+        bool lastFailed,
         bool expected)
     {
         var now = new DateTimeOffset(2026, 8, 11, 12, 0, 0, TimeSpan.Zero);
         DateTimeOffset? lastCheck = elapsedHours.HasValue ? now.AddHours(-elapsedHours.Value) : null;
 
-        Assert.Equal(expected, UpdateCheckPolicy.IsDue(frequency, lastCheck, now));
+        Assert.Equal(expected, UpdateCheckPolicy.IsDue(frequency, lastCheck, lastFailed, now));
+    }
+
+    [Theory]
+    [InlineData(UpdateCheckFrequency.Daily, UpdateCheckFrequency.EveryStartup)]
+    [InlineData(UpdateCheckFrequency.Weekly, UpdateCheckFrequency.EveryStartup)]
+    [InlineData(UpdateCheckFrequency.ManualOnly, UpdateCheckFrequency.ManualOnly)]
+    public void OlderFrequenciesCollapseToAutomaticOrManual(UpdateCheckFrequency stored, UpdateCheckFrequency expected) =>
+        Assert.Equal(expected, UpdateCheckPolicy.Normalize(stored));
+
+    [Fact]
+    public void UpdatePromptRespectsNotThisVersionAndLaterUntilEngineRestart()
+    {
+        var engineStarted = new DateTimeOffset(2026, 12, 8, 9, 0, 0, TimeSpan.Zero);
+        var version = new Version(1, 0, 1, 0);
+        Assert.True(UpdateCheckPolicy.ShouldPrompt(version, "", "", null, engineStarted));
+        Assert.False(UpdateCheckPolicy.ShouldPrompt(version, "1.0.1.0", "", null, engineStarted));
+        Assert.True(UpdateCheckPolicy.ShouldPrompt(new Version(1, 0, 2, 0), "1.0.1.0", "", null, engineStarted));
+        // "Later" in this engine run keeps it quiet; after a restart it asks again.
+        Assert.False(UpdateCheckPolicy.ShouldPrompt(version, "", "1.0.1.0", engineStarted.AddHours(1), engineStarted));
+        Assert.True(UpdateCheckPolicy.ShouldPrompt(version, "", "1.0.1.0", engineStarted.AddHours(-1), engineStarted));
+        // "Later" for an older version does not hide a newer one.
+        Assert.True(UpdateCheckPolicy.ShouldPrompt(new Version(1, 0, 2, 0), "", "1.0.1.0", engineStarted.AddHours(1), engineStarted));
     }
 
     [Fact]

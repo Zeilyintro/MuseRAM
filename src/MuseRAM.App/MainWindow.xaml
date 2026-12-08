@@ -2481,8 +2481,6 @@
                               <Border MinWidth="176" Padding="6" CornerRadius="8" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
                                 <StackPanel>
                                   <Button Tag="EveryStartup" Content="{DynamicResource UpdateEveryStartup}" Style="{StaticResource PopupMenuButtonStyle}" Click="UpdateFrequencyOption_OnClick" />
-                                  <Button Tag="Daily" Content="{DynamicResource UpdateDaily}" Style="{StaticResource PopupMenuButtonStyle}" Click="UpdateFrequencyOption_OnClick" />
-                                  <Button Tag="Weekly" Content="{DynamicResource UpdateWeekly}" Style="{StaticResource PopupMenuButtonStyle}" Click="UpdateFrequencyOption_OnClick" />
                                   <Button Tag="ManualOnly" Content="{DynamicResource UpdateManualOnly}" Style="{StaticResource PopupMenuButtonStyle}" Click="UpdateFrequencyOption_OnClick" />
                                 </StackPanel>
                               </Border>

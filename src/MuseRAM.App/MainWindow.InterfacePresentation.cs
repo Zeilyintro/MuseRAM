@@ -20,6 +20,7 @@ public partial class MainWindow
 
     internal void PresentInterface(InterfaceOpenRequest request, bool toggle = false)
     {
+        if (request.Trigger == InterfaceOpenTriggers.Update) RequestUpdatePrompt();
         _changingPresentation = true;
         try
         {
