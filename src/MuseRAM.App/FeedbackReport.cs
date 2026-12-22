@@ -10,10 +10,12 @@ namespace MuseRAM.App;
 public static class FeedbackReport
 {
     /// <summary>
-    /// GitHub rejects requests above about 8 KB. A signed-out user is sent to the sign-in page with
-    /// this link encoded a second time, so the limit applies to the link after that extra encoding.
+    /// Measured 2026-12-22: a signed-out user is sent to the sign-in page with this link encoded a second
+    /// time, and GitHub silently drops the prefilled text when that exceeds about 7680 characters.
     /// </summary>
     public const int MaximumEncodedLength = 7600;
+    /// <summary>GitHub refuses the link itself from about 6930 characters.</summary>
+    public const int MaximumLinkLength = 6800;
     public const int MaximumTitleLength = 60;
 
     public sealed record Labels(string Description, string System, string Log, string NoLog, string OmittedFormat, string Truncated);
@@ -52,7 +54,7 @@ public static class FeedbackReport
         var title = Title(content.Description);
         string Url(Content value, int omitted) =>
             $"{repositoryUrl}/issues/new?title={Uri.EscapeDataString(title)}&body={Uri.EscapeDataString(Compose(value, labels, omitted))}";
-        static bool Fits(string url) => Uri.EscapeDataString(url).Length <= MaximumEncodedLength;
+        static bool Fits(string url) => url.Length <= MaximumLinkLength && Uri.EscapeDataString(url).Length <= MaximumEncodedLength;
 
         var lines = content.Log?.Count ?? 0;
         var omitted = Smallest(0, lines, count => Fits(Url(content, count)));

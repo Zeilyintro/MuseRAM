@@ -66,6 +66,16 @@ public sealed class FeedbackReportTests
     }
 
     [Fact]
+    public void PlainTextLinkAlsoStaysWithinTheRawLengthLimit()
+    {
+        var log = Enumerable.Range(0, 200).Select(_ => new string('x', 480)).ToArray();
+        var link = FeedbackReport.CreateIssueLink(Repository, new("broken", null, log), Labels);
+
+        Assert.InRange(link.Url.Length, 1, FeedbackReport.MaximumLinkLength);
+        Assert.InRange(link.OmittedLogLines, 1, 199);
+    }
+
+    [Fact]
     public void OverlongDescriptionIsShortenedOnlyAfterTheLogIsGone()
     {
         var link = FeedbackReport.CreateIssueLink(Repository, new(string.Concat(Enumerable.Repeat("很长😀", 2000)), "- MuseRAM 1.0", ["entry"]), Labels);
