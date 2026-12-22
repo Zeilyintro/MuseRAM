@@ -8781,6 +8781,7 @@ public partial class MainWindow : Window
         var buttons = CreateUpdateDialogButtons();
         AddUpdateDialogButton(buttons, T("DialogOk"), true, () => dialog.Close());
         AddUpdateDialogButton(buttons, T("OpenGitHub"), false, () => { OpenGitHubRepository(); dialog.Close(); });
+        AddUpdateDialogButton(buttons, T("FeedbackThisProblem"), false, () => { dialog.Close(); OpenFeedback(title); });
         panel.Children.Add(buttons);
         ApplyDialogTheme(dialog);
         _ = dialog.ShowDialog();

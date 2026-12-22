@@ -148,6 +148,24 @@ public sealed class EngineRoleAndTransferTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void RecentWarningsReachTheInterfaceForAProblemReport()
+    {
+        using var fixture = new EnginePipeTests.Fixture(false);
+        using var channel = new LoopbackEngineChannel(fixture.Context);
+        using var server = new EngineProtocolServer(fixture.Host, fixture.Role.Runtime, channel);
+        using var client = new EngineClient(channel, fixture.Context);
+        fixture.Context.Wait(client.ConnectAsync(buildId: "build"));
+        client.DiagnosticLog.Warning("ui warning", new InvalidOperationException("reason"));
+        client.DiagnosticLog.Info("ui information");
+
+        var request = client.GetRecentLogAsync();
+        fixture.Context.Wait(request);
+        var log = request.Result.RecentLog!;
+        Assert.Contains(log, line => line.Contains("[WARN] ui warning | InvalidOperationException: reason", StringComparison.Ordinal));
+        Assert.DoesNotContain(log, line => line.Contains("ui information", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void SecurityDescriptorIsProtectedAndContainsOnlyTwoPrincipals()
     {
         var security = NamedPipeEngineListener.CreateSecurity();

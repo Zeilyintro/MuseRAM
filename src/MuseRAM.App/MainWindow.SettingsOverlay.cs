@@ -28,13 +28,13 @@ public partial class MainWindow
     private ToggleButton[] SettingsCategoryButtons =>
     [
         SettingsAccountCategory, SettingsGeneralCategory, SettingsAppearanceCategory, SettingsOptimizationCategory,
-        SettingsDataCategory, SettingsUpdatesCategory, SettingsAboutCategory
+        SettingsDataCategory, SettingsUpdatesCategory, SettingsFeedbackCategory, SettingsAboutCategory
     ];
 
     private FrameworkElement[] SettingsContents =>
     [
         SettingsAccountSection, SettingsGeneralSection, SettingsOptimizationSection, SettingsAppearanceSection,
-        SettingsUpdatesSection, SettingsDataSection, SettingsAboutPanel
+        SettingsUpdatesSection, SettingsDataSection, SettingsFeedbackSection, SettingsAboutPanel
     ];
 
     private FrameworkElement SettingsCategoryContent(string category) => category switch
@@ -44,6 +44,7 @@ public partial class MainWindow
         "Optimization" => SettingsOptimizationSection,
         "Data" => SettingsDataSection,
         "Updates" => SettingsUpdatesSection,
+        "Feedback" => SettingsFeedbackSection,
         "About" => SettingsAboutPanel,
         _ => SettingsGeneralSection
     };
@@ -52,6 +53,7 @@ public partial class MainWindow
     {
         SettingsOverlay.SizeChanged += (_, _) => FitSettingsDialog();
         PreviewKeyDown += SettingsOverlay_OnPreviewKeyDown;
+        InitializeFeedback();
         ShowSettingsCategory(_settingsCategory, animate: false);
     }
 

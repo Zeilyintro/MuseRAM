@@ -12,7 +12,12 @@ namespace MuseRAM.Engine;
 public class DiagnosticLog : IDiagnosticWriter
 {
     private const long MaximumBytes = 2L * 1024 * 1024;
+    public const int MaximumRecentEntries = 200;
+    public const int MaximumRecentEntryLength = 500;
     private readonly object _gate = new();
+    // Warnings and errors only, in memory only and also with diagnostics off, so that a problem report
+    // the user writes has something to attach. Never leaves the process unless the user submits it.
+    private readonly Queue<string> _recent = new();
     private readonly string _path;
     private readonly Func<bool>? _isEnabled;
 
@@ -28,8 +33,14 @@ public class DiagnosticLog : IDiagnosticWriter
     public virtual void Warning(string message, Exception? exception = null) => Write("WARN", message, exception);
     public virtual void Error(string message, Exception? exception = null) => Write("ERROR", message, exception);
 
+    public string[] RecentEntries()
+    {
+        lock (_recent) return _recent.ToArray();
+    }
+
     public void Delete()
     {
+        lock (_recent) _recent.Clear();
         lock (_gate)
         {
             if (File.Exists(_path)) File.Delete(_path);
@@ -46,6 +57,10 @@ public class DiagnosticLog : IDiagnosticWriter
 
     private void Write(string level, string message, Exception? exception, string? remoteExceptionText = null)
     {
+        var exceptionText = remoteExceptionText ?? (exception is null
+            ? string.Empty
+            : $" | {exception.GetType().Name}: {SingleLine(exception.Message)}");
+        if (level != "INFO") Remember($"{DateTimeOffset.Now:MM-dd HH:mm:ss} [{level}] {SingleLine(message)}{exceptionText}");
         if (_isEnabled is not null && !_isEnabled()) return;
         try
         {
@@ -55,9 +70,6 @@ public class DiagnosticLog : IDiagnosticWriter
                 Directory.CreateDirectory(directory);
                 RotateIfNeeded();
                 var safeMessage = SingleLine(message);
-                var exceptionText = remoteExceptionText ?? (exception is null
-                    ? string.Empty
-                    : $" | {exception.GetType().Name}: {SingleLine(exception.Message)}");
                 File.AppendAllText(
                     _path,
                     $"{DateTimeOffset.Now:O} [{level}] {safeMessage}{exceptionText}{Environment.NewLine}");
@@ -66,6 +78,16 @@ public class DiagnosticLog : IDiagnosticWriter
         catch
         {
             // Diagnostics must not interrupt monitoring or optimization.
+        }
+    }
+
+    private void Remember(string entry)
+    {
+        if (entry.Length > MaximumRecentEntryLength) entry = entry[..MaximumRecentEntryLength];
+        lock (_recent)
+        {
+            if (_recent.Count >= MaximumRecentEntries) _ = _recent.Dequeue();
+            _recent.Enqueue(entry);
         }
     }
 

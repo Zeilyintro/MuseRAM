@@ -125,8 +125,8 @@ public sealed class AccountMenuAndSettingsLayoutTests
         Assert.NotNull(Named(overlay, "SettingsSearchBox"));
         var categories = Named(overlay, "SettingsCategoryList").Elements(Presentation + "ToggleButton")
             .Select(button => (string?)button.Attribute("Tag")).ToArray();
-        Assert.Equal(["Account", "General", "Appearance", "Optimization", "Data", "Updates", "About"], categories);
-        foreach (var section in new[] { "SettingsAccountSection", "SettingsGeneralSection", "SettingsOptimizationSection", "SettingsAppearanceSection", "SettingsUpdatesSection", "SettingsDataSection" })
+        Assert.Equal(["Account", "General", "Appearance", "Optimization", "Data", "Updates", "Feedback", "About"], categories);
+        foreach (var section in new[] { "SettingsAccountSection", "SettingsGeneralSection", "SettingsOptimizationSection", "SettingsAppearanceSection", "SettingsUpdatesSection", "SettingsDataSection", "SettingsFeedbackSection" })
             Assert.Equal("{StaticResource SettingsSectionStyle}", (string?)Named(page, section).Attribute("Style"));
     }
 

@@ -82,6 +82,10 @@ public partial class MainWindow
         var buttons = CreateUpdateDialogButtons();
         AddUpdateDialogButton(buttons, T("EngineRestart"), true, () => { restart = true; dialog.Close(); });
         AddUpdateDialogButton(buttons, T("TrayExit"), false, () => dialog.Close());
+        // The engine and its log are gone, so this report carries only the system details. The
+        // dialog stays open: the user still has to choose between restart and exit.
+        AddUpdateDialogButton(buttons, T("FeedbackThisProblem"), false,
+            () => SubmitFeedback(new(T("EngineStoppedTitle"), FeedbackSystemInfo(), null)));
         panel.Children.Add(buttons);
         ApplyDialogTheme(dialog);
         _ = dialog.ShowDialog();

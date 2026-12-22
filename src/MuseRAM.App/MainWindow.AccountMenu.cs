@@ -260,8 +260,8 @@ public partial class MainWindow
 
     private void HelpFeedback_OnClick(object sender, RoutedEventArgs e)
     {
-        CloseAccountMenu(animate: true);
-        OpenExternal(UpdateConfiguration.RepositoryUrl + "/issues");
+        CloseAccountMenu(animate: false);
+        OpenFeedback();
     }
 
     private static void OpenExternal(string url) =>

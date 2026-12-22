@@ -2083,6 +2083,7 @@
                     <ToggleButton x:Name="SettingsDataCategory" Style="{StaticResource NavButtonStyle}" Tag="Data" AutomationProperties.Name="{DynamicResource SettingsGroupData}" Click="SettingsCategory_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconDatabase}" /><TextBlock Text="{DynamicResource SettingsGroupData}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
                     <Border Height="1" Margin="10,7" Background="{DynamicResource BorderBrush}" />
                     <ToggleButton x:Name="SettingsUpdatesCategory" Style="{StaticResource NavButtonStyle}" Tag="Updates" AutomationProperties.Name="{DynamicResource SettingsGroupUpdates}" Click="SettingsCategory_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconRefresh}" /><TextBlock Text="{DynamicResource SettingsGroupUpdates}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
+                    <ToggleButton x:Name="SettingsFeedbackCategory" Style="{StaticResource NavButtonStyle}" Tag="Feedback" AutomationProperties.Name="{DynamicResource MenuFeedback}" Click="SettingsCategory_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconMessage}" /><TextBlock Text="{DynamicResource MenuFeedback}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
                     <ToggleButton x:Name="SettingsAboutCategory" Style="{StaticResource NavButtonStyle}" Tag="About" AutomationProperties.Name="{DynamicResource SettingsCategoryAbout}" Click="SettingsCategory_OnClick"><StackPanel Orientation="Horizontal"><Path Style="{StaticResource NavIconStyle}" Data="{StaticResource IconInfo}" /><TextBlock Text="{DynamicResource SettingsCategoryAbout}" Style="{StaticResource NavLabelStyle}" /></StackPanel></ToggleButton>
                   </StackPanel>
                 </Grid>
@@ -2577,6 +2578,40 @@
                             </StackPanel>
                           </StackPanel>
                         </Border>
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+
+                  <!-- Report a problem (2026-12-22): nothing is sent from the app; Submit opens a prefilled GitHub issue. -->
+                  <Grid x:Name="SettingsFeedbackSection" Style="{StaticResource SettingsSectionStyle}">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <StackPanel Margin="2,0,0,12">
+                      <TextBlock Text="{DynamicResource MenuFeedback}" Style="{StaticResource SettingsSectionTitleStyle}" />
+                      <TextBlock Text="{DynamicResource FeedbackHint}" Style="{StaticResource SettingDescriptionStyle}" />
+                      <!-- Never shown: extra words the settings search matches. -->
+                      <TextBlock Text="{DynamicResource FeedbackSearchKeywords}" Visibility="Collapsed" />
+                    </StackPanel>
+                    <Border Grid.Row="1" Style="{StaticResource SettingsGroupCardStyle}" Padding="20,18">
+                      <StackPanel>
+                        <Grid>
+                          <TextBox x:Name="FeedbackDescriptionBox" Style="{StaticResource MultilineTextBoxStyle}" Height="120"
+                                   AutomationProperties.Name="{DynamicResource FeedbackPlaceholder}" TextChanged="FeedbackDescriptionBox_OnTextChanged" />
+                          <TextBlock Text="{DynamicResource FeedbackPlaceholder}" Style="{StaticResource CaptionStyle}" Margin="15,10,15,0" VerticalAlignment="Top" TextWrapping="Wrap" IsHitTestVisible="False"
+                                     Visibility="{Binding Text.IsEmpty, ElementName=FeedbackDescriptionBox, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                        </Grid>
+                        <CheckBox x:Name="FeedbackSystemCheckBox" Margin="0,16,0,0" IsChecked="True" Content="{DynamicResource FeedbackAttachSystem}" Click="FeedbackOption_OnClick" />
+                        <CheckBox x:Name="FeedbackLogCheckBox" Margin="0,8,0,0" IsChecked="True" Content="{DynamicResource FeedbackAttachLog}" Click="FeedbackOption_OnClick" />
+                        <CheckBox x:Name="FeedbackNamesCheckBox" Margin="27,8,0,0" Content="{DynamicResource FeedbackAttachNames}" ToolTip="{DynamicResource FeedbackAttachNamesHint}" Click="FeedbackOption_OnClick" />
+                        <TextBox x:Name="FeedbackPreviewBox" Style="{StaticResource MultilineTextBoxStyle}" Margin="0,16,0,0" Height="180" IsReadOnly="True" Visibility="Collapsed"
+                                 FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" Background="{DynamicResource SurfaceRaisedBrush}" AutomationProperties.Name="{DynamicResource FeedbackShowContent}" />
+                        <Grid Margin="0,18,0,0">
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                          <Button x:Name="FeedbackPreviewToggle" Style="{StaticResource SliderResetButtonStyle}" FontSize="12.5" Margin="-4,0,0,0" Focusable="True" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                  Content="{DynamicResource FeedbackShowContent}" Click="FeedbackPreviewToggle_OnClick" />
+                          <Button Grid.Column="1" Style="{StaticResource ButtonStyle}" MinWidth="96" Content="{DynamicResource FeedbackCopy}" Click="FeedbackCopy_OnClick" />
+                          <Button x:Name="FeedbackSubmitButton" Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}" MinWidth="96" Margin="10,0,0,0"
+                                  Content="{DynamicResource FeedbackSubmit}" ToolTip="{DynamicResource FeedbackSubmitHint}" Click="FeedbackSubmit_OnClick" />
+                        </Grid>
                       </StackPanel>
                     </Border>
                   </Grid>

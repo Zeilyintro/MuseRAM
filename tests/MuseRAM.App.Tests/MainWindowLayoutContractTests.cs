@@ -25,8 +25,8 @@ public sealed class MainWindowLayoutContractTests
 
         Assert.Equal("Path", (string?)iconStyle.Attribute("TargetType"));
         Assert.Equal("{StaticResource NavIconPathStyle}", (string?)iconStyle.Attribute("BasedOn"));
-        // Six sidebar entries plus six settings-popup categories.
-        Assert.Equal(13, document.Descendants(Presentation + "Path").Count(element =>
+        // Six sidebar entries plus eight settings-popup categories.
+        Assert.Equal(14, document.Descendants(Presentation + "Path").Count(element =>
             (string?)element.Attribute("Style") == "{StaticResource NavIconStyle}"));
 
         var resources = File.ReadAllText(IconResourcesFixturePath());
@@ -1595,10 +1595,10 @@ public sealed class MainWindowLayoutContractTests
         // The settings rows now sit inside the settings popup (SettingsOverlay), not a page.
         Assert.Contains("<Grid x:Name=\"SettingsPage\">", text);
         Assert.Contains("<ScrollViewer x:Name=\"SettingsScroll\" VerticalScrollBarVisibility=\"Auto\" HorizontalScrollBarVisibility=\"Disabled\">", text);
-        // Six grouped sections (account and sync added 2026-12-05): a title, then a card of rows.
-        Assert.Equal(6, sections.Elements(Presentation + "Grid").Count(grid =>
+        // Seven grouped sections (account and sync added 2026-12-05, feedback 2026-12-22): a title, then a card of rows.
+        Assert.Equal(7, sections.Elements(Presentation + "Grid").Count(grid =>
             (string?)grid.Attribute("Style") == "{StaticResource SettingsSectionStyle}"));
-        foreach (var key in new[] { "SettingsGroupAccount", "SettingsGroupGeneral", "OptimizationStrategy", "SettingsGroupAppearance", "SettingsGroupUpdates", "SettingsGroupData" })
+        foreach (var key in new[] { "SettingsGroupAccount", "SettingsGroupGeneral", "OptimizationStrategy", "SettingsGroupAppearance", "SettingsGroupUpdates", "SettingsGroupData", "MenuFeedback" })
         {
             Assert.Contains(settings.Descendants(Presentation + "TextBlock"), block =>
                 (string?)block.Attribute("Text") == "{DynamicResource " + key + "}" &&
@@ -1711,7 +1711,7 @@ public sealed class MainWindowLayoutContractTests
         var navigation = document.Descendants(Presentation + "ToggleButton")
             .Where(element => (string?)element.Attribute("Style") == "{StaticResource NavButtonStyle}")
             .ToArray();
-        Assert.Equal(13, navigation.Length);
+        Assert.Equal(14, navigation.Length);
         Assert.All(navigation, button =>
             Assert.StartsWith("{DynamicResource ", (string?)button.Attribute("AutomationProperties.Name")));
 

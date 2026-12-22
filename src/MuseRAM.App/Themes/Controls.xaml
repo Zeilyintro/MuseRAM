@@ -570,6 +570,23 @@
       </Trigger>
     </Style.Triggers>
   </Style>
+  <Style x:Key="MultilineTextBoxStyle" TargetType="TextBox" BasedOn="{StaticResource EditorTextBoxStyle}">
+    <Setter Property="Height" Value="NaN" />
+    <Setter Property="Padding" Value="12,10" />
+    <Setter Property="AcceptsReturn" Value="True" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Setter Property="VerticalContentAlignment" Value="Top" />
+    <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="TextBox">
+          <Border x:Name="Root" local:Smooth.Background="{TemplateBinding Background}" CornerRadius="8">
+            <ScrollViewer x:Name="PART_ContentHost" />
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <!-- Small text link under a slider that puts it back to the base profile's value. -->
   <Style x:Key="SliderResetButtonStyle" TargetType="Button">
     <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />

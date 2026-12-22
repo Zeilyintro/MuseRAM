@@ -130,7 +130,7 @@ public sealed class EngineProtocolServer : IDisposable
             }
             else if (message.Request is { Command: EngineRequestKind.ChangeLearning or EngineRequestKind.ClearDiagnosticData or
                 EngineRequestKind.ClearHealthData or EngineRequestKind.GetLearning or EngineRequestKind.GetHealthHours or
-                EngineRequestKind.GetActivityHistory or EngineRequestKind.AddActivityHistory or EngineRequestKind.RecordUiCalibration or EngineRequestKind.GetRuleStates or EngineRequestKind.GetReboundData or EngineRequestKind.ObserveReboundRate or EngineRequestKind.WriteUiLog or EngineRequestKind.SetHealthWindowVisible } stateRequest)
+                EngineRequestKind.GetActivityHistory or EngineRequestKind.AddActivityHistory or EngineRequestKind.RecordUiCalibration or EngineRequestKind.GetRuleStates or EngineRequestKind.GetReboundData or EngineRequestKind.ObserveReboundRate or EngineRequestKind.WriteUiLog or EngineRequestKind.GetRecentLog or EngineRequestKind.SetHealthWindowVisible } stateRequest)
             {
                 var response = ExecuteStateRequest(stateRequest);
                 _channel.SendToClient(new() { Kind = EngineMessageKind.Response, RequestId = message.RequestId, Response = response });
@@ -221,7 +221,7 @@ public sealed class EngineProtocolServer : IDisposable
             EngineRequestKind.WriteUiLog when request.UiLog is { } log && Enum.IsDefined(log.Level) => WriteUiLog(log),
             EngineRequestKind.AddActivityHistory when request.HistoryEntry is { } entry && request.HistoryLogText is { } log => _engine.AddActivityHistory(entry, log),
             EngineRequestKind.RecordUiCalibration when request.UiCalibration is { } calibration => _engine.RecordUiCalibration(calibration),
-            EngineRequestKind.GetLearning or EngineRequestKind.GetHealthHours or EngineRequestKind.GetActivityHistory or EngineRequestKind.GetRuleStates or EngineRequestKind.GetReboundData => null,
+            EngineRequestKind.GetLearning or EngineRequestKind.GetHealthHours or EngineRequestKind.GetActivityHistory or EngineRequestKind.GetRuleStates or EngineRequestKind.GetReboundData or EngineRequestKind.GetRecentLog => null,
             EngineRequestKind.ObserveReboundRate when request.ReboundRate is not null => null,
             _ => new StateCommandResult(StateResultCode.InvalidRequest)
         };
@@ -231,7 +231,8 @@ public sealed class EngineProtocolServer : IDisposable
             Rate: request.Command == EngineRequestKind.ObserveReboundRate && request.ReboundRate is { } rate ? _engine.ObserveReboundRate(rate) : null,
             Rebound: request.Command == EngineRequestKind.GetReboundData ? _engine.GetReboundData(now, request.IncludeGlobalReclaim) : null,
             Rules: request.Command == EngineRequestKind.GetRuleStates ? _engine.GetRuleStates(now) : null,
-            History: request.Command is EngineRequestKind.GetActivityHistory or EngineRequestKind.AddActivityHistory ? _engine.ActivityHistory.ToArray() : null);
+            History: request.Command is EngineRequestKind.GetActivityHistory or EngineRequestKind.AddActivityHistory ? _engine.ActivityHistory.ToArray() : null,
+            RecentLog: request.Command == EngineRequestKind.GetRecentLog ? _engine.DiagnosticLog.RecentEntries() : null);
     }
 
     public long EventsBuilt { get; private set; }
