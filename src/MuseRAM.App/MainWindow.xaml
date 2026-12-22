@@ -2601,7 +2601,7 @@
                         </Grid>
                         <CheckBox x:Name="FeedbackSystemCheckBox" Margin="0,16,0,0" IsChecked="True" Content="{DynamicResource FeedbackAttachSystem}" Click="FeedbackOption_OnClick" />
                         <CheckBox x:Name="FeedbackLogCheckBox" Margin="0,8,0,0" IsChecked="True" Content="{DynamicResource FeedbackAttachLog}" Click="FeedbackOption_OnClick" />
-                        <CheckBox x:Name="FeedbackNamesCheckBox" Margin="27,8,0,0" Content="{DynamicResource FeedbackAttachNames}" ToolTip="{DynamicResource FeedbackAttachNamesHint}" Click="FeedbackOption_OnClick" />
+                        <CheckBox x:Name="FeedbackNamesCheckBox" Margin="0,8,0,0" Content="{DynamicResource FeedbackAttachNames}" ToolTip="{DynamicResource FeedbackAttachNamesHint}" Click="FeedbackOption_OnClick" />
                         <TextBox x:Name="FeedbackPreviewBox" Style="{StaticResource MultilineTextBoxStyle}" Margin="0,16,0,0" Height="180" IsReadOnly="True" Visibility="Collapsed"
                                  FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" Background="{DynamicResource SurfaceRaisedBrush}" AutomationProperties.Name="{DynamicResource FeedbackShowContent}" />
                         <Grid Margin="0,18,0,0">
