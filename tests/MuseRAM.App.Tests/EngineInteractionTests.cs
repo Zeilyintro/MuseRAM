@@ -546,7 +546,7 @@ public sealed class EngineInteractionTests
         var directory = Path.Combine(AppContext.BaseDirectory, "Fixtures");
         var code = File.ReadAllText(Path.Combine(directory, "MainWindow.xaml.cs"));
         var start = code.IndexOf("private async Task HandleAvailableUpdateAsync", StringComparison.Ordinal);
-        var end = code.IndexOf("private Window ShowUpdateDownloadProgressDialog", start, StringComparison.Ordinal);
+        var end = code.IndexOf("private UpdateDialogChoice ShowUpdateDialog(", start, StringComparison.Ordinal);
         var download = code[start..end];
         Assert.Contains("AcquireBusyLeaseAsync(\"UpdateDownload\", TimeSpan.FromMinutes(30))", download);
         Assert.Contains("await _engineClient.ReleaseBusyLeaseAsync(leaseId);", download);

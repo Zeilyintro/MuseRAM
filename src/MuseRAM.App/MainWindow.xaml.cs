@@ -8690,14 +8690,16 @@ public partial class MainWindow : Window
         var lease = (await _engineClient.AcquireBusyLeaseAsync("UpdateDownload", TimeSpan.FromMinutes(30))).BusyLease;
         if (lease is not { Code: BusyLeaseCode.Acquired, LeaseId: { } leaseId }) return;
         using var downloadCancellation = new CancellationTokenSource();
-        var progressDialog = ShowUpdateDownloadProgressDialog(downloadCancellation);
+        var progressDialog = new UpdateProgressDialog(this, asset.Version, T, downloadCancellation.Cancel);
+        progressDialog.Show();
         try
         {
             UpdateLauncher.EnsureSupportedCurrentDistribution();
             var directory = UpdateStorage.Resolve(_settings.UpdateDirectory);
             using var downloadClient = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
             var package = await new UpdatePackageDownloader(downloadClient)
-                .DownloadAsync(asset, directory, downloadCancellation.Token);
+                .DownloadAsync(asset, directory, downloadCancellation.Token, progress: progressDialog);
+            progressDialog.ShowInstalling();
             var installation = await _engineClient.InstallUpdateAsync(package);
             if (installation.Status != EngineResponseStatus.Success || installation.StateResult?.Code != StateResultCode.Success)
                 throw new InvalidOperationException(T(installation.StateResult?.Error ?? "UpdateInstallRejected"));
@@ -8716,28 +8718,6 @@ public partial class MainWindow : Window
             progressDialog.Close();
             await _engineClient.ReleaseBusyLeaseAsync(leaseId);
         }
-    }
-
-    private Window ShowUpdateDownloadProgressDialog(CancellationTokenSource cancellation)
-    {
-        var dialog = CreateUpdateDialogWindow(T("UpdateDialogTitle"));
-        var panel = (StackPanel)dialog.Content;
-        panel.Children.Add(new TextBlock
-        {
-            Text = T("UpdateDownloading"),
-            TextWrapping = TextWrapping.Wrap,
-            FontSize = 15
-        });
-        var buttons = CreateUpdateDialogButtons();
-        AddUpdateDialogButton(buttons, T("Cancel"), false, () => cancellation.Cancel());
-        panel.Children.Add(buttons);
-        dialog.Closing += (_, _) =>
-        {
-            if (!cancellation.IsCancellationRequested && !_exitRequested) cancellation.Cancel();
-        };
-        ApplyDialogTheme(dialog);
-        dialog.Show();
-        return dialog;
     }
 
     private UpdateDialogChoice ShowUpdateDialog(UpdateAsset asset)
@@ -8793,7 +8773,7 @@ public partial class MainWindow : Window
         ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner,
         ShowInTaskbar = false, Background = (MediaBrush)FindResource("WindowBrush"),
         Foreground = (MediaBrush)FindResource("TextBrush"),
-        Content = new StackPanel { Margin = new Thickness(24, 22, 24, 20) }
+        Content = new StackPanel { Margin = new Thickness(22, 22, 22, 20) }
     };
 
     private static StackPanel CreateUpdateDialogButtons() => new()

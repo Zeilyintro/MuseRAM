@@ -113,6 +113,9 @@ public sealed class UpdateFeedClient
     }
 }
 
+/// <summary>Total is null when the server does not send a length.</summary>
+public sealed record UpdateDownloadProgress(long ReceivedBytes, long? TotalBytes);
+
 public sealed class UpdatePackageDownloader
 {
     public static readonly TimeSpan DefaultResponseTimeout = TimeSpan.FromSeconds(15);
@@ -126,7 +129,8 @@ public sealed class UpdatePackageDownloader
         string updateDirectory,
         CancellationToken cancellationToken = default,
         TimeSpan? responseTimeout = null,
-        TimeSpan? idleTimeout = null)
+        TimeSpan? idleTimeout = null,
+        IProgress<UpdateDownloadProgress>? progress = null)
     {
         if (!UpdateUriPolicy.IsHttps(asset.DownloadUri))
             throw new ArgumentException("更新包必须使用 HTTPS。", nameof(asset));
@@ -161,6 +165,9 @@ public sealed class UpdatePackageDownloader
             using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = new byte[81920];
             int read;
+            long received = 0;
+            var total = response.Content.Headers.ContentLength;
+            progress?.Report(new(0, total));
             var inactivityLimit = idleTimeout ?? DefaultIdleTimeout;
             while (true)
             {
@@ -177,6 +184,8 @@ public sealed class UpdatePackageDownloader
                 if (read <= 0) break;
                 await target.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
                 hash.AppendData(buffer, 0, read);
+                received += read;
+                progress?.Report(new(received, total));
             }
             await target.FlushAsync(cancellationToken).ConfigureAwait(false);
             var actualHash = hash.GetHashAndReset();

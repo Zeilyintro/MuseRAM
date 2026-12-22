@@ -1974,6 +1974,25 @@ public sealed class UpdateServicesTests
         Assert.Equal("A smoother update.", result.Asset.ReleaseNotes);
     }
 
+    private sealed class RecordingProgress : IProgress<UpdateDownloadProgress>
+    {
+        public List<UpdateDownloadProgress> Values { get; } = [];
+        public void Report(UpdateDownloadProgress value) => Values.Add(value);
+    }
+
+    [Fact]
+    public void DownloadRateFollowsRecentDataAndDropsToZeroWhenStalled()
+    {
+        var meter = new DownloadRateMeter();
+        double rate = 0;
+        for (var second = 1; second <= 5; second++) rate = meter.Update(TimeSpan.FromSeconds(second), second * 1048576L);
+        Assert.Equal(1048576, rate, 0);
+        for (var second = 6; second <= 10; second++) rate = meter.Update(TimeSpan.FromSeconds(second), 5 * 1048576L);
+        Assert.Equal(0, rate);
+        Assert.Equal("1.5 MB/s", UpdateProgressDialog.FormatSpeed(1.5 * 1048576));
+        Assert.Equal("200 KB/s", UpdateProgressDialog.FormatSpeed(200 * 1024));
+    }
+
     [Fact]
     public async Task DownloadAsyncStreamsAndValidatesSha256()
     {
@@ -1986,8 +2005,12 @@ public sealed class UpdateServicesTests
             using var httpClient = new HttpClient(new StaticHandler(content));
             var asset = new UpdateAsset(new Version(1, 2, 0), new Uri("https://updates.example/MuseRAM.exe"), hash, "MuseRAM.exe");
 
-            var path = await new UpdatePackageDownloader(httpClient).DownloadAsync(asset, directory);
+            var progress = new RecordingProgress();
 
+            var path = await new UpdatePackageDownloader(httpClient).DownloadAsync(asset, directory, progress: progress);
+
+            Assert.Equal(new UpdateDownloadProgress(0, content.Length), progress.Values[0]);
+            Assert.Equal(new UpdateDownloadProgress(content.Length, content.Length), progress.Values[^1]);
             Assert.Equal(destination, path);
             Assert.Equal(content, await File.ReadAllBytesAsync(path));
         }
