@@ -15,7 +15,7 @@
 
 MuseRAM quietly observes system activity, helps identify background applications suitable for optimization, and reduces memory usage while minimizing disruption to your work.
 
-> Current version: `1.0.0.0`
+> Current version: `1.0.0.1`
 
 After almost two months, MuseRAM gets its biggest update yet:
 
@@ -25,7 +25,7 @@ After almost two months, MuseRAM gets its biggest update yet:
 - **Smarter automatic optimization**: pacing follows the actual results, reducing repeated trims that do not last.
 - **More new features**: optimize while away, freeze applications, background memory limits, settings import and export, and more.
 
-See the [1.0.0.0 release notes](./docs/releases/1.0.0.0.md) (Chinese) for the full list.
+See the [1.0.0.0 release notes](./docs/releases/1.0.0.0.md) (Chinese) for the full list, and the [1.0.0.1 notes](./docs/releases/1.0.0.1.md) for what came after.
 
 ![MuseRAM 1.0.0.0 compared with 0.1.7.11](./docs/images/release-performance-1.0.0.0.png)
 
@@ -117,10 +117,10 @@ Global reclaim bypasses some normal limits to free more background memory quickl
 
 ## Local Data and Privacy
 
-MuseRAM stores settings, protection rules, history, and learning data locally. Diagnostic data collection is disabled by default. When enabled manually, diagnostics are written only to local files and are never uploaded automatically.
+MuseRAM stores settings, protection rules, history, and learning data locally. Diagnostic data collection is disabled by default. When enabled manually, diagnostics are written only to local files and are never uploaded automatically. A small number of recent warnings and errors is kept in memory only, and used only if you choose to attach it to a problem report.
 
 ## Feedback
 
-Start with the default profiles and report reproducible problems through [GitHub Issues](https://github.com/Zeilyintro/MuseRAM/issues).
+Start with the default profiles. To report a reproducible problem, use Settings > Report an issue, which opens a prefilled GitHub page in your browser, or go to [GitHub Issues](https://github.com/Zeilyintro/MuseRAM/issues) directly.
 
 When reporting an issue, include the MuseRAM version, Windows version, steps leading to the problem, and relevant screenshots when possible. Remove usernames, file paths, and other private information before sharing screenshots or logs.

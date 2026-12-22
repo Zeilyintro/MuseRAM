@@ -3,6 +3,15 @@
 All notable changes to MuseRAM are listed here, newest first. Each entry has an English line followed by the original Chinese release note.
 以下按时间倒序列出 MuseRAM 的重要变更,每条先给英文,再给中文。完整说明见 [Releases](https://github.com/Zeilyintro/MuseRAM/releases)。
 
+## [1.0.0.1] - 2026-12-22 — In-app Feedback / 程序内反馈
+
+- New: report a problem from Settings. Submitting opens a prefilled GitHub issue in the browser; nothing is posted until you confirm there. Version details and recent warnings and errors can be attached.
+- Paths, app names, your user name, and your computer name are hidden in the attached log by default, and the content can be reviewed or copied before submitting.
+- The "engine stopped" and "update failed" dialogs now offer to report the problem.
+- 新增：设置中可以直接反馈问题。提交会在浏览器打开已填好的 GitHub 页面，确认后才会发布；可附上版本信息和最近的警告、错误。
+- 附带的日志默认隐去路径、应用名称、用户名和电脑名，提交前可以查看或复制内容。
+- “引擎已停止”和更新失败的弹窗中新增“反馈此问题”。
+
 ## [1.0.0.0] - 2026-12-08 — Official Release / 正式版
 
 - A new interface: layout, colors, and animation rebuilt, with three palettes (Monochrome / Blue / Vibrant Orange) in light and dark.
