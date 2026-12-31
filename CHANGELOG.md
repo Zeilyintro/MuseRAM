@@ -3,6 +3,19 @@
 All notable changes to MuseRAM are listed here, newest first. Each entry has an English line followed by the original Chinese release note.
 以下按时间倒序列出 MuseRAM 的重要变更,每条先给英文,再给中文。完整说明见 [Releases](https://github.com/Zeilyintro/MuseRAM/releases)。
 
+## [1.0.0.2] - 2026-12-31 — System Clean / 系统清理
+
+- New: system clean. Seven items for memory held by Windows itself, such as the system file cache and duplicate memory pages, run along with optimization and global reclaim under set conditions. Each has its own switch and a "Recommended" or "Not recommended" hint.
+- New installations start with the four lighter items on; when upgrading, your settings stay as they are and the new items are off until you turn them on (if you never changed a setting, you count as a new installation).
+- New: conditions (size and shortest interval) can be adjusted under Custom > System clean, and results appear at the bottom of the memory health page.
+- Improved: on the Custom page, Discard and Save stay in a fixed bar at the bottom, and unsaved edits are discarded when you leave. The update download window shows progress, size, and speed (seen from the next update on).
+- Fixed: rule-list switches clicked with the mouse looked changed but were not saved.
+- 新增：系统清理。针对 Windows 自身占用的内存（系统文件缓存、重复内存页等）提供 7 个项目，按条件随优化和全域回收执行；每项可单独开关，并标出“建议打开”或“不建议打开”。
+- 新安装默认打开 4 个影响较小的项目；升级用户的设置保持不变，新项目默认关闭，需要自行打开（从未改过任何设置的，按新安装处理）。
+- 新增：在“自定义 → 系统清理”中可调整占用大小和最短间隔，效果显示在内存体检页底部。
+- 改进：自定义页的放弃和保存固定在底部，离开时自动放弃未保存的修改；更新下载窗口显示进度、大小和速度（从下一次更新开始可见）。
+- 修复：规则列表中的开关用鼠标点击后显示已切换，但实际没有保存。
+
 ## [1.0.0.1] - 2026-12-22 — In-app Feedback / 程序内反馈
 
 - New: report a problem from Settings. Submitting opens a prefilled GitHub issue in the browser; nothing is posted until you confirm there. Version details and recent warnings and errors can be attached.

@@ -3824,7 +3824,7 @@ public sealed class MainWindowLayoutContractTests
     {
         var project = XDocument.Load(ProjectFixturePath());
 
-        Assert.Equal("1.0.0.1", project.Descendants("Version").Single().Value);
+        Assert.Equal("1.0.0.2", project.Descendants("Version").Single().Value);
     }
 
     [Fact]

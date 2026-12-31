@@ -15,7 +15,7 @@
 
 MuseRAM quietly observes system activity, helps identify background applications suitable for optimization, and reduces memory usage while minimizing disruption to your work.
 
-> Current version: `1.0.0.1`
+> Current version: `1.0.0.2`
 
 After almost two months, MuseRAM gets its biggest update yet:
 
@@ -25,7 +25,7 @@ After almost two months, MuseRAM gets its biggest update yet:
 - **Smarter automatic optimization**: pacing follows the actual results, reducing repeated trims that do not last.
 - **More new features**: optimize while away, freeze applications, background memory limits, settings import and export, and more.
 
-See the [1.0.0.0 release notes](./docs/releases/1.0.0.0.md) (Chinese) for the full list, and the [1.0.0.1 notes](./docs/releases/1.0.0.1.md) for what came after.
+See the [1.0.0.0 release notes](./docs/releases/1.0.0.0.md) (Chinese) for the full list, and the [1.0.0.1](./docs/releases/1.0.0.1.md) and [1.0.0.2](./docs/releases/1.0.0.2.md) notes for what came after.
 
 ![MuseRAM 1.0.0.0 compared with 0.1.7.11](./docs/images/release-performance-1.0.0.0.png)
 
@@ -47,6 +47,7 @@ See the [CHANGELOG](./CHANGELOG.md) and [Releases](https://github.com/Zeilyintro
 - **Manual or automatic optimization**: Optimize immediately or let MuseRAM act automatically according to the current system state and actual results.
 - **Optimize while away**: Handles idle applications after a long period without input; skipped while video plays or an app is full screen.
 - **Global reclaim**: Quickly reclaim memory used by unprotected background processes when you need to free more memory in a short time.
+- **System clean**: Cleans memory held by Windows itself, such as the system file cache and duplicate pages, under set conditions. Each item has its own switch, and results appear on the memory health page.
 - **Transparent candidate decisions**: See which applications are eligible for optimization and why others are temporarily deferred.
 - **Protection and freezing**: Protect an entire application or selected executables, or manually freeze applications you are not using.
 - **Benefit learning**: Learn from previous optimization results to make future decisions better suited to real usage.
