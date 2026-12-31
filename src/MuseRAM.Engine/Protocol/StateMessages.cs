@@ -35,4 +35,9 @@ public sealed record ReboundRateResult(bool HasResult, double RatePercent);
 public enum UiLogLevel { Info, Warning, Error }
 public sealed record UiLogCommand(UiLogLevel Level, string Message, string? ExceptionType = null, string? ExceptionMessage = null);
 
+/// <summary>One system-clean item on the health page. Current: what is there now, null when unknown beforehand.</summary>
+public sealed record SystemCleanStatus(SystemCleanItems Item, long? Current, SystemCleanDecision Decision, DateTimeOffset? CooldownEnd,
+    DateTimeOffset? LastRunAt, bool LastFailed, long? LastBytes, long? RetainedBytes, long DayBytes, int DayCount,
+    long[] Recent);
+
 public sealed record HealthSampleData(DateTimeOffset At, long SelfPrivateWorkingSetBytes, MemoryComposition? Composition);

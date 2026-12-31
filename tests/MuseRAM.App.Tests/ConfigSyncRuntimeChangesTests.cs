@@ -28,6 +28,7 @@ public sealed class ConfigSyncRuntimeChangesTests
             { CustomStableStateSuppressionProfilePolicy.Create(OptimizationProfile.Turbo, "New stable profile", 0) };
         else if (name == nameof(LocalSettings.CustomStableStateSuppression)) value = current.CustomStableStateSuppression with
             { MinimumSamples = current.CustomStableStateSuppression.MinimumSamples + 1 };
+        else if (name == nameof(LocalSettings.SystemCleanRules)) value = current.SystemCleanRules with { FileCacheMinutes = 30 };
         else throw new InvalidOperationException("Add a mutation fixture for the new Profiles field: " + name);
         property.SetValue(current, value);
         var before = JsonSerializer.Serialize(previous);

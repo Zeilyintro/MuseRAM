@@ -19,6 +19,7 @@ public sealed partial class EngineHost
     internal void ObserveHealth()
     {
         if (_currentMemory.TotalPhysicalBytes == 0) return;
+        ObserveSystemClean();
         HealthSamplingStep?.Invoke("keep");
         MemoryComposition? composition;
         HealthSamplingStep?.Invoke("composition");

@@ -175,7 +175,11 @@ public sealed class ToggleSegments : FrameworkElement
         if (TemplatedParent is ToggleButton { IsEnabled: true } owner)
         {
             var wanted = pressed == 1;
-            if (owner.IsChecked != wanted) owner.IsChecked = wanted;
+            if (owner.IsChecked == wanted) return;
+            // What a CheckBox does for a press it handles itself: change the state (keeping any
+            // binding), then raise Click for the handlers that listen to it.
+            owner.SetCurrentValue(ToggleButton.IsCheckedProperty, wanted);
+            owner.RaiseEvent(new RoutedEventArgs(ToggleButton.ClickEvent, owner));
         }
     }
 

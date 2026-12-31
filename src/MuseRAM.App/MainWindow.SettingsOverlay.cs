@@ -33,7 +33,7 @@ public partial class MainWindow
 
     private FrameworkElement[] SettingsContents =>
     [
-        SettingsAccountSection, SettingsGeneralSection, SettingsOptimizationSection, SettingsAppearanceSection,
+        SettingsAccountSection, SettingsGeneralSection, SettingsOptimizationSection, SettingsSystemCleanSection, SettingsAppearanceSection,
         SettingsUpdatesSection, SettingsDataSection, SettingsFeedbackSection, SettingsAboutPanel
     ];
 
@@ -54,6 +54,7 @@ public partial class MainWindow
         SettingsOverlay.SizeChanged += (_, _) => FitSettingsDialog();
         PreviewKeyDown += SettingsOverlay_OnPreviewKeyDown;
         InitializeFeedback();
+        InitializeSystemClean();
         ShowSettingsCategory(_settingsCategory, animate: false);
     }
 
@@ -138,7 +139,10 @@ public partial class MainWindow
         var shown = SettingsCategoryContent(category);
         var changed = shown.Visibility != Visibility.Visible;
         foreach (var content in SettingsContents)
-            content.Visibility = ReferenceEquals(content, shown) ? Visibility.Visible : Visibility.Collapsed;
+            content.Visibility = ReferenceEquals(content, shown) ||
+                                 ReferenceEquals(content, SettingsSystemCleanSection) && category == "Optimization"
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         SettingsNoResultsText.Visibility = Visibility.Collapsed;
         foreach (var button in SettingsCategoryButtons)
             button.IsChecked = string.Equals(button.Tag as string, category, StringComparison.Ordinal);

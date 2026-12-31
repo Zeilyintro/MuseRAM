@@ -28,5 +28,6 @@ public partial class MainWindow
         KeepHealthSelfReading(sample.At, sample.SelfPrivateWorkingSetBytes);
         _currentComposition = sample.Composition;
         if (!_compositionAverage && HealthPage.IsVisible) RenderComposition();
+        if (HealthPage.IsVisible) RefreshSystemCleanStatus();
     }
 }

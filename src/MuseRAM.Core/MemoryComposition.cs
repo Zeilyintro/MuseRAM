@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace MuseRAM.Core;
 
 /// <summary>Whole-machine process totals from one process capture.</summary>
-public readonly record struct ProcessCaptureTotals(long PrivateWorkingSetBytes, long CompressionStoreBytes);
+public readonly record struct ProcessCaptureTotals(long PrivateWorkingSetBytes, long CompressionStoreBytes, long? RegistryBytes = null);
 
 /// <summary>
 /// Where physical memory is, in parts that add up to the total:
@@ -53,7 +53,7 @@ public sealed record MemoryComposition(
 }
 
 /// <summary>Page list sizes from <c>SystemMemoryListInformation</c>, in bytes.</summary>
-public readonly record struct MemoryListCounts(long ModifiedBytes, long StandbyBytes, long FreeBytes);
+public readonly record struct MemoryListCounts(long ModifiedBytes, long StandbyBytes, long FreeBytes, long LowPriorityStandbyBytes = 0);
 
 /// <summary>
 /// Reads the page lists (standby, modified, free/zeroed) the way RAMMap does, and the kernel pool
@@ -81,7 +81,8 @@ public sealed class MemoryCompositionReader
             return new MemoryListCounts(
                 (long)((ulong)info.ModifiedPageCount + (ulong)info.ModifiedNoWritePageCount) * page,
                 standby * page,
-                (long)((ulong)info.ZeroPageCount + (ulong)info.FreePageCount) * page);
+                (long)((ulong)info.ZeroPageCount + (ulong)info.FreePageCount) * page,
+                (long)(ulong)info.PageCountByPriority[0] * page);
         }
         finally
         {
@@ -115,7 +116,7 @@ public sealed class MemoryCompositionReader
         }
     }
 
-    private static bool TryEnablePrivilege(string name)
+    internal static bool TryEnablePrivilege(string name)
     {
         try
         {

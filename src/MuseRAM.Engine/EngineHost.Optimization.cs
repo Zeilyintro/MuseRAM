@@ -82,6 +82,11 @@ public sealed partial class EngineHost
                 return;
             }
             snapshotMilliseconds = Stopwatch.GetElapsedTime(snapshotStarted).TotalMilliseconds;
+            // Before the trim's "before" is taken, so its figures stay its own. One program's
+            // optimization and scheduled runs leave the system alone.
+            var clean = manual && !scheduled && !hasExplicitTarget
+                ? await RunSystemCleanAsync(SystemCleanTrigger.ManualOptimization, hooks)
+                : default;
             var before = _currentMemory;
             telemetryBefore = before;
             var runSettings = _settings;
@@ -244,6 +249,7 @@ public sealed partial class EngineHost
                 _lastOptimizationResult = null;
                 _lastResultFallbackKey = "NoAction";
                 hooks.ReportResultFallback("NoAction");
+                if (clean.Ran) ReportSystemClean(hooks, clean);
                 if (manual && !scheduled)
                 {
                     hooks.AddHistory(
@@ -511,6 +517,7 @@ public sealed partial class EngineHost
                 _recentTrimBytes = null;
                 _recentNetGainBytes = null;
                 hooks.ReportStatus("OptimizationRunStatusFormat", plan.Candidates.Count, succeeded, skipped, failed);
+                if (clean.Ran) ReportSystemClean(hooks, clean);
                 _diagnosticLog.Warning(
                     $"Optimization completed without a successful trim request; skipped {skipped}, failed {failed}.");
                 // Say why in the history entry, not only in the diagnostic log.
@@ -547,7 +554,10 @@ public sealed partial class EngineHost
             hooks.UpdateApplicationReboundSummary();
             _lastOptimizationResult = new OptimizationResultDisplay(workingSetReduction, netAvailable);
             hooks.ReportResult(_lastOptimizationResult);
-            hooks.ReportStatus("OptimizationRunStatusFormat", plan.Candidates.Count, succeeded, skipped, failed);
+            if (clean.Ran)
+                hooks.ReportStatus("OptimizationWithSystemCleanFormat", succeeded, DisplayFormat.SignedBytes(netAvailable),
+                    DisplayFormat.SignedBytes(clean.AvailableBytes));
+            else hooks.ReportStatus("OptimizationRunStatusFormat", plan.Candidates.Count, succeeded, skipped, failed);
             hooks.AddOptimizationResultHistory(historyFormatKey, workingSetReduction, netAvailable);
             if (runSettings.ScheduledOptimizationEnabled) _scheduledOptimizationAnchor = DateTimeOffset.UtcNow;
             hooks.UpdateMetrics(after);

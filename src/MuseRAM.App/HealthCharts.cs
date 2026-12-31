@@ -464,6 +464,9 @@ public sealed class HealthMiniBars : FrameworkElement
     public Brush BarBrush { get => (Brush)GetValue(BarBrushProperty); set => SetValue(BarBrushProperty, value); }
     public Brush EmptyBrush { get => (Brush)GetValue(EmptyBrushProperty); set => SetValue(EmptyBrushProperty, value); }
 
+    /// <summary>The value that fills a bar when every value is smaller; an hour of high load by default.</summary>
+    public double MinimumScale { get; set; } = 60;
+
     public HealthMiniBars() => Height = 22;
 
     protected override void OnRender(DrawingContext context)
@@ -473,7 +476,7 @@ public sealed class HealthMiniBars : FrameworkElement
         const double gap = 3;
         var width = (ActualWidth - gap * (values.Count - 1)) / values.Count;
         // At least an hour of high load fills a daily bar; an hourly bar is full at 60 minutes.
-        var scale = Math.Max(60, values.Max());
+        var scale = Math.Max(MinimumScale, values.Max());
         for (var index = 0; index < values.Count; index++)
         {
             var height = values[index] <= 0 ? 3 : Math.Max(3, ActualHeight * values[index] / scale);

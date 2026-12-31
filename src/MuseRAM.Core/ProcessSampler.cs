@@ -30,18 +30,23 @@ public sealed class ProcessSampler
     {
         long privateWorkingSet = 0;
         long compression = 0;
+        long? registry = null;
         foreach (var entry in _entries)
         {
             if (entry.ProcessId == 0) continue;
-            if (entry.ParentProcessId == 4 &&
-                string.Equals(_systemProcesses.ReadName(entry), "Memory Compression", StringComparison.OrdinalIgnoreCase))
+            if (entry.ParentProcessId == 4)
             {
-                compression += entry.WorkingSetBytes;
-                continue;
+                var name = _systemProcesses.ReadName(entry);
+                if (string.Equals(name, "Memory Compression", StringComparison.OrdinalIgnoreCase))
+                {
+                    compression += entry.WorkingSetBytes;
+                    continue;
+                }
+                if (string.Equals(name, "Registry", StringComparison.OrdinalIgnoreCase)) registry = entry.WorkingSetBytes;
             }
             privateWorkingSet += Math.Max(0, entry.PrivateWorkingSetBytes);
         }
-        return new ProcessCaptureTotals(privateWorkingSet, compression);
+        return new ProcessCaptureTotals(privateWorkingSet, compression, registry);
     }
 
     public IReadOnlyList<ProcessSnapshot> Capture(

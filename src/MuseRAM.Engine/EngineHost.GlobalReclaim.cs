@@ -17,6 +17,7 @@ public sealed partial class EngineHost
                 return;
             }
             var memoryBefore = _currentMemory;
+            var cleanTrigger = automatic ? SystemCleanTrigger.ScheduledGlobalReclaim : SystemCleanTrigger.ManualGlobalReclaim;
 
             var protection = CurrentProtectionRules();
             var protectionContext = protection.CreateContext(_families.SelectMany(family => family.Processes));
@@ -35,6 +36,11 @@ public sealed partial class EngineHost
             var totalTargets = targetFamilies.Sum(family => family.Processes.Count);
             if (totalTargets == 0)
             {
+                if ((await RunSystemCleanAsync(cleanTrigger, hooks)) is { Ran: true } cleanOnly)
+                {
+                    ReportSystemClean(hooks, cleanOnly, 0, 0, 0);
+                    return;
+                }
                 hooks.SetRunResult(Protocol.EngineRunResultCode.NoTargets);
                 if (automatic) _diagnosticLog.Info("Automatic global reclaim skipped: no targets.");
                 else hooks.ShowGlobalReclaimNoTargets();
@@ -178,7 +184,11 @@ public sealed partial class EngineHost
                     _recentNetGainBytes = null;
                 }
             }
-            hooks.ReportStatus("GlobalReclaimCompletedFormat", succeeded, skipped, failed);
+            // After the net gain above is taken: the trimmed pages are on the lists by now, and the
+            // clean's figures stay separate from the trim's.
+            var clean = await RunSystemCleanAsync(cleanTrigger, hooks);
+            if (clean.Ran) ReportSystemClean(hooks, clean, succeeded, skipped, failed);
+            else hooks.ReportStatus("GlobalReclaimCompletedFormat", succeeded, skipped, failed);
             hooks.ReportResultFallback("GlobalReclaimRecorded");
             _lastResultFallbackKey = "GlobalReclaimRecorded";
             hooks.UpdateApplicationReboundSummary();

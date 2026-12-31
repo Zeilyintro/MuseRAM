@@ -47,6 +47,8 @@ public static class SyncCatalog
         Scalar(nameof(LocalSettings.GlobalReclaimIntervalMinutes), SyncCategory.Profiles, s => s.GlobalReclaimIntervalMinutes, (s, v) => s.GlobalReclaimIntervalMinutes = v!),
         Scalar(nameof(LocalSettings.GlobalReclaimStartupDelayEnabled), SyncCategory.Profiles, s => s.GlobalReclaimStartupDelayEnabled, (s, v) => s.GlobalReclaimStartupDelayEnabled = v!),
         Scalar(nameof(LocalSettings.GlobalReclaimStartupDelayMinutes), SyncCategory.Profiles, s => s.GlobalReclaimStartupDelayMinutes, (s, v) => s.GlobalReclaimStartupDelayMinutes = v!),
+        Scalar(nameof(LocalSettings.SystemCleanEnabled), SyncCategory.Profiles, s => s.SystemCleanEnabled, (s, v) => s.SystemCleanEnabled = v!),
+        Scalar(nameof(LocalSettings.SystemCleanRules), SyncCategory.Profiles, s => s.SystemCleanRules, (s, v) => s.SystemCleanRules = v!),
         Scalar(nameof(LocalSettings.LongIdleOptimizationEnabled), SyncCategory.Profiles, s => s.LongIdleOptimizationEnabled, (s, v) => s.LongIdleOptimizationEnabled = v!),
         Scalar(nameof(LocalSettings.LongIdleOptimizationMinutes), SyncCategory.Profiles, s => s.LongIdleOptimizationMinutes, (s, v) => s.LongIdleOptimizationMinutes = v!),
         Scalar(nameof(LocalSettings.EnhancedSafety), SyncCategory.Profiles, s => s.EnhancedSafety, (s, v) => s.EnhancedSafety = v!),
@@ -109,6 +111,7 @@ public static class SyncCatalog
         CloseButtonBehavior v => Enum.IsDefined(v),
         OptimizationProfile v => Enum.IsDefined(v),
         StableStateSuppressionMode v => Enum.IsDefined(v),
+        SystemCleanItems v => (v & ~SystemCleanPolicy.All) == 0,
         _ => true
     };
 

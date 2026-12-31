@@ -45,9 +45,11 @@ public sealed class EngineRunCommandTests
         {
             ("OptimizationPreparing", []), ("SelectedApplicationNoLongerRunning", []),
             ("ForegroundOptimizationEnhancedSafetyBlocked", []), ("OptimizationAfterUnavailable", []),
-            ("OptimizationProgressFormat", [1, 12]), ("OptimizationRunStatusFormat", [2, 3, 4, 5]),
+            ("OptimizationProgressFormat", [1, 12]), ("OptimizationRunStatusFormat", [2, 3, 4, 5]), ("OptimizationWithSystemCleanFormat", [3, "+120 MB", "+372 MB"]),
             ("StatusMemoryUnavailable", []), ("StatusRefreshSkippedFormat", ["sample error"]),
-            ("GlobalReclaimProgressFormat", [1, 12]), ("GlobalReclaimCompletedFormat", [3, 4, 5])
+            ("GlobalReclaimProgressFormat", [1, 12]), ("GlobalReclaimCompletedFormat", [3, 4, 5]),
+            ("GlobalReclaimSystemCleanFormat", [3, 4, 5, "372 MB", "0 MB", 0]),
+            ("GlobalReclaimSystemCleanFailedFormat", [3, 4, 5, "372 MB", "0 MB", 1])
         };
         foreach (var (key, arguments) in cases)
             Assert.Equal(string.Format(texts[key], arguments), string.Format(texts[key],
@@ -431,6 +433,187 @@ public sealed class EngineRunCommandTests
         Assert.Equal(EngineRunResultCode.Failed, (await failingRuntime.OptimizeAsync(new())).Code);
         Assert.False(failingRuntime.IsBusy);
     });
+
+    private sealed class FakeCleaner : ISystemCleaner
+    {
+        public SystemCleanReadings Readings { get; set; } = new(400L << 20, 0, 54L << 20, 5L << 30, 100L << 20, 1 << 20, 100L << 20, 16L << 30);
+        public List<SystemCleanItems> Cleaned { get; } = [];
+        public SystemCleanItems Failing { get; set; }
+        public int Reads { get; private set; }
+        public SystemCleanReadings Read(long total, long? registry) { Reads++; return Readings with { Registry = registry }; }
+        public SystemCleanResult Clean(SystemCleanItems item)
+        {
+            Cleaned.Add(item);
+            return Failing.HasFlag(item) ? new(item, false, null, "0xC0000061")
+                : new(item, true, item == SystemCleanItems.Registry ? null : 300L << 20);
+        }
+    }
+
+    [Fact]
+    public Task SystemCleanIsOffByDefaultAndReadsNothing() => OnOwnerThread(async context =>
+    {
+        var (engine, runtime) = Create(context, () => [Process(false)]);
+        using (runtime)
+        {
+            var cleaner = new FakeCleaner();
+            engine.SystemCleaner = cleaner;
+            engine.TrimProcessOverride = (process, _, _, _) => Task.FromResult(new TrimResult(process.ProcessId, true, 0, 0, null));
+            engine.Settings.AutoOptimization = engine.Settings.IgnoreMemoryPressureThreshold = true;
+            Assert.True(await runtime.RefreshSnapshotAsync());
+            Assert.Equal(EngineRunResultCode.Completed, (await runtime.GlobalReclaimAsync()).Code);
+            Assert.Empty(cleaner.Cleaned);
+            Assert.Equal(0, cleaner.Reads);
+        }
+    });
+
+    [Fact]
+    public Task AutomaticSystemCleanRunsDueItemsOnceThenOnlyWaits() => OnOwnerThread(async context =>
+    {
+        var (engine, runtime) = Create(context, () => []);
+        using (runtime)
+        {
+            var cleaner = new FakeCleaner();
+            engine.SystemCleaner = cleaner;
+            long registry = 54L << 20;
+            engine.ReadCaptureTotalsForTest = () => new(0, 0, registry);
+            engine.Settings.AutoOptimization = engine.Settings.IgnoreMemoryPressureThreshold = true;
+            // The file-cache write-out is not available to automatic optimization even if the setting carries it.
+            engine.Settings.SystemCleanEnabled = SystemCleanPolicy.All;
+            Assert.True(await runtime.RefreshSnapshotAsync());
+            Assert.Equal([SystemCleanItems.Registry, SystemCleanItems.FileCache, SystemCleanItems.CombinePages, SystemCleanItems.AllStandby], cleaner.Cleaned);
+            Assert.False(runtime.IsBusy);
+            registry -= 1 << 20;
+            Assert.True(await runtime.RefreshSnapshotAsync());
+            Assert.Equal(4, cleaner.Cleaned.Count);
+            var status = engine.GetSystemCleanStatus(DateTimeOffset.UtcNow).ToDictionary(item => item.Item);
+            Assert.Equal((1L << 20, SystemCleanDecision.CoolingDown), (status[SystemCleanItems.Registry].LastBytes!.Value, status[SystemCleanItems.Registry].Decision));
+            Assert.Equal(SystemCleanDecision.CoolingDown, status[SystemCleanItems.FileCache].Decision);
+            Assert.Equal(SystemCleanDecision.NothingToClean, status[SystemCleanItems.LowPriorityStandby].Decision);
+            Assert.Equal(SystemCleanDecision.BelowThreshold, status[SystemCleanItems.ModifiedPages].Decision);
+            Assert.Equal(SystemCleanDecision.OnGlobalReclaim, status[SystemCleanItems.ModifiedFileCache].Decision);
+            Assert.Equal([300L << 20], status[SystemCleanItems.CombinePages].Recent);
+            Assert.Equal(300L << 20, status[SystemCleanItems.CombinePages].DayBytes);
+            engine.Settings.AutoOptimization = false;
+            Assert.Equal(SystemCleanDecision.AutomaticOptimizationOff,
+                engine.GetSystemCleanStatus(DateTimeOffset.UtcNow).Single(item => item.Item == SystemCleanItems.FileCache).Decision);
+        }
+    });
+
+    [Fact]
+    public Task GlobalReclaimCleansTickedItemsAfterTrimmingAndKeepsFiguresApart() => OnOwnerThread(async context =>
+    {
+        var (engine, runtime) = Create(context, () => [Process(false)]);
+        using (runtime)
+        {
+            var cleaner = new FakeCleaner { Failing = SystemCleanItems.ModifiedFileCache };
+            var cleanedAtTrim = new List<int>();
+            engine.SystemCleaner = cleaner;
+            engine.TrimProcessOverride = (process, _, _, _) =>
+            {
+                cleanedAtTrim.Add(cleaner.Cleaned.Count);
+                return Task.FromResult(new TrimResult(process.ProcessId, true, 0, 0, null));
+            };
+            var statuses = new List<EngineEvent>();
+            runtime.RunEvent += create => { if (create() is { Code: EngineEventKind.Status } status) statuses.Add(status); };
+            engine.Settings.SystemCleanEnabled = SystemCleanItems.FileCache | SystemCleanItems.LowPriorityStandby | SystemCleanItems.ModifiedFileCache;
+            Assert.Equal(EngineRunResultCode.Completed, (await runtime.GlobalReclaimAsync()).Code);
+            Assert.Equal([SystemCleanItems.FileCache, SystemCleanItems.ModifiedFileCache], cleaner.Cleaned);
+            Assert.Equal("GlobalReclaimSystemCleanFailedFormat", statuses[^1].Detail);
+            Assert.Equal("300 MB", statuses[^1].Arguments![3].Text);
+            Assert.Equal([0], cleanedAtTrim);
+            // The manual button ignores the cooldown; the scheduled run does not.
+            await runtime.GlobalReclaimAsync();
+            Assert.Equal(4, cleaner.Cleaned.Count);
+            engine.Settings.GlobalReclaimIntervalEnabled = true;
+            engine.GlobalReclaimIntervalAnchor = DateTimeOffset.UtcNow.AddDays(-1);
+            Assert.True(await runtime.RefreshSnapshotAsync());
+            Assert.Equal(4, cleaner.Cleaned.Count);
+            var status = engine.GetSystemCleanStatus(DateTimeOffset.UtcNow).ToDictionary(item => item.Item);
+            Assert.True(status[SystemCleanItems.ModifiedFileCache].LastFailed);
+            Assert.Equal(SystemCleanDecision.AutomaticOptimizationOff, status[SystemCleanItems.FileCache].Decision);
+            Assert.Equal(SystemCleanDecision.Off, status[SystemCleanItems.Registry].Decision);
+            Assert.Equal((2, 600L << 20), (status[SystemCleanItems.FileCache].DayCount, status[SystemCleanItems.FileCache].DayBytes));
+        }
+    });
+
+    [Fact]
+    public Task OptimizeNowCleansBeforeTrimmingButKeepsCostlyItemsWaiting() => OnOwnerThread(async context =>
+    {
+        var (engine, runtime) = Create(context, () => []);
+        using (runtime)
+        {
+            var cleaner = new FakeCleaner();
+            engine.SystemCleaner = cleaner;
+            var statuses = new List<EngineEvent>();
+            runtime.RunEvent += create => { if (create() is { Code: EngineEventKind.Status } status) statuses.Add(status); };
+            engine.Settings.SystemCleanEnabled = SystemCleanPolicy.All;
+            await runtime.OptimizeAsync(new());
+            // 100 MB of modified pages is under their bar; the file-cache write-out belongs to global reclaim.
+            Assert.Equal([SystemCleanItems.Registry, SystemCleanItems.FileCache, SystemCleanItems.CombinePages, SystemCleanItems.AllStandby], cleaner.Cleaned);
+            Assert.Equal("OptimizationSystemCleanFormat", statuses[^1].Detail);
+            await runtime.OptimizeAsync(new());
+            // Pressed again: the light items run, the standby purge is still cooling down.
+            Assert.Equal([SystemCleanItems.Registry, SystemCleanItems.FileCache, SystemCleanItems.CombinePages], cleaner.Cleaned.Skip(4));
+            // Optimizing one program leaves the system alone.
+            await runtime.OptimizeAsync(new(new OptimizationTargetIdentity("gone", "gone")));
+            Assert.Equal(7, cleaner.Cleaned.Count);
+            Assert.False(runtime.IsBusy);
+        }
+    });
+
+    [Fact]
+    public void OnlyANewInstallationStartsWithTheSuggestedItems()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "museram-first-run-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var first = new EngineHost("test", directory);
+            first.ApplyFirstRunDefaults();
+            Assert.Equal(SystemCleanPolicy.Recommended, first.Settings.SystemCleanEnabled);
+            // Settings written by a version without the feature: nothing is turned on for the user.
+            File.WriteAllText(Path.Combine(directory, "settings.json"), $$"""{"SettingsVersion":{{SettingsSchema.CurrentVersion}},"AutoOptimization":true}""");
+            var existing = new EngineHost("test", directory);
+            existing.ApplyFirstRunDefaults();
+            Assert.True(existing.Settings.AutoOptimization);
+            Assert.Equal(SystemCleanItems.None, existing.Settings.SystemCleanEnabled);
+            Assert.Equal(SystemCleanRules.Default, existing.Settings.SystemCleanRules);
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Fact]
+    public void PartialAndExtremeCleanRulesAreRepairedOnLoad()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"museram-rules-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, $$$"""{"SettingsVersion":{{{SettingsSchema.CurrentVersion}}},"SystemCleanRules":{"FileCacheMinutes":0,"RegistryMinutes":120}}""");
+            var store = new LocalSettingsStore(path);
+            var settings = store.Load();
+            Assert.Equal(SystemCleanRules.Default with { FileCacheMinutes = 1, RegistryMinutes = 120 }, settings.SystemCleanRules);
+            store.Save(settings);
+            Assert.Equal(settings.SystemCleanRules, store.Load().SystemCleanRules);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void SystemCleanRecordsSurviveARestart()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "museram-clean-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var now = DateTimeOffset.UtcNow;
+        var records = new[] { new SystemCleanHistory(SystemCleanItems.Registry).Ran(now, true, 1 << 20),
+            new SystemCleanHistory(SystemCleanItems.FileCache).Ran(now, true, 5) with { RetainedBytes = 3 } };
+        new SystemCleanStore(directory).Save(records);
+        var loaded = new SystemCleanStore(directory).Load();
+        Assert.Equal([1 << 20], loaded[0].Recent!);
+        Assert.Equal(records, loaded.Select((record, index) => record with { Recent = records[index].Recent }));
+        var status = new EngineHost("test", directory) { SystemCleaner = new FakeCleaner() }.GetSystemCleanStatus(now);
+        Assert.NotNull(status.Single(item => item.Item == SystemCleanItems.Registry).CooldownEnd);
+        Directory.Delete(directory, true);
+    }
 
     private static ProcessSnapshot Process(bool foreground) => new(424242, "app", @"C:\Apps\app.exe", null,
         512L * 1024 * 1024, 0, 0, foreground, false, true, 90, 133_000_000_000_424_242);

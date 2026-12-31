@@ -263,12 +263,13 @@ public partial class MainWindow : Window
             RefreshProfileSelectors();
             RefreshCustomProfileCatalog();
             RefreshStableSuppressionCatalog();
-            ShowCustomConfigurationSection(showStableSuppression: false);
+            ShowCustomConfigurationSection(CustomOptimizationProfilesPanel);
             AutoToggle.IsChecked = _settings.AutoOptimization;
             CompactAutoToggle.IsChecked = _settings.AutoOptimization;
             SynchronizeScheduledOptimizationControls();
             SynchronizeGlobalReclaimScheduleControls();
             SynchronizeLongIdleOptimizationControls();
+            SynchronizeSystemCleanControls();
             SynchronizeCandidateModeControls();
             SynchronizeCandidateDisplayLimitControls();
             SynchronizeStableStateSuppressionControls();
@@ -4441,6 +4442,8 @@ public partial class MainWindow : Window
     private void CustomProfileCatalogList_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (CustomProfileCatalogList.SelectedItem is not ProfileCatalogItem item) return;
+        // Only a real selection change: the discard button passes null.
+        if (_customProfileDraftDirty && e is not null) _state.Status = T("DraftDiscarded");
         var custom = item.CustomProfileId is null
             ? null
             : _settings.CustomProfiles.FirstOrDefault(profile => string.Equals(profile.Id, item.CustomProfileId, StringComparison.OrdinalIgnoreCase));
@@ -4454,7 +4457,6 @@ public partial class MainWindow : Window
         var displayed = custom ?? CustomProfilePolicy.Create(item.BuiltInProfile!.Value, item.Name, 0);
         _builtInDraftBase = custom is null ? item.BuiltInProfile : null;
         _builtInDraftName = custom is null ? item.Name : null;
-        CustomProfileForkBanner.Visibility = Visibility.Collapsed;
         LoadCustomProfileEditor(displayed);
         var builtInDraftBlocked = custom is null ? BuiltInDraftBlockReason() : null;
         SetCustomProfileEditorEditable(
@@ -4478,9 +4480,7 @@ public partial class MainWindow : Window
     private void BeginBuiltInDraft()
     {
         if (_builtInDraftBase is null || _builtInDraftName is null) return;
-        CustomProfileForkText.Text = TF("BuiltInDraftBannerFormat", _builtInDraftName);
-        CustomProfileForkBanner.Visibility = Visibility.Visible;
-        CustomProfileValidationText.Text = string.Empty;
+        ShowCustomProfileDraftBar(TF("BuiltInDraftBannerFormat", _builtInDraftName));
         if (string.Equals(CustomProfileNameTextBox.Text.Trim(), _builtInDraftName, StringComparison.Ordinal))
         {
             _loadingCustomProfileEditor = true;
@@ -4493,6 +4493,27 @@ public partial class MainWindow : Window
                 _loadingCustomProfileEditor = false;
             }
         }
+    }
+
+    /// <summary>The fixed bar below the editor: keep or discard, reachable without scrolling.</summary>
+    private void ShowCustomProfileDraftBar(string text)
+    {
+        var builtIn = _editingCustomProfileId is null;
+        CustomProfileForkText.Text = text;
+        SaveBuiltInDraftButton.Visibility = builtIn ? Visibility.Visible : Visibility.Collapsed;
+        SaveCustomProfileButton.Visibility = builtIn ? Visibility.Collapsed : Visibility.Visible;
+        CustomProfileValidationText.Text = string.Empty;
+        CustomProfileForkBanner.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>Leaving the page or the tab without answering discards the edits; the status line says so.</summary>
+    private void DiscardUnansweredCustomDrafts()
+    {
+        if (!_customProfileDraftDirty && !_stableSuppressionDraftDirty && !_systemCleanRulesDirty) return;
+        if (_customProfileDraftDirty) CustomProfileCatalogList_OnSelectionChanged(CustomProfileCatalogList, null!);
+        if (_stableSuppressionDraftDirty && _selectedStableSuppressionCatalogItem is { } item) DisplayStableSuppressionCatalogItem(item);
+        if (_systemCleanRulesDirty) LoadSystemCleanRules();
+        _state.Status = T("DraftDiscarded");
     }
 
     private string UniqueCopyName(string baseName)
@@ -4603,6 +4624,7 @@ public partial class MainWindow : Window
                     .AddCopy(settings, source, name)
                     .Id;
             })) return;
+        _customProfileDraftDirty = false;
         RefreshCustomProfileCatalog(createdProfileId);
         RefreshProfileSelectors();
     }
@@ -4702,45 +4724,41 @@ public partial class MainWindow : Window
             ? Visibility.Visible
             : Visibility.Collapsed;
 
-    private async void CustomOptimizationProfilesTab_OnClick(object sender, RoutedEventArgs e)
+    private void CustomOptimizationProfilesTab_OnClick(object sender, RoutedEventArgs e)
     {
-        if (!await ConfirmStableSuppressionDraftAsync())
-        {
-            e.Handled = true;
-            return;
-        }
-
-        ShowCustomConfigurationSection(showStableSuppression: false);
+        DiscardUnansweredCustomDrafts();
+        ShowCustomConfigurationSection(CustomOptimizationProfilesPanel);
     }
 
-    private async void CustomStableSuppressionTab_OnClick(object sender, RoutedEventArgs e)
+    private void CustomStableSuppressionTab_OnClick(object sender, RoutedEventArgs e)
     {
-        if (!await ConfirmStableSuppressionDraftAsync())
-        {
-            e.Handled = true;
-            return;
-        }
+        DiscardUnansweredCustomDrafts();
         RefreshStableSuppressionCatalog(_settings.ActiveCustomStableStateSuppressionProfileId);
         EnsureStableSuppressionEditorSelection();
-        ShowCustomConfigurationSection(showStableSuppression: true);
+        ShowCustomConfigurationSection(CustomStableSuppressionPanel);
     }
 
-    private void ShowCustomConfigurationSection(bool showStableSuppression)
+    private void CustomSystemCleanTab_OnClick(object sender, RoutedEventArgs e)
     {
-        var shownPanel = showStableSuppression ? CustomStableSuppressionPanel : CustomOptimizationProfilesPanel;
-        if (shownPanel.Visibility != Visibility.Visible && IsLoaded) Reveal.Show(shownPanel);
-        CustomOptimizationProfilesPanel.Visibility = showStableSuppression
-            ? Visibility.Collapsed
-            : Visibility.Visible;
-        CustomStableSuppressionPanel.Visibility = showStableSuppression
-            ? Visibility.Visible
-            : Visibility.Collapsed;
-        CustomOptimizationProfilesTabButton.Tag = showStableSuppression ? null : "Selected";
-        CustomStableSuppressionTabButton.Tag = showStableSuppression ? "Selected" : null;
-        SegmentIndicator.MoveTo(
-            CustomTabIndicator,
-            showStableSuppression ? CustomStableSuppressionTabButton : CustomOptimizationProfilesTabButton,
-            animate: true);
+        DiscardUnansweredCustomDrafts();
+        LoadSystemCleanRules();
+        ShowCustomConfigurationSection(CustomSystemCleanPanel);
+    }
+
+    private void ShowCustomConfigurationSection(FrameworkElement shown)
+    {
+        if (shown.Visibility != Visibility.Visible && IsLoaded) Reveal.Show(shown);
+        foreach (var (panel, tab) in new (FrameworkElement, Button)[]
+                 {
+                     (CustomOptimizationProfilesPanel, CustomOptimizationProfilesTabButton),
+                     (CustomStableSuppressionPanel, CustomStableSuppressionTabButton),
+                     (CustomSystemCleanPanel, CustomSystemCleanTabButton)
+                 })
+        {
+            panel.Visibility = panel == shown ? Visibility.Visible : Visibility.Collapsed;
+            tab.Tag = panel == shown ? "Selected" : null;
+            if (panel == shown) SegmentIndicator.MoveTo(CustomTabIndicator, tab, animate: true);
+        }
     }
 
     private void RefreshStableSuppressionCatalog(
@@ -4780,21 +4798,10 @@ public partial class MainWindow : Window
         _syncingControls = previous;
     }
 
-    private async void StableSuppressionCatalogList_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void StableSuppressionCatalogList_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingControls || StableSuppressionCatalogList.SelectedItem is not StableSuppressionCatalogItem item) return;
-        if (_stableSuppressionDraftDirty &&
-            _selectedStableSuppressionCatalogItem is not null &&
-            !SameStableSuppressionCatalogItem(_selectedStableSuppressionCatalogItem, item) &&
-            !await ConfirmStableSuppressionDraftAsync())
-        {
-            var previous = _selectedStableSuppressionCatalogItem;
-            _syncingControls = true;
-            StableSuppressionCatalogList.SelectedItem = previous;
-            _syncingControls = false;
-            return;
-        }
-
+        if (_stableSuppressionDraftDirty) _state.Status = T("DraftDiscarded");
         DisplayStableSuppressionCatalogItem(item);
     }
 
@@ -4874,15 +4881,23 @@ public partial class MainWindow : Window
             return;
         }
         _stableSuppressionDraftDirty = true;
-        CustomStableSuppressionValidationText.Text = T("CustomStableSuppressionDraftUnsaved");
+        ShowStableSuppressionDraftBar(T("CustomProfileDraftUnsaved"));
+    }
+
+    private void ShowStableSuppressionDraftBar(string text)
+    {
+        var builtIn = _editingCustomStableSuppressionProfileId is null;
+        StableSuppressionForkText.Text = text;
+        SaveStableBuiltInDraftButton.Visibility = builtIn ? Visibility.Visible : Visibility.Collapsed;
+        SaveCustomStableSuppressionButton.Visibility = builtIn ? Visibility.Collapsed : Visibility.Visible;
+        CustomStableSuppressionValidationText.Text = string.Empty;
+        StableSuppressionForkBanner.Visibility = Visibility.Visible;
     }
 
     private void BeginStableBuiltInDraft()
     {
         if (_stableDraftName is null) return;
-        StableSuppressionForkText.Text = TF("BuiltInDraftBannerFormat", _stableDraftName);
-        StableSuppressionForkBanner.Visibility = Visibility.Visible;
-        CustomStableSuppressionValidationText.Text = string.Empty;
+        ShowStableSuppressionDraftBar(TF("BuiltInDraftBannerFormat", _stableDraftName));
         if (!string.Equals(StableSuppressionProfileNameTextBox.Text.Trim(), _stableDraftName, StringComparison.Ordinal)) return;
         var name = TF("ProfileCopyNameFormat", _stableDraftName);
         for (var suffix = 2;
@@ -5016,10 +5031,6 @@ public partial class MainWindow : Window
         AutomationProperties.SetName(
             StableSuppressionProfileNameTextBox,
             $"{T("ProfileName")} - {StableSuppressionEditorStateText.Text}");
-        SaveCustomStableSuppressionButton.IsEnabled = editable && !builtInDraft;
-        SaveCustomStableSuppressionButton.Visibility = editable && !builtInDraft
-            ? Visibility.Visible
-            : Visibility.Collapsed;
     }
 
     private async void CopyStableSuppressionProfile_OnClick(object sender, RoutedEventArgs e)
@@ -5192,7 +5203,7 @@ public partial class MainWindow : Window
 
         LoadCustomStableSuppressionEditor(StableStateSuppressionSettings.For(profile));
         _stableSuppressionDraftDirty = true;
-        CustomStableSuppressionValidationText.Text = T("CustomStableSuppressionDraftUnsaved");
+        ShowStableSuppressionDraftBar(T("CustomProfileDraftUnsaved"));
     }
 
     private void StableSuppressionDraft_OnChanged(object sender, TextChangedEventArgs e) =>
@@ -5232,39 +5243,6 @@ public partial class MainWindow : Window
 
     private void StableSuppressionDraftCheckBox_OnChanged(object sender, RoutedEventArgs e) =>
         MarkStableSuppressionDraftDirty();
-
-    private async Task<bool> ConfirmStableSuppressionDraftAsync()
-    {
-        if (!_stableSuppressionDraftDirty) return true;
-        var current = _settings.CustomStableStateSuppressionProfiles.FirstOrDefault(profile =>
-            string.Equals(
-                profile.Id,
-                _editingCustomStableSuppressionProfileId,
-                StringComparison.OrdinalIgnoreCase));
-        if (current is null)
-        {
-            _stableSuppressionDraftDirty = false;
-            return true;
-        }
-
-        var choice = ShowThemedMessage(
-            T("UnsavedChangesTitle"),
-            T("StableSuppressionDraftChoiceMessage"),
-            MessageBoxButton.YesNoCancel,
-            MessageBoxImage.Question,
-            affirmativeText: T("DialogSave"),
-            negativeText: T("DialogDiscard"),
-            cancelText: T("DialogStay"));
-        if (choice == MessageBoxResult.Cancel) return false;
-        if (choice == MessageBoxResult.No)
-        {
-            _stableSuppressionDraftDirty = false;
-            CustomStableSuppressionValidationText.Text = string.Empty;
-            return true;
-        }
-
-        return await TrySaveStableSuppressionDraftAsync(current);
-    }
 
     private void LoadCustomStableSuppressionEditor(StableStateSuppressionSettings settings)
     {
@@ -5435,6 +5413,7 @@ public partial class MainWindow : Window
         {
             _loadingCustomProfileEditor = false;
             _customProfileDraftDirty = false;
+            CustomProfileForkBanner.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -5450,7 +5429,7 @@ public partial class MainWindow : Window
             return;
         }
         _customProfileDraftDirty = true;
-        CustomProfileValidationText.Text = T("CustomProfileDraftUnsaved");
+        ShowCustomProfileDraftBar(T("CustomProfileDraftUnsaved"));
     }
 
     private void CustomProfileDraft_OnChanged(object sender, TextChangedEventArgs e) =>
@@ -5571,9 +5550,8 @@ public partial class MainWindow : Window
         var sourceAllowsRiskOverrides = baseProfile == OptimizationProfile.Ultimate;
         SetCustomProfileCheckBoxEditable(IgnorePressureCheckBox, editable && sourceAllowsRiskOverrides);
         SetCustomProfileCheckBoxEditable(AllowForegroundCheckBox, editable && sourceAllowsRiskOverrides);
-        // A built-in draft saves through the banner instead of the reset / save buttons.
+        // A built-in draft has nothing of its own to reset.
         ResetProfileButton.Visibility = editable && !builtInDraft ? Visibility.Visible : Visibility.Collapsed;
-        SaveCustomProfileButton.Visibility = editable && !builtInDraft ? Visibility.Visible : Visibility.Collapsed;
         CustomProfileValidationText.Foreground = (MediaBrush)FindResource(editable && !builtInDraft ? "UltimateBrush" : "MutedBrush");
         CustomProfileValidationText.Text = !editable
             ? T("BuiltInProfileReadOnly")
@@ -5621,7 +5599,7 @@ public partial class MainWindow : Window
         reset.Id = current.Id;
         LoadCustomProfileEditor(reset);
         _customProfileDraftDirty = true;
-        CustomProfileValidationText.Text = T("CustomProfileDraftUnsaved");
+        ShowCustomProfileDraftBar(T("CustomProfileDraftUnsaved"));
     }
 
     private async void SaveCustomProfile_OnClick(object sender, RoutedEventArgs e)
@@ -5840,11 +5818,12 @@ public partial class MainWindow : Window
     {
         _editingCustomProfileId = null;
         RefreshCustomProfileCatalog(selectBuiltInProfile: OptimizationProfile.Lite);
-        ShowCustomConfigurationSection(showStableSuppression: false);
+        ShowCustomConfigurationSection(CustomOptimizationProfilesPanel);
         _ = Dispatcher.BeginInvoke(() =>
         {
             CustomEditorScroll.ScrollToTop();
             StableSuppressionEditorScroll.ScrollToTop();
+            SystemCleanRulesScroll.ScrollToTop();
             if (CustomProfileCatalogList.SelectedItem is not null)
                 CustomProfileCatalogList.ScrollIntoView(CustomProfileCatalogList.SelectedItem);
             if (StableSuppressionCatalogList.SelectedItem is not null)
@@ -5857,6 +5836,7 @@ public partial class MainWindow : Window
         var switchStarted = Stopwatch.StartNew();
         _currentPageName = page.Name;
         var pageChanged = page.Visibility != Visibility.Visible;
+        if (pageChanged && CustomPage.Visibility == Visibility.Visible) DiscardUnansweredCustomDrafts();
         foreach (var candidate in new[] { OverviewPage, ProcessesPage, ProtectionPage, ApplicationRulesPage, HistoryPage, CustomPage, HealthPage })
             candidate.Visibility = candidate == page ? Visibility.Visible : Visibility.Collapsed;
         if (pageChanged && IsLoaded) Reveal.Show(page, rise: 6);
@@ -5966,6 +5946,7 @@ public partial class MainWindow : Window
         UpdateBenefitLearningStatus();
         SynchronizeUpdateFrequencyPresentation();
         RefreshOverviewAttention();
+        RenderSystemCleanStatus();
     }
 
     private string T(string key) => TryFindResource(key) as string ?? key;

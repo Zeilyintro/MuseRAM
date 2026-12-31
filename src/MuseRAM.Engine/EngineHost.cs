@@ -104,6 +104,7 @@ public sealed partial class EngineHost
             _healthStore = new HealthDataStore(System.IO.Path.Combine(dataDirectory, "health"));
             _frozenProcessStore = new FrozenProcessStore(dataDirectory);
             _memoryCapStore = new MemoryCapStore(dataDirectory);
+            _systemCleanStore = new SystemCleanStore(dataDirectory);
             _settingsStore = new LocalSettingsStore(System.IO.Path.Combine(dataDirectory, "settings.json"));
             _historyStore = new ActivityHistoryStore(System.IO.Path.Combine(dataDirectory, "history.json"));
             _benefitLearningStore = new BenefitLearningStore(System.IO.Path.Combine(dataDirectory, "benefit-learning.json"));

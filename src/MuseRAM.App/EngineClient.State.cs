@@ -57,6 +57,7 @@ public sealed partial class EngineClient
     public Task<EngineResponse> GetReboundDataAsync(DateTimeOffset now, bool includeGlobal = false) =>
         SendAsync(new(EngineRequestKind.GetReboundData, QueryTime: now, IncludeGlobalReclaim: includeGlobal), Timeout.InfiniteTimeSpan);
     public Task<EngineResponse> GetRuleStatesAsync() => SendAsync(new(EngineRequestKind.GetRuleStates), Timeout.InfiniteTimeSpan);
+    public Task<EngineResponse> GetSystemCleanAsync() => SendAsync(new(EngineRequestKind.GetSystemClean), Timeout.InfiniteTimeSpan);
     public Task<EngineResponse> GetLearningAsync() => SendAsync(new(EngineRequestKind.GetLearning), Timeout.InfiniteTimeSpan);
     public Task<EngineResponse> GetRecentLogAsync() => SendAsync(new(EngineRequestKind.GetRecentLog), Timeout.InfiniteTimeSpan);
     public Task<EngineResponse> ClearDiagnosticDataAsync() => SendAsync(new(EngineRequestKind.ClearDiagnosticData), Timeout.InfiniteTimeSpan);

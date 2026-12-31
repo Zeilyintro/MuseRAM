@@ -1595,10 +1595,10 @@ public sealed class MainWindowLayoutContractTests
         // The settings rows now sit inside the settings popup (SettingsOverlay), not a page.
         Assert.Contains("<Grid x:Name=\"SettingsPage\">", text);
         Assert.Contains("<ScrollViewer x:Name=\"SettingsScroll\" VerticalScrollBarVisibility=\"Auto\" HorizontalScrollBarVisibility=\"Disabled\">", text);
-        // Seven grouped sections (account and sync added 2026-12-05, feedback 2026-12-22): a title, then a card of rows.
-        Assert.Equal(7, sections.Elements(Presentation + "Grid").Count(grid =>
+        // Eight grouped sections (account and sync added 2026-12-05, feedback and system clean 2026-12-22): a title, then a card of rows.
+        Assert.Equal(8, sections.Elements(Presentation + "Grid").Count(grid =>
             (string?)grid.Attribute("Style") == "{StaticResource SettingsSectionStyle}"));
-        foreach (var key in new[] { "SettingsGroupAccount", "SettingsGroupGeneral", "OptimizationStrategy", "SettingsGroupAppearance", "SettingsGroupUpdates", "SettingsGroupData", "MenuFeedback" })
+        foreach (var key in new[] { "SettingsGroupAccount", "SettingsGroupGeneral", "OptimizationStrategy", "SettingsGroupAppearance", "SettingsGroupUpdates", "SettingsGroupData", "MenuFeedback", "SystemClean" })
         {
             Assert.Contains(settings.Descendants(Presentation + "TextBlock"), block =>
                 (string?)block.Attribute("Text") == "{DynamicResource " + key + "}" &&
@@ -3103,9 +3103,27 @@ public sealed class MainWindowLayoutContractTests
 
         Assert.Contains("if (page == CustomPage) ResetCustomPageEntryState();", navigation);
         Assert.Contains("RefreshCustomProfileCatalog(selectBuiltInProfile: OptimizationProfile.Lite)", reset);
-        Assert.Contains("ShowCustomConfigurationSection(showStableSuppression: false)", reset);
+        Assert.Contains("ShowCustomConfigurationSection(CustomOptimizationProfilesPanel)", reset);
         Assert.Contains("CustomEditorScroll.ScrollToTop()", reset);
         Assert.Contains("StableSuppressionEditorScroll.ScrollToTop()", reset);
+    }
+
+    [Fact]
+    public void UnsavedCustomEditsAreAnsweredBelowTheEditorAndDiscardedOnLeaving()
+    {
+        var document = LoadDocument();
+        var code = CodeText();
+        foreach (var (scroll, bar) in new[] { ("CustomEditorScroll", "CustomProfileForkBanner"),
+                     ("StableSuppressionEditorScroll", "StableSuppressionForkBanner"), ("SystemCleanRulesScroll", "SystemCleanRulesDraftBar") })
+        {
+            // Outside the scrolled content: showing the bar neither moves it nor needs scrolling to reach.
+            Assert.DoesNotContain(FindNamedElement(document, bar).Ancestors(), element => (string?)element.Attribute(Xaml + "Name") == scroll);
+            Assert.NotEmpty(FindNamedElement(document, scroll).DescendantsAndSelf());
+        }
+        var leave = MethodBody(code, "private void SelectNavigation", "private void HistoryAnalysisTab_OnClick");
+        Assert.True(leave.IndexOf("DiscardUnansweredCustomDrafts();", StringComparison.Ordinal) < leave.IndexOf("candidate.Visibility =", StringComparison.Ordinal));
+        Assert.Contains("_state.Status = T(\"DraftDiscarded\");", code);
+        Assert.DoesNotContain("ConfirmStableSuppressionDraftAsync", code);
     }
 
     [Fact]
@@ -3114,7 +3132,7 @@ public sealed class MainWindowLayoutContractTests
         var document = LoadDocument();
         var code = CodeText();
         var loadSettings = MethodBody(code, "private void LoadSettingsIntoControls", "private async Task<bool> RefreshSnapshotAsync");
-        var stableTab = MethodBody(code, "private async void CustomStableSuppressionTab_OnClick", "private void ShowCustomConfigurationSection");
+        var stableTab = MethodBody(code, "private void CustomStableSuppressionTab_OnClick", "private void ShowCustomConfigurationSection");
         var editable = MethodBody(code, "private void SetStableSuppressionEditorEditable", "private async void CopyStableSuppressionProfile_OnClick");
 
         Assert.Contains("EnsureStableSuppressionEditorSelection();", loadSettings);

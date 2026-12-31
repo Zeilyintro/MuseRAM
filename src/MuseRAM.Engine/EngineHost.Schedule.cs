@@ -60,6 +60,8 @@ public sealed partial class EngineHost
             }
             else if (applicationRule is null && _settings.AutoOptimization && CanRunUnattendedOptimization())
             {
+                // Before the trim, so the trim's own before/after figures leave the clean out.
+                await RunSystemCleanAsync(SystemCleanTrigger.Automatic, hooks.CreateRunHooks());
                 await RunOptimizationAsync(manual: false, scheduled: false, snapshotAlreadyRefreshed: true,
                     hasExplicitTarget: false, longIdle: false, protectedTarget: null,
                     applicationRule: null, hooks: hooks.CreateRunHooks());

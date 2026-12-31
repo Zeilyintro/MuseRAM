@@ -175,6 +175,7 @@ internal sealed class EngineRoleHost : IDisposable
 
     internal void PrepareStartup(Action initializeTray)
     {
+        Engine.ApplyFirstRunDefaults();
         _role.Prepare(beforeHistory: () =>
         {
             if (Engine.SettingsLoad.ErrorMessage is { } settingsError)

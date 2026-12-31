@@ -32,7 +32,8 @@ public static class CandidateDisplayLimitPolicy
 public sealed record LocalSettingsLoadResult(
     LocalSettings Settings,
     bool Migrated,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    bool FirstRun = false);
 
 public sealed class LocalSettings
 {
@@ -48,6 +49,10 @@ public sealed class LocalSettings
     public int GlobalReclaimIntervalMinutes { get; set; } = GlobalReclaimSchedulePolicy.DefaultIntervalMinutes;
     public bool GlobalReclaimStartupDelayEnabled { get; set; }
     public int GlobalReclaimStartupDelayMinutes { get; set; } = GlobalReclaimSchedulePolicy.DefaultStartupDelayMinutes;
+    /// <summary>System-level clean items that run along with optimization and global reclaim; none by default.</summary>
+    public SystemCleanItems SystemCleanEnabled { get; set; }
+    /// <summary>When automatic runs may clean each of them.</summary>
+    public SystemCleanRules SystemCleanRules { get; set; } = SystemCleanRules.Default;
     public bool LongIdleOptimizationEnabled { get; set; }
     /// <summary>Experimental background memory cap; off by default.</summary>
     public bool BackgroundMemoryCapEnabled { get; set; }
@@ -191,6 +196,8 @@ public sealed class LocalSettings
         GlobalReclaimIntervalMinutes = GlobalReclaimIntervalMinutes,
         GlobalReclaimStartupDelayEnabled = GlobalReclaimStartupDelayEnabled,
         GlobalReclaimStartupDelayMinutes = GlobalReclaimStartupDelayMinutes,
+        SystemCleanEnabled = SystemCleanEnabled,
+        SystemCleanRules = SystemCleanRules,
         LongIdleOptimizationEnabled = LongIdleOptimizationEnabled,
         LongIdleOptimizationMinutes = LongIdleOptimizationMinutes,
         StartWithWindows = StartWithWindows,
@@ -836,7 +843,7 @@ public sealed class LocalSettingsStore
     public LocalSettingsLoadResult LoadWithStatus()
     {
         if (!File.Exists(_path))
-            return new LocalSettingsLoadResult(Normalize(new LocalSettings()), false, null);
+            return new LocalSettingsLoadResult(Normalize(new LocalSettings()), false, null, FirstRun: true);
 
         try
         {
@@ -1101,12 +1108,14 @@ public sealed class LocalSettingsStore
                 settings.CustomStableStateSuppressionProfiles[0].Id;
             settings.StableStateSuppressionMode = StableStateSuppressionMode.Custom;
         }
+        settings.SystemCleanRules = (settings.SystemCleanRules ?? SystemCleanRules.Default).Normalize();
         settings.ScheduledOptimizationIntervalMinutes = ScheduledOptimizationPolicy.NormalizeInterval(
             settings.ScheduledOptimizationIntervalMinutes);
         settings.GlobalReclaimIntervalMinutes = GlobalReclaimSchedulePolicy.NormalizeInterval(
             settings.GlobalReclaimIntervalMinutes);
         settings.GlobalReclaimStartupDelayMinutes = GlobalReclaimSchedulePolicy.NormalizeStartupDelay(
             settings.GlobalReclaimStartupDelayMinutes);
+        settings.SystemCleanEnabled &= SystemCleanPolicy.All;
         settings.LongIdleOptimizationMinutes = LongIdleOptimizationPolicy.NormalizeMinutes(
             settings.LongIdleOptimizationMinutes);
         settings.CandidateDisplayLimit = CandidateDisplayLimitPolicy.Normalize(settings.CandidateDisplayLimit);

@@ -80,6 +80,7 @@ public sealed class LocalSettingsContractTests
         Assert.False(settings.GlobalReclaimStartupDelayEnabled);
         Assert.Equal(5, settings.GlobalReclaimStartupDelayMinutes);
         Assert.False(settings.LongIdleOptimizationEnabled);
+        Assert.Equal(SystemCleanItems.None, settings.SystemCleanEnabled);
         Assert.Equal(10, settings.LongIdleOptimizationMinutes);
         Assert.False(settings.StartWithWindows);
         Assert.True(settings.LightTheme);

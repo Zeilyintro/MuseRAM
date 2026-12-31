@@ -1764,6 +1764,17 @@
                   </StackPanel>
                 </Border>
 
+                <!-- System-level clean items: today's total, then one tile per item. Tiles: MainWindow.SystemClean.cs. -->
+                <Border Style="{StaticResource CardStyle}" Margin="0,12,0,0">
+                  <StackPanel>
+                    <Grid>
+                      <TextBlock Text="{DynamicResource SystemClean}" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                      <Button Style="{StaticResource InlineActionButtonStyle}" HorizontalAlignment="Right" Content="{DynamicResource Settings}" Click="HealthSystemCleanSettings_OnClick" />
+                    </Grid>
+                    <UniformGrid x:Name="HealthSystemCleanTiles" Columns="4" Margin="-4,8,-4,-4" />
+                  </StackPanel>
+                </Border>
+
                 <TextBlock Text="{DynamicResource HealthPrivacyNote}" Style="{StaticResource CaptionStyle}" Margin="4,12,4,4" TextWrapping="Wrap" />
               </StackPanel>
             </ScrollViewer>
@@ -1780,6 +1791,7 @@
               <StackPanel Orientation="Horizontal">
                 <Button x:Name="CustomOptimizationProfilesTabButton" Style="{StaticResource SegmentTabButtonStyle}" Content="{DynamicResource CustomProfilesTab}" Click="CustomOptimizationProfilesTab_OnClick" />
                 <Button x:Name="CustomStableSuppressionTabButton" Style="{StaticResource SegmentTabButtonStyle}" Margin="3,0,0,0" Content="{DynamicResource CustomStableSuppressionTab}" Click="CustomStableSuppressionTab_OnClick" />
+                <Button x:Name="CustomSystemCleanTabButton" Style="{StaticResource SegmentTabButtonStyle}" Margin="3,0,0,0" Content="{DynamicResource SystemClean}" Click="CustomSystemCleanTab_OnClick" />
               </StackPanel>
               </Grid>
             </Border>
@@ -1821,18 +1833,10 @@
 
               <Border Grid.Column="2" Style="{StaticResource CardStyle}">
                 <Grid>
+                  <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                   <TextBlock x:Name="CustomEditorPlaceholder" Text="{DynamicResource SelectProfileToEdit}" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                   <ScrollViewer x:Name="CustomEditorScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="0,0,8,0">
-                      <!-- Shown once a built-in profile is edited: the changes become a new custom profile. -->
-                      <Border x:Name="CustomProfileForkBanner" Visibility="Collapsed" Margin="0,0,0,16" Padding="14,10" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}">
-                        <Grid>
-                          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                          <TextBlock x:Name="CustomProfileForkText" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
-                          <Button x:Name="DiscardBuiltInDraftButton" Grid.Column="1" Style="{StaticResource ButtonStyle}" Margin="12,0,8,0" Content="{DynamicResource DiscardChanges}" Click="DiscardBuiltInDraft_OnClick" />
-                          <Button x:Name="SaveBuiltInDraftButton" Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}" Content="{DynamicResource SaveAsNewProfile}" Click="SaveBuiltInDraft_OnClick" />
-                        </Grid>
-                      </Border>
                       <Grid>
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <StackPanel>
@@ -1908,13 +1912,24 @@
                         </StackPanel>
                       </Border>
 
-                      <TextBlock x:Name="CustomProfileValidationText" Foreground="{DynamicResource UltimateBrush}" Margin="0,14,0,0" TextWrapping="Wrap" />
                       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
                         <Button x:Name="ResetProfileButton" Style="{StaticResource ButtonStyle}" Content="{DynamicResource ResetProfile}" Click="ResetProfile_OnClick" />
-                        <Button x:Name="SaveCustomProfileButton" Style="{StaticResource PrimaryButtonStyle}" Content="{DynamicResource SaveCustomProfile}" Margin="10,0,0,0" Click="SaveCustomProfile_OnClick" />
                       </StackPanel>
                     </StackPanel>
                   </ScrollViewer>
+                  <!-- Fixed below the editor, so an edit neither moves the page nor needs scrolling to answer. -->
+                  <StackPanel Grid.Row="1">
+                    <TextBlock x:Name="CustomProfileValidationText" Style="{StaticResource DraftMessageStyle}" Foreground="{DynamicResource UltimateBrush}" />
+                    <Border x:Name="CustomProfileForkBanner" Visibility="Collapsed" Style="{StaticResource DraftBarStyle}">
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBlock x:Name="CustomProfileForkText" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button Grid.Column="1" Style="{StaticResource ButtonStyle}" Margin="12,0,8,0" Content="{DynamicResource DiscardChanges}" Click="DiscardBuiltInDraft_OnClick" />
+                        <Button x:Name="SaveBuiltInDraftButton" Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}" Content="{DynamicResource SaveAsNewProfile}" Click="SaveBuiltInDraft_OnClick" />
+                        <Button x:Name="SaveCustomProfileButton" Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}" Content="{DynamicResource SaveCustomProfile}" Click="SaveCustomProfile_OnClick" />
+                      </Grid>
+                    </Border>
+                  </StackPanel>
                 </Grid>
               </Border>
             </Grid>
@@ -1948,18 +1963,10 @@
               </Border>
               <Border Grid.Column="2" Style="{StaticResource CardStyle}">
                 <Grid>
+                  <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                   <TextBlock x:Name="StableSuppressionEditorPlaceholder" Text="{DynamicResource SelectProfileToEdit}" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                   <ScrollViewer x:Name="StableSuppressionEditorScroll" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="0,0,8,0">
-                      <!-- Shown once a built-in template is edited: the changes become a new custom profile. -->
-                      <Border x:Name="StableSuppressionForkBanner" Visibility="Collapsed" Margin="0,0,0,16" Padding="14,10" CornerRadius="10" Background="{DynamicResource AccentSoftBrush}">
-                        <Grid>
-                          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                          <TextBlock x:Name="StableSuppressionForkText" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
-                          <Button Grid.Column="1" Style="{StaticResource ButtonStyle}" Margin="12,0,8,0" Content="{DynamicResource DiscardChanges}" Click="DiscardStableBuiltInDraft_OnClick" />
-                          <Button Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}" Content="{DynamicResource SaveAsNewProfile}" Click="SaveStableBuiltInDraft_OnClick" />
-                        </Grid>
-                      </Border>
                       <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
                         <TextBlock x:Name="StableSuppressionProfileNameLabel" Text="{DynamicResource ProfileName}" Style="{StaticResource CaptionStyle}"/>
                         <TextBlock x:Name="StableSuppressionEditorStateText" Style="{StaticResource CaptionStyle}" Margin="12,0,0,0" />
@@ -2022,13 +2029,51 @@
                           </Grid>
                         </Border>
                       </Grid>
-                      <TextBlock x:Name="CustomStableSuppressionValidationText" Foreground="{DynamicResource UltimateBrush}" Margin="0,14,0,0" TextWrapping="Wrap"/>
-                      <Button x:Name="SaveCustomStableSuppressionButton" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Right" MinWidth="128" Margin="0,16,0,0" Content="{DynamicResource SaveStableSuppression}" Click="SaveCustomStableSuppression_OnClick"/>
                     </StackPanel>
                   </ScrollViewer>
+                  <!-- Fixed below the editor, so an edit neither moves the page nor needs scrolling to answer. -->
+                  <StackPanel Grid.Row="1">
+                    <TextBlock x:Name="CustomStableSuppressionValidationText" Style="{StaticResource DraftMessageStyle}" Foreground="{DynamicResource UltimateBrush}" />
+                    <Border x:Name="StableSuppressionForkBanner" Visibility="Collapsed" Style="{StaticResource DraftBarStyle}">
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBlock x:Name="StableSuppressionForkText" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button Grid.Column="1" Style="{StaticResource ButtonStyle}" Margin="12,0,8,0" Content="{DynamicResource DiscardChanges}" Click="DiscardStableBuiltInDraft_OnClick" />
+                        <Button x:Name="SaveStableBuiltInDraftButton" Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}" Content="{DynamicResource SaveAsNewProfile}" Click="SaveStableBuiltInDraft_OnClick" />
+                        <Button x:Name="SaveCustomStableSuppressionButton" Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}" Content="{DynamicResource SaveStableSuppression}" Click="SaveCustomStableSuppression_OnClick" />
+                      </Grid>
+                    </Border>
+                  </StackPanel>
                 </Grid>
               </Border>
             </Grid>
+
+            <!-- When system clean may run by itself. One set for all profiles. Items: MainWindow.SystemCleanRules.cs. -->
+            <Border x:Name="CustomSystemCleanPanel" Grid.Row="4" Visibility="Collapsed" Style="{StaticResource CardStyle}">
+              <Grid>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{DynamicResource CustomSystemClean}" FontSize="18" FontWeight="SemiBold" />
+                    <TextBlock Text="{DynamicResource CustomSystemCleanDescription}" Style="{StaticResource CaptionStyle}" Margin="0,4,16,0" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Style="{StaticResource ButtonStyle}" VerticalAlignment="Center" Content="{DynamicResource SystemCleanSwitches}" Click="HealthSystemCleanSettings_OnClick" />
+                  <Button x:Name="ResetSystemCleanRulesButton" Grid.Column="2" Style="{StaticResource ButtonStyle}" VerticalAlignment="Center" Margin="8,0,0,0" Content="{DynamicResource RestoreDefaults}" Click="ResetSystemCleanRules_OnClick" />
+                </Grid>
+                <ScrollViewer x:Name="SystemCleanRulesScroll" Grid.Row="1" Margin="0,14,0,0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <UniformGrid x:Name="SystemCleanRuleTiles" Columns="2" Margin="-6,-6,2,-6" />
+                </ScrollViewer>
+                <Border x:Name="SystemCleanRulesDraftBar" Grid.Row="2" Visibility="Collapsed" Style="{StaticResource DraftBarStyle}">
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <TextBlock Text="{DynamicResource CustomProfileDraftUnsaved}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Style="{StaticResource ButtonStyle}" Margin="12,0,8,0" Content="{DynamicResource DiscardChanges}" Click="DiscardSystemCleanRules_OnClick" />
+                    <Button x:Name="SaveSystemCleanRulesButton" Grid.Column="2" Style="{StaticResource PrimaryButtonStyle}" Content="{DynamicResource DialogSave}" Click="SaveSystemCleanRules_OnClick" />
+                  </Grid>
+                </Border>
+              </Grid>
+            </Border>
           </Grid>
 
         </Grid>
@@ -2352,6 +2397,18 @@
                           </StackPanel>
                         </Border>
                       </StackPanel>
+                    </Border>
+                  </Grid>
+
+                  <!-- System-level clean items, shown under the Optimization category. Rows: MainWindow.SystemClean.cs. -->
+                  <Grid x:Name="SettingsSystemCleanSection" Style="{StaticResource SettingsSectionStyle}">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <StackPanel Margin="2,0,0,12">
+                      <TextBlock Text="{DynamicResource SystemClean}" Style="{StaticResource SettingsSectionTitleStyle}" />
+                      <TextBlock Text="{DynamicResource SystemCleanDescription}" Style="{StaticResource SettingDescriptionStyle}" />
+                    </StackPanel>
+                    <Border Grid.Row="1" Style="{StaticResource SettingsGroupCardStyle}">
+                      <StackPanel x:Name="SystemCleanSettingRows" />
                     </Border>
                   </Grid>
 

@@ -115,6 +115,7 @@ public sealed partial class EngineHost
     {
         RunHealthStore(store => store.Clear(), "clear");
         _healthAccumulator.Reset();
+        ClearSystemCleanHistory();
         return new(StateResultCode.Success);
     }
 

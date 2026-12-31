@@ -1236,6 +1236,20 @@
       <Trigger Property="Tag" Value="Selected"><Setter Property="Foreground" Value="{DynamicResource TextBrush}" /></Trigger>
     </Style.Triggers>
   </Style>
+  <!-- Custom page: keep-or-discard bar fixed below an editor, and the one-line message above it. -->
+  <Style x:Key="DraftBarStyle" TargetType="Border">
+    <Setter Property="Margin" Value="0,12,0,0" />
+    <Setter Property="Padding" Value="14,10" />
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+  </Style>
+  <Style x:Key="DraftMessageStyle" TargetType="TextBlock">
+    <Setter Property="Margin" Value="0,12,0,0" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+    <Style.Triggers>
+      <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
+    </Style.Triggers>
+  </Style>
   <Style x:Key="SettingToggleRowStyle" TargetType="Border">
     <Setter Property="Padding" Value="12,10" />
     <Setter Property="Background" Value="{DynamicResource SurfaceRaisedBrush}" />

@@ -94,6 +94,7 @@ public partial class MainWindow
             UpdateHealthSelfLive();
             if (HealthPage.IsVisible)
             {
+                RefreshSystemCleanStatus();
                 // Coming back from another page shortly after a render: the charts are still
                 // current, skip the re-render that made every switch to this page hitch.
                 if (_healthReport is null || _healthRenderedRange != _healthRangeHours ||
@@ -827,6 +828,7 @@ public partial class MainWindow
         text.AppendLine();
         text.AppendLine($"[{T("HealthEffectTitle")}]");
         text.AppendLine($"{T("CumulativeTrim")}: {HealthEffectTrim.Text}  {T("CumulativeNetGain")}: {HealthEffectNetGain.Text}  {T("HealthRetainedShare")}: {HealthEffectRetained.Text}");
+        AppendSystemCleanReport(text);
         return text.ToString();
     }
 

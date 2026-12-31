@@ -29,7 +29,7 @@ public sealed class ConfigSyncTests
         var catalog = SyncCatalog.Fields;
         Assert.Equal(actual, catalog.Select(field => field.PropertyName).Order().ToArray());
         Assert.Equal(catalog.Count, catalog.Select(field => field.PropertyName).Distinct().Count());
-        Assert.Equal(37, catalog.Count(field => field.IsSynced));
+        Assert.Equal(39, catalog.Count(field => field.IsSynced));
         Assert.Equal(SyncCategory.General, catalog.Single(field => field.PropertyName == nameof(LocalSettings.KeepInterfaceProcessWhenClosed)).Category);
         Assert.Null(catalog.Single(field => field.PropertyName == nameof(LocalSettings.ProtectedPaths)).Category);
         Assert.Equal(SyncCategory.MemoryCap, catalog.Single(field => field.PropertyName == nameof(LocalSettings.BackgroundMemoryCapEnabled)).Category);
@@ -530,6 +530,8 @@ public sealed class ConfigSyncTests
             GlobalReclaimIntervalEnabled = true, GlobalReclaimIntervalMinutes = 120,
             GlobalReclaimStartupDelayEnabled = true, GlobalReclaimStartupDelayMinutes = 10,
             LongIdleOptimizationEnabled = true, LongIdleOptimizationMinutes = 90,
+            SystemCleanEnabled = SystemCleanItems.AllStandby | SystemCleanItems.Registry,
+            SystemCleanRules = new() { FileCacheMegabytes = 300, RegistryMinutes = 120 },
             EnhancedSafety = true, IgnoreMemoryPressureThreshold = true, IntelligentCandidateSelection = true,
             QuickCandidateSelection = true, ProtectRelatedProcesses = false, CandidateDisplayLimit = 40,
             BackgroundMemoryCapEnabled = true,

@@ -125,7 +125,7 @@ internal static class ReflectionSyncItemCodec
                 return null!;
             throw new JsonException("Null is not valid for this setting.");
         }
-        if (type.IsEnum && !Enum.IsDefined(type, value)) throw new JsonException("Unknown enum value.");
+        if (value is SystemCleanItems flags ? (flags & ~SystemCleanPolicy.All) != 0 : type.IsEnum && !Enum.IsDefined(type, value)) throw new JsonException("Unknown enum value.");
         if (field.ItemPrefix is null) return value;
         if (field.ItemPrefix + Identity(item.Value.Value) != item.Key) throw new JsonException("Entry identity does not match its key.");
         value = Transform(value, folders, portable: false).Deserialize(StorageJsonContext.Default.GetTypeInfo(type)!)!;
